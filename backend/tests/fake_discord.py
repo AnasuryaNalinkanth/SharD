@@ -31,6 +31,8 @@ class FakeDiscord:
         self.webhooks: dict[str, dict] = {}  # id -> {"token", "channel"}
         self.webhook_seen_auth: list[str | None] = []
         self.can_manage_webhooks = True
+        self.bot_in_guild = True
+        self.bot_role_permissions = (1 << 10) | (1 << 11) | (1 << 15) | (1 << 16) | (1 << 4) | (1 << 29)
 
     def add_channel(self, name: str = "general", overwrites: list | None = None) -> str:
         cid = str(next(self.ids))
@@ -74,6 +76,15 @@ class FakeDiscord:
         if path == "/users/@me/guilds":
             return httpx.Response(200, json=[{"id": GUILD_ID, "name": "SharD"}])
 
+        if m := re.fullmatch(r"/guilds/(\d+)/members/(\d+)", path):
+            if m.group(1) != GUILD_ID or m.group(2) != BOT_ID or not self.bot_in_guild:
+                return httpx.Response(404, json={"message": "Unknown Member"})
+            return httpx.Response(200, json={"user": {"id": BOT_ID}, "roles": ["3333"]})
+        if m := re.fullmatch(r"/guilds/(\d+)/roles", path):
+            return httpx.Response(200, json=[
+                {"id": GUILD_ID, "name": "@everyone", "permissions": str(1 << 10)},
+                {"id": "3333", "name": "SharD Bot", "permissions": str(self.bot_role_permissions)},
+            ])
         if m := re.fullmatch(r"/guilds/(\d+)/channels", path):
             if m.group(1) != GUILD_ID:
                 return httpx.Response(404)

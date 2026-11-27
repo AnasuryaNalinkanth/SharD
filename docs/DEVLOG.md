@@ -596,3 +596,19 @@ encrypted file-list backup in #shard-index follows all of it.
   by hand once. The update trusts whatever is published as the latest
   release in that repository. If SharD.exe sits in a folder the user can't
   write to, it points to the releases page instead.
+
+## 2026-11-27: "re-add your bot" check (v0.1.3)
+
+- `DiscordSetup.permission_check(server)`: reads the bot's own member entry
+  and the server's roles, ORs the permissions of `@everyone` and the bot's
+  roles (Administrator counts as everything) and lists what
+  `BOT_PERMISSIONS` needs but the bot lacks. A bot that left the server is
+  reported too. Answer includes the invite link with the server preselected.
+- `GET /api/settings/discord/permissions` (local-only libraries answer
+  `configured: false`).
+- UI: on launch and on **Check for updates**, a banner says the bot needs to
+  be re-added (with what's missing) and has **Re-add bot**, which opens the
+  invite link. Files and settings are untouched by re-adding.
+- Tests: permission check (all present, Manage Webhooks missing,
+  Administrator, bot not in server) and the route; 235 passed, 1 skipped.
+- Version 0.1.3.

@@ -135,6 +135,19 @@ def build_settings_router(
             "restored": restored.restored if restored else 0,
         }
 
+    @router.get("/discord/permissions")
+    async def bot_permissions():
+        """Whether the connected bot must be re-added to the server (for
+        example after an update that needs a new permission)."""
+        cfg = UserConfig.load(cfg_path())
+        if cfg.storage_provider != "discord" or not (cfg.discord_bot_token and cfg.discord_guild_id):
+            return {"configured": False}
+        try:
+            result = await run_in_threadpool(make_setup(cfg.discord_bot_token).permission_check, cfg.discord_guild_id)
+        except (StorageError, ValueError) as exc:
+            raise HTTPException(502, str(exc)) from None
+        return {"configured": True, "server_name": cfg.discord_guild_name, **result}
+
     @router.post("/storage/local")
     def use_local():
         cfg = UserConfig.load(cfg_path())

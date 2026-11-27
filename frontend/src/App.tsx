@@ -18,14 +18,14 @@ import {
   Upload,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { api, formatBytes, sharing, updates, type Share, type UpdateInfo, type DiscordUser, type FileInfo, type FileKind, type FolderInfo, type Job } from './api'
+import { api, formatBytes, sharing, updates, type BotCheck, type Share, type UpdateInfo, type DiscordUser, type FileInfo, type FileKind, type FolderInfo, type Job } from './api'
 import { ContextMenu } from './components/ContextMenu'
 import { MoveDialog, NameDialog } from './components/Dialogs'
 import { FileGrid } from './components/FileGrid'
 import { ShareDialog, SharingView } from './components/Sharing'
 import { StorageSettings } from './components/StorageSettings'
 import { TransferList, type LocalUpload } from './components/Transfers'
-import { UpdateBanner } from './components/Updates'
+import { BotBanner, UpdateBanner, checkBot } from './components/Updates'
 import { Viewer } from './components/Viewer'
 import { FILE_MENU, FOLDER_MENU, TRASH_MENU, type MenuAction } from './menus'
 import { makeThumbnail, thumbSourceFor } from './previews'
@@ -103,6 +103,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
   const [toast, setToast] = useState<{ text: string; error?: boolean } | null>(null)
   const [update, setUpdate] = useState<UpdateInfo | null>(null)
   const [checkingUpdate, setCheckingUpdate] = useState(false)
+  const [botCheck, setBotCheck] = useState<BotCheck | null>(null)
   const [storage, setStorage] = useState<{ provider: string; server_name: string } | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const queue = useRef<{ file: File; key: string; ctrl: AbortController; folder: string }[]>([])
@@ -173,14 +174,17 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
   // Look for a newer release once per launch; quietly skip if offline.
   useEffect(() => {
     updates.check().then((u) => u.update_available && setUpdate(u), () => undefined)
+    void checkBot().then(setBotCheck)
   }, [])
 
   const checkForUpdates = async () => {
     setCheckingUpdate(true)
     try {
+      const bot = await checkBot() // answered even if GitHub can't be reached
+      setBotCheck(bot)
       const u = await updates.check(true)
       if (u.update_available) setUpdate(u)
-      else notify(`You have the latest SharD (${u.current})`)
+      else notify(`You have the latest SharD (${u.current})${bot ? '. Your bot needs to be re-added, see the top of the window.' : ''}`)
     } catch (e) {
       notify((e as Error).message, true)
     } finally {
@@ -535,6 +539,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
 
       <main className="flex min-w-0 flex-1 flex-col">
         {update && <UpdateBanner info={update} onDismiss={() => setUpdate(null)} />}
+        {botCheck && <BotBanner check={botCheck} onDismiss={() => setBotCheck(null)} />}
         <header className="flex flex-wrap items-center gap-3 border-b border-line px-6 py-3">
           {view === 'drive' && crumbs.length > 0 && !searching ? (
             <nav aria-label="Folder path" className="flex min-w-0 items-center gap-1 text-lg">

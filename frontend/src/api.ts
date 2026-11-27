@@ -284,8 +284,19 @@ export interface UpdateInfo {
   url: string
 }
 
+export interface BotCheck {
+  configured: boolean
+  ok?: boolean
+  in_server?: boolean
+  missing?: string[]
+  invite_url?: string | null
+  server_name?: string
+}
+
 export const updates = {
   check: (fresh = false) => request<UpdateInfo>(`/api/updates${fresh ? '?fresh=1' : ''}`),
+  /** Does the storage bot have every permission this version needs? */
+  bot: () => request<BotCheck>('/api/settings/discord/permissions'),
   install: () => post<{ installed: string }>('/api/updates/install'),
 }
 

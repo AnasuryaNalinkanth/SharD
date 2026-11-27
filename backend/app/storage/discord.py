@@ -208,6 +208,15 @@ CHANNEL_BOT_ALLOW = (1 << 10) | (1 << 11) | (1 << 15) | (1 << 16)
 # View Channel, Send Messages, Attach Files, Read Message History, Manage Channels,
 # Manage Webhooks (one webhook per share link)
 BOT_PERMISSIONS = (1 << 10) | (1 << 11) | (1 << 15) | (1 << 16) | (1 << 4) | (1 << 29)
+ADMINISTRATOR = 1 << 3
+PERMISSION_NAMES = {
+    1 << 10: "View Channels",
+    1 << 11: "Send Messages",
+    1 << 15: "Attach Files",
+    1 << 16: "Read Message History",
+    1 << 4: "Manage Channels",
+    1 << 29: "Manage Webhooks",
+}
 STORAGE_CHANNEL_NAME = "shard-storage"
 INDEX_CHANNEL_NAME = "shard-index"
 CHANNEL_TOPICS = {
@@ -250,6 +259,41 @@ class DiscordSetup:
             if guilds.status_code == 200
             else [],
         }
+
+    def invite_url(self, guild_id: str | None = None) -> str:
+        app = self._get("/oauth2/applications/@me")
+        if app.status_code != 200:
+            raise StorageError(f"Discord returned {app.status_code} for the application")
+        url = ("https://discord.com/oauth2/authorize"
+               f"?client_id={app.json()['id']}&scope=bot&permissions={BOT_PERMISSIONS}")
+        return url + (f"&guild_id={guild_id}" if guild_id and _SNOWFLAKE_RE.fullmatch(str(guild_id)) else "")
+
+    def permission_check(self, guild_id: str) -> dict:
+        """Does the bot have every server-wide permission this SharD needs?
+        If not (an older invite, or someone changed its role), it has to be
+        re-added with the current invite link. Reads only the bot's own member
+        entry and the server's roles."""
+        if not _SNOWFLAKE_RE.fullmatch(str(guild_id)):
+            raise ValueError("Invalid server id")
+        me = self._get("/users/@me")
+        if me.status_code != 200:
+            raise StorageError(f"Discord returned {me.status_code} for the bot user")
+        member = self._get(f"/guilds/{guild_id}/members/{me.json()['id']}")
+        if member.status_code in (403, 404):
+            return {"ok": False, "in_server": False, "missing": [], "invite_url": self.invite_url(guild_id)}
+        roles = self._get(f"/guilds/{guild_id}/roles")
+        if member.status_code != 200 or roles.status_code != 200:
+            raise StorageError("Discord didn't say what the bot is allowed to do")
+        mine = set(member.json().get("roles") or []) | {str(guild_id)}  # @everyone's id is the server's
+        perms = 0
+        for role in roles.json():
+            if str(role.get("id")) in mine:
+                perms |= int(role.get("permissions") or 0)
+        if perms & ADMINISTRATOR:
+            perms = BOT_PERMISSIONS
+        missing = [name for bit, name in PERMISSION_NAMES.items() if BOT_PERMISSIONS & bit and not perms & bit]
+        return {"ok": not missing, "in_server": True, "missing": missing,
+                "invite_url": self.invite_url(guild_id) if missing else None}
 
     def ensure_storage_channel(self, guild_id: str, name: str = STORAGE_CHANNEL_NAME) -> dict:
         """Find or create a SharD text channel (#shard-storage by default).

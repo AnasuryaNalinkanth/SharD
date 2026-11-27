@@ -251,3 +251,27 @@ def test_incomplete_config_falls_back_to_local(monkeypatch):
     import os
 
     assert os.environ["STORAGE_PROVIDER"] == "local"
+
+
+def test_permission_check(fake):
+    s = DiscordSetup(TOKEN, client=fake.api())
+    assert s.permission_check(GUILD_ID) == {"ok": True, "in_server": True, "missing": [], "invite_url": None}
+    fake.bot_role_permissions &= ~(1 << 29)  # invited before share links
+    r = s.permission_check(GUILD_ID)
+    assert not r["ok"] and r["missing"] == ["Manage Webhooks"]
+    assert f"permissions={BOT_PERMISSIONS}" in r["invite_url"] and f"guild_id={GUILD_ID}" in r["invite_url"]
+    fake.bot_role_permissions = 1 << 3  # Administrator covers everything
+    assert s.permission_check(GUILD_ID)["ok"]
+    fake.bot_in_guild = False
+    r = s.permission_check(GUILD_ID)
+    assert not r["ok"] and not r["in_server"] and r["invite_url"]
+
+
+def test_permissions_route(app_client, fake):
+    client, _, _ = app_client
+    assert client.get("/api/settings/discord/permissions", headers=H).json() == {"configured": False}
+    client.post("/api/settings/discord/connect", headers=H,
+                json={"bot_token": TOKEN, "server_id": GUILD_ID, "server_name": "SharD"})
+    fake.bot_role_permissions &= ~(1 << 29)
+    r = client.get("/api/settings/discord/permissions", headers=H).json()
+    assert r["configured"] and r["missing"] == ["Manage Webhooks"] and r["server_name"] == "SharD"
