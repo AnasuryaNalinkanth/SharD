@@ -83,8 +83,10 @@ In priority order. Details and test results in DEVLOG.
    trash, and per Discord server/channel).
 2. **Version history (done):** same-name re-upload keeps the old copy (last
    10), view / open / download / restore / delete versions.
-3. **Photos:** albums, photo favorites, timeline scrubber, duplicate
-   detection. (next)
+3. **Photos (done):** albums, favorites (same flag as Starred), timeline by
+   EXIF date taken with a scrubber, duplicate detection (identical and
+   look-alike). Not built: map view (map tiles cost or have usage limits)
+   and face/object grouping (needs a heavy ML model).
 4. **Sharing extras:** folder links, named-recipient links, password links.
 5. **Playback:** MKV / AVI / HEVC in the viewer, only if possible without
    heavy or paid dependencies.

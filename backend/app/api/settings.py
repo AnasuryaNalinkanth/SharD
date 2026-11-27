@@ -46,7 +46,7 @@ def make_catalog(library: Library, index_adapter: StorageAdapter) -> CatalogBack
     store = library.engine.store
     return CatalogBackup(
         index_adapter, store, library.thumbs, library.engine.keyring,
-        store.root.parent / "catalog_refs.json", folders=library.folders,
+        store.root.parent / "catalog_refs.json", folders=library.folders, albums=library.albums,
     )
 
 
@@ -177,6 +177,7 @@ def build_settings_router(
         except StorageError as exc:
             raise HTTPException(400, str(exc)) from None
         return {"restored": r.restored, "already_here": r.already_here,
-                "no_key": r.no_key, "unreadable": r.unreadable, "folders": r.folders}
+                "no_key": r.no_key, "unreadable": r.unreadable, "folders": r.folders,
+                "albums": r.albums}
 
     return router

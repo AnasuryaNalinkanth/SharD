@@ -20,12 +20,13 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app.services.backup import FOLDERS_KEY, CatalogBackup
+from app.services.albums import AlbumStore, UnknownAlbumError
+from app.services.backup import ALBUMS_KEY, FOLDERS_KEY, CatalogBackup
 from app.services.engine import FileEngine
 from app.services.folders import FolderError, FolderStore, UnknownFolderError
 from app.services.manifest import Manifest
 from app.services.streaming import ChunkCache, RangeReader
-from app.services.thumbnails import ThumbnailCache
+from app.services.thumbnails import ThumbnailCache, taken_at
 
 MAX_VERSIONS = 10  # older copies kept per file; the oldest beyond this is deleted
 RECENT_LIMIT = 100
@@ -140,6 +141,7 @@ class FileInfo:
     starred: bool = False
     versions: int = 0  # older copies kept in version history
     version_of: str = ""  # set on an older copy: the current file's id
+    taken_at: str | None = None  # photos: EXIF date taken
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -153,6 +155,8 @@ class Library:
         self.thumbs = thumbs
         self.backup = backup
         self.folders = FolderStore(engine.store.root.parent / "folders.json")
+        self.albums = AlbumStore(engine.store.root.parent / "albums.json")
+        self._dhash: dict[str, int | None] = {}  # file id -> thumbnail hash (duplicates)
         self._meta_lock = threading.RLock()  # rename / move / trash
         self._defer = threading.local()  # see deferred_backups
         self.chunk_cache = ChunkCache()  # pieces recently streamed to the viewer
@@ -212,6 +216,17 @@ class Library:
                 counts[m.version_of] = counts.get(m.version_of, 0) + 1
         return counts
 
+    def _backup_albums(self) -> None:
+        if self.backup is None:
+            return
+        if getattr(self._defer, "active", False):
+            self.backup.mark_dirty(ALBUMS_KEY)
+            return
+        try:
+            self.backup.backup_albums()
+        except Exception as exc:  # retried by sync
+            log.warning("Album list backup failed: %s", exc)
+
     def _info(self, file_id: str, m: Manifest, versions: int | None = None) -> FileInfo:
         mime = mimetypes.guess_type(m.original_filename)[0] or "application/octet-stream"
         mtime = self.engine.store._path(file_id).stat().st_mtime
@@ -233,6 +248,7 @@ class Library:
             starred=m.starred,
             versions=self._version_counts().get(file_id, 0) if versions is None else versions,
             version_of=m.version_of,
+            taken_at=_iso(m.taken_at),
         )
 
     def use_primary_adapter(self, adapter) -> None:
@@ -270,6 +286,9 @@ class Library:
         name = self.engine.store.load(file_id).original_filename
         if (mimetypes.guess_type(name)[0] or "").startswith("image/"):
             self.thumbs.make(file_id, source)
+            when = taken_at(source)
+            if when:
+                self._set_meta(file_id, backup=False, taken_at=when)
         self._backup(file_id)
         try:
             self._supersede(file_id)
@@ -310,6 +329,8 @@ class Library:
     def on_replaced(self, old_id: str, new_id: str) -> None:
         """Things that point at a file follow it to its new current copy."""
         self.recents.replace(old_id, new_id)
+        if self.albums.replace_file(old_id, new_id):
+            self._backup_albums()
 
     def _make_current(self, new_id: str, old_id: str) -> None:
         """``old_id`` and its older copies become versions of ``new_id``."""
@@ -477,6 +498,92 @@ class Library:
             "file_count": sum(1 for _, m in items if not m.version_of),
         }
 
+    # --- albums -------------------------------------------------------------------
+
+    def _album_dict(self, album_id: str, a: dict, live: dict[str, Manifest]) -> dict:
+        files = [f for f in a["files"] if f in live]
+        cover = next((f for f in reversed(files) if self.thumbs.has(f)), None)
+        return {"id": album_id, "name": a["name"], "count": len(files), "cover": cover,
+                "created_at": _iso(a["created_at"]), "updated_at": _iso(a["updated_at"])}
+
+    def _live(self) -> dict[str, Manifest]:
+        return {fid: m for fid, m in self.engine.list_files() if not m.version_of and not self._in_trash(m)}
+
+    def album_list(self) -> list[dict]:
+        live = self._live()
+        out = [self._album_dict(aid, a, live) for aid, a in self.albums.export().items()]
+        return sorted(out, key=lambda a: a["updated_at"] or "", reverse=True)
+
+    def album(self, album_id: str) -> dict:
+        """The album and its files (not those in the trash), in the order added."""
+        a = self.albums.get(album_id)
+        live = self._live()
+        out = self._album_dict(album_id, a, live)
+        counts = self._version_counts()
+        out["files"] = [self._info(f, live[f], counts.get(f, 0)).to_dict() for f in a["files"] if f in live]
+        return out
+
+    def _check_files(self, files: list[str]) -> list[str]:
+        for f in files:
+            m = self.engine.store.load(f)
+            if m.version_of:
+                raise ValueError("An older version can't go in an album")
+        return files
+
+    def create_album(self, name: str, files: list[str] = ()) -> dict:
+        aid = self.albums.create(clean_filename(name), self._check_files(list(files)))
+        self._backup_albums()
+        return self.album(aid)
+
+    def rename_album(self, album_id: str, name: str) -> dict:
+        self.albums.rename(album_id, clean_filename(name))
+        self._backup_albums()
+        return self.album(album_id)
+
+    def delete_album(self, album_id: str) -> None:
+        """The album only; its photos stay where they are."""
+        self.albums.delete(album_id)
+        self._backup_albums()
+
+    def album_files(self, album_id: str, add: list[str] = (), remove: list[str] = ()) -> dict:
+        if add:
+            self.albums.add(album_id, self._check_files(list(add)))
+        if remove:
+            self.albums.remove(album_id, list(remove))
+        self._backup_albums()
+        return self.album(album_id)
+
+    # --- duplicates ------------------------------------------------------------------
+
+    def duplicates(self, kinds: set[str] | None = None) -> list[dict]:
+        """Groups of files that are the same: identical bytes (same SHA-256),
+        or for pictures the same image resized or re-saved (equal thumbnail
+        hash). Newest first in each group; groups with the most copies first."""
+        files = [f for f in self.search() if not kinds or f.kind in kinds]
+        groups: list[dict] = []
+        seen: set[str] = set()
+        by_sha: dict[str, list[FileInfo]] = {}
+        for f in files:
+            by_sha.setdefault(f.sha256, []).append(f)
+        for same in by_sha.values():
+            if len(same) > 1:
+                groups.append({"reason": "identical", "files": same})
+                seen.update(f.id for f in same)
+        by_hash: dict[int, list[FileInfo]] = {}
+        for f in files:
+            if f.kind != "image" or not f.has_thumbnail or f.id in seen:
+                continue
+            if f.id not in self._dhash:
+                self._dhash[f.id] = self.thumbs.dhash(f.id)
+            h = self._dhash[f.id]
+            if h and h != (1 << 64) - 1:  # flat images (all one colour) say nothing
+                by_hash.setdefault(h, []).append(f)
+        for same in by_hash.values():
+            if len(same) > 1:
+                groups.append({"reason": "similar", "files": same})
+        groups.sort(key=lambda g: (-len(g["files"]), g["files"][0].created_at), reverse=False)
+        return [{"reason": g["reason"], "files": [f.to_dict() for f in g["files"]]} for g in groups]
+
     def zip_items(self, file_ids: list[str], folder_ids: list[str]) -> list[tuple[str, str]]:
         """(file id, path inside the zip) for these files and everything in
         these folders (not what is in the trash). Names are made unique."""
@@ -628,6 +735,9 @@ class Library:
     def _delete_one(self, file_id: str) -> None:
         self.engine.delete_file(file_id)
         self.recents.forget(file_id)
+        self._dhash.pop(file_id, None)
+        if self.albums.forget_files({file_id}):
+            self._backup_albums()
         self.chunk_cache.forget(file_id)
         self.thumbs.delete(file_id)
         if self.backup is not None:

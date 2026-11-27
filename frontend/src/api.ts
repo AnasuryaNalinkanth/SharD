@@ -21,6 +21,25 @@ export interface FileInfo {
   versions: number
   /** set on an older copy: the current file's id */
   version_of: string
+  /** photos: when it was taken (EXIF), if known */
+  taken_at: string | null
+}
+
+export interface Album {
+  id: string
+  name: string
+  count: number
+  /** file id of the picture shown on the album card */
+  cover: string | null
+  created_at: string | null
+  updated_at: string | null
+  files?: FileInfo[]
+}
+
+export interface DuplicateGroup {
+  /** identical: same bytes; similar: the same picture resized or re-saved */
+  reason: 'identical' | 'similar'
+  files: FileInfo[]
 }
 
 export interface RecentFile extends FileInfo {
@@ -82,6 +101,7 @@ export interface RestoreResult {
   no_key: number
   unreadable: number
   folders?: number
+  albums?: number
 }
 
 export interface BotInfo {
@@ -230,6 +250,13 @@ export const api = {
   restoreVersion: (id: string) => post<FileInfo>(`/api/versions/${id}/restore`),
   bulk: (action: BulkAction, files: string[], folders: string[], folder_id = '') =>
     post<{ done: number; failed: { id: string; error: string }[] }>('/api/bulk', { action, files, folders, folder_id }),
+  albums: () => request<Album[]>('/api/albums'),
+  album: (id: string) => request<Album>(`/api/albums/${id}`),
+  createAlbum: (name: string, files: string[] = []) => post<Album>('/api/albums', { name, files }),
+  renameAlbum: (id: string, name: string) => send<Album>('PATCH', `/api/albums/${id}`, { name }),
+  deleteAlbum: (id: string) => send<void>('DELETE', `/api/albums/${id}`),
+  albumFiles: (id: string, add: string[], remove: string[] = []) => post<Album>(`/api/albums/${id}/files`, { add, remove }),
+  duplicates: () => request<DuplicateGroup[]>('/api/duplicates'),
   /** Save files and/or folders as one .zip (the desktop app only). */
   async saveZip(files: string[], folders: string[], name: string): Promise<Job | null> {
     if (!window.pywebview?.api?.save_zip) throw new Error('Downloading as a .zip works in the SharD app')

@@ -39,6 +39,9 @@ rebuilds them byte for byte on download. The full build specification is
 - **Version history:** uploading a file with the same name into the same
   folder keeps the old copy (last 10). Right-click, **Version history** to
   open, download, restore or delete older versions.
+- **Photos:** Library sorted by date taken (from the photo's EXIF data) with
+  a timeline scrubber, Favorites, Albums, and a Duplicates finder (identical
+  files and the same picture at another size).
 - **Share links:** right-click a file, **Share link**. Anyone with SharD can
   open it under **Sharing**, preview it and add it to their own SharD. Links
   can be revoked any time and end automatically after the days you pick
@@ -66,6 +69,8 @@ user adds to their own server.
 | Durable transfers (resume, retry, cancel) | `backend/app/services/transfers.py` |
 | Library and thumbnails | `backend/app/services/library.py`, `thumbnails.py` |
 | Folders, trash, search | `backend/app/services/folders.py`, `library.py` |
+| Albums, duplicates, date taken | `backend/app/services/albums.py`, `backend/app/api/photos.py`, `thumbnails.py`, `frontend/src/components/Photos.tsx` |
+| Stars, recents, versions, usage, bulk actions, zip jobs | `library.py`, `transfers.py`, `backend/app/api/files.py` |
 | Range streaming for previews (piece cache, read-ahead) | `backend/app/services/streaming.py` |
 | Video frame / PDF page thumbnails (in the app) | `frontend/src/previews.ts` |
 | Local HTTP API | `backend/app/main.py`, `backend/app/api/files.py` |

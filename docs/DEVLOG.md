@@ -675,3 +675,51 @@ encrypted file-list backup in #shard-index follows all of it.
 - A same-name upload always becomes a new version; there is no "keep both"
   prompt (rename the file first to keep both).
 - Folders can't be starred yet.
+
+## 2026-11-27: Photos (feature round, batch 3)
+
+### Built
+- **Tabs in Photos:** Library, Favorites, Albums, Duplicates.
+- **Date taken:** when a photo is uploaded, its EXIF DateTimeOriginal (or
+  DateTime) is read with Pillow and kept in the manifest as `taken_at`
+  (OffsetTimeOriginal is used when present, otherwise this PC's time zone).
+  Photos are grouped and sorted by date taken, falling back to the upload
+  date. Photos uploaded before this version keep the upload date.
+- **Timeline scrubber:** a rail on the right of Library and Favorites with the
+  years marked; hover shows the month, click or drag jumps there. Each month
+  gets space in proportion to how many photos it holds.
+- **Favorites:** the same flag as Starred in Drive (one concept, shown as
+  Favorite in Photos), so it is backed up and shows in both places.
+- **Albums:** create (empty, or from a selection with **Add to album**),
+  rename, delete (the photos stay), add, and **Remove from album**. A photo can
+  be in many albums. Trashed photos are hidden in albums; deleted ones leave
+  them; a new version of a photo takes its place. The album table is one more
+  encrypted entry in #shard-index (`"kind": "albums"`), restored on a new PC
+  (the restore result now counts `albums`). `services/albums.py`,
+  `api/photos.py`: `GET/POST /api/albums`, `GET/PATCH/DELETE /api/albums/{id}`,
+  `POST /api/albums/{id}/files {add, remove}`.
+- **Duplicates:** `GET /api/duplicates` groups photos and videos that are
+  identical (same SHA-256) or look the same (equal 64-bit difference hash of
+  the thumbnail, so resized or re-saved copies match; one-colour images are
+  ignored). Each group has **Keep newest, trash the rest**, and items can be
+  selected and trashed by hand. Hashes are cached in memory.
+- Backup code generalised: folders and albums are both "tables"
+  (`backup_table`), with the same dirty-tracking and newest-wins restore.
+
+### Not built, and why
+- **Map view:** needs EXIF GPS plus map tiles; free tile servers have usage
+  policies that don't suit an app, and a paid tile service adds cost. Left out.
+- **Grouping by faces or objects:** needs a machine-learning model (a large
+  download and heavy CPU), so left out to keep SharD small and free.
+- Videos have no "date taken" yet (would need parsing the MP4 header); they
+  use the upload date.
+
+### Tests
+- `tests/test_photos.py` (6): album lifecycle, bad album requests, album
+  follows a new version, EXIF date (with and without offset, missing, bad),
+  duplicates (identical, similar across PNG/JPEG and sizes, flat images
+  ignored, non-media left out unless asked), and a second PC restoring
+  albums, stars, versions and dates from the backup. 250 passed, 1 skipped.
+- UI checked in a browser against a local library: timeline grouping and
+  scrubber jump, Duplicates groups, Add to album from a selection, album
+  view, Remove from album.

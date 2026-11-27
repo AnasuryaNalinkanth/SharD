@@ -8,8 +8,8 @@ the same bot and adding the recovery key brings the whole library back.
 Entry format: ``b"SHDX1" + key_id (16 ascii hex) + sealed(json)`` where the
 JSON is sealed with that master key (AES-GCM) and holds the file id, the
 manifest (which carries the file's folder and trash state), the thumbnail and
-the original upload time. The folder table is one more entry of the same
-format with ``"kind": "folders"``.
+the original upload time. The folder table and the album table are one more
+entry each, of the same format, with ``"kind": "folders"`` / ``"albums"``.
 
 Renaming, moving or trashing a file rewrites its entry. Each entry carries
 ``saved_at``; if an old entry could not be deleted, restore keeps the newest.
@@ -40,6 +40,8 @@ log = logging.getLogger("shard.backup")
 MAGIC = b"SHDX1"
 AAD = b"shard:index:v1"
 FOLDERS_KEY = "__folders__"  # refs entry for the folder table
+ALBUMS_KEY = "__albums__"  # refs entry for the album table
+TABLE_KEYS = {FOLDERS_KEY: "folders", ALBUMS_KEY: "albums"}
 
 
 @dataclass
@@ -49,6 +51,7 @@ class RestoreReport:
     no_key: int = 0
     unreadable: int = 0
     folders: int = 0
+    albums: int = 0
 
 
 class CatalogBackup:
@@ -60,6 +63,7 @@ class CatalogBackup:
         keyring: Keyring,
         refs_path: Path | str,
         folders: FolderStore | None = None,
+        albums=None,
     ) -> None:
         self.adapter = adapter
         self.store = store
@@ -68,6 +72,7 @@ class CatalogBackup:
         self.refs_path = Path(refs_path)
         self.dirty_path = self.refs_path.with_name(self.refs_path.stem + ".dirty.json")
         self.folders = folders
+        self.albums = albums
         self._lock = threading.Lock()
 
     # --- local map of file id -> backup ref -----------------------------------
@@ -144,22 +149,33 @@ class CatalogBackup:
         self._replace_ref(file_id, ref)
         return ref
 
-    def backup_folders(self) -> str | None:
-        """Write the whole folder table as one entry (replacing the last one)."""
-        if self.folders is None:
+    def _table(self, key: str):
+        return self.folders if key == FOLDERS_KEY else self.albums
+
+    def backup_table(self, key: str) -> str | None:
+        """Write a whole table (folders or albums) as one entry, replacing the last one."""
+        store = self._table(key)
+        if store is None:
             return None
-        table = self.folders.export()
-        if not table and FOLDERS_KEY not in self._load_refs():
-            self._set_dirty(FOLDERS_KEY, False)
+        table = store.export()
+        if not table and key not in self._load_refs():
+            self._set_dirty(key, False)
             return None
-        payload = {"v": 1, "kind": "folders", "folders": table}
+        kind = TABLE_KEYS[key]
+        payload = {"v": 1, "kind": kind, kind: table}
         try:
             ref = self.adapter.put(self._seal(self.keyring.primary, payload))
         except BaseException:
-            self._set_dirty(FOLDERS_KEY, True)
+            self._set_dirty(key, True)
             raise
-        self._replace_ref(FOLDERS_KEY, ref)
+        self._replace_ref(key, ref)
         return ref
+
+    def backup_folders(self) -> str | None:
+        return self.backup_table(FOLDERS_KEY)
+
+    def backup_albums(self) -> str | None:
+        return self.backup_table(ALBUMS_KEY)
 
     def remove(self, file_id: str) -> None:
         with self._lock:
@@ -183,23 +199,23 @@ class CatalogBackup:
         for fid, m in self.store.items():
             if (fid not in refs or fid in dirty) and self.needs_backup(m):
                 out.append(fid)
-        if FOLDERS_KEY in dirty or (
-            self.folders is not None and FOLDERS_KEY not in refs and self.folders.export()
-        ):
-            out.append(FOLDERS_KEY)
+        for key in TABLE_KEYS:
+            store = self._table(key)
+            if key in dirty or (store is not None and key not in refs and store.export()):
+                out.append(key)
         return out
 
     def status(self) -> dict:
         refs = self._load_refs()
-        return {"backed_up": len(refs) - (FOLDERS_KEY in refs), "pending": len(self.pending())}
+        return {"backed_up": len([k for k in refs if k not in TABLE_KEYS]), "pending": len(self.pending())}
 
     def sync(self) -> int:
         """Back up anything not yet backed up (e.g. after a network failure)."""
         done = 0
         for fid in self.pending():
             try:
-                if fid == FOLDERS_KEY:
-                    self.backup_folders()
+                if fid in TABLE_KEYS:
+                    self.backup_table(fid)
                 else:
                     self.backup(fid)
                 done += 1
@@ -212,7 +228,7 @@ class CatalogBackup:
         report = RestoreReport()
         refs = self._load_refs()
         newest: dict[str, tuple[float, str, dict]] = {}  # file id -> (saved_at, ref, payload)
-        folder_tables: list[tuple[float, str, dict]] = []
+        tables: dict[str, list[tuple[float, str, dict]]] = {"folders": [], "albums": []}
         for ref in self.adapter.list_refs():
             try:
                 blob = self.adapter.get(ref)
@@ -227,8 +243,8 @@ class CatalogBackup:
                     continue
                 payload = json.loads(key.open(blob[len(MAGIC) + 16 :], AAD))
                 saved = float(payload.get("saved_at") or 0)
-                if payload.get("kind") == "folders":
-                    folder_tables.append((saved, ref, payload))
+                if payload.get("kind") in tables:
+                    tables[payload["kind"]].append((saved, ref, payload))
                     continue
                 file_id = payload["file_id"]
                 if file_id in newest and newest[file_id][0] >= saved:
@@ -260,10 +276,12 @@ class CatalogBackup:
                 log.warning("Skipping catalog entry for %s: %s", file_id, exc)
                 report.unreadable += 1
 
-        if folder_tables and self.folders is not None:
-            _, ref, payload = max(folder_tables, key=lambda t: t[0])
-            report.folders = self.folders.merge(payload.get("folders") or {})
-            refs.setdefault(FOLDERS_KEY, ref)
+        for key, kind in TABLE_KEYS.items():
+            store = self._table(key)
+            if tables[kind] and store is not None:
+                _, ref, payload = max(tables[kind], key=lambda t: t[0])
+                setattr(report, kind, store.merge(payload.get(kind) or {}))
+                refs.setdefault(key, ref)
         with self._lock:
             self._save_refs(refs)
         return report

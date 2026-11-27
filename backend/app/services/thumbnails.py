@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import re
 import warnings
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from PIL import Image, ImageOps
@@ -55,6 +56,21 @@ class ThumbnailCache:
             tmp.unlink(missing_ok=True)
             return False
 
+    def dhash(self, file_id: str) -> int | None:
+        """64-bit difference hash of the thumbnail: equal for the same picture
+        resized or re-saved. None without a thumbnail."""
+        try:
+            with Image.open(self.path(file_id)) as im:
+                g = im.convert("L").resize((9, 8), Image.Resampling.LANCZOS)
+                px = g.tobytes()
+        except Exception:
+            return None
+        bits = 0
+        for row in range(8):
+            for col in range(8):
+                bits = (bits << 1) | (px[row * 9 + col] > px[row * 9 + col + 1])
+        return bits
+
     def delete(self, file_id: str) -> None:
         self.path(file_id).unlink(missing_ok=True)
 
@@ -63,3 +79,37 @@ class ThumbnailCache:
 
 
 Image.MAX_IMAGE_PIXELS = MAX_PIXELS
+
+
+_EXIF_DT = re.compile(r"^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})")
+_OFFSET = re.compile(r"^([+-])(\d{2}):(\d{2})$")
+
+
+def taken_at(source: Path | str) -> float | None:
+    """When a photo was taken, from its EXIF DateTimeOriginal (or DateTime).
+    EXIF times are local; OffsetTimeOriginal is used when present, otherwise
+    this PC's time zone. None when there is no usable date."""
+    try:
+        with Image.open(source) as im:
+            exif = im.getexif()
+            sub = exif.get_ifd(0x8769)
+            raw = sub.get(0x9003) or exif.get(0x0132)
+            offset = sub.get(0x9011)
+    except Exception:
+        return None
+    m = _EXIF_DT.match(str(raw or "").strip())
+    if not m:
+        return None
+    try:
+        dt = datetime(*map(int, m.groups()))
+    except ValueError:
+        return None
+    o = _OFFSET.match(str(offset or "").strip())
+    if o:
+        delta = timedelta(hours=int(o.group(2)), minutes=int(o.group(3)))
+        dt = dt.replace(tzinfo=timezone(delta if o.group(1) == "+" else -delta))
+    try:
+        ts = dt.timestamp()
+    except (OverflowError, OSError, ValueError):
+        return None
+    return ts if 0 < ts < 4_102_444_800 else None  # 1970..2100

@@ -5,6 +5,9 @@ import {
   CloudUpload,
   Download,
   FolderInput,
+  ImageMinus,
+  ImagePlus,
+  PencilLine,
   RotateCcw,
   Star,
   X,
@@ -24,12 +27,14 @@ import {
   Upload,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
-import { api, sharing, updates, type BotCheck, type BulkAction, type Share, type UpdateInfo, type DiscordUser, type FileInfo, type FileKind, type FolderInfo, type Job, type RecentFile, type Usage } from './api'
+import { api, sharing, updates, type BotCheck, type BulkAction, type Share, type UpdateInfo, type DiscordUser, type FileInfo, type FileKind, type FolderInfo, type Job, type RecentFile, type Usage, type Album, type DuplicateGroup } from './api'
 import { ContextMenu } from './components/ContextMenu'
 import { MoveDialog, NameDialog } from './components/Dialogs'
 import { FileGrid } from './components/FileGrid'
 import { fileKey, folderKey, useDropTarget } from './selection'
 import { UsageMeter, UsagePanel } from './components/Usage'
+import { AlbumCards, AlbumPicker, DuplicateList, Scrubber, Timeline } from './components/Photos'
+import { byMonth, photoDate } from './photos'
 import { VersionDialog } from './components/Versions'
 import { ShareDialog, SharingView } from './components/Sharing'
 import { StorageSettings } from './components/StorageSettings'
@@ -48,6 +53,18 @@ type Dialog =
   | { kind: 'rename'; target: Target }
   | { kind: 'move'; target: Target }
   | { kind: 'move-many'; keys: string[] }
+  | { kind: 'new-album'; files: string[] }
+  | { kind: 'rename-album'; album: Album }
+  | { kind: 'album-pick'; files: string[] }
+
+type PhotoTab = 'library' | 'favorites' | 'albums' | 'duplicates'
+const PHOTO_TABS: { id: PhotoTab; label: string }[] = [
+  { id: 'library', label: 'Library' },
+  { id: 'favorites', label: 'Favorites' },
+  { id: 'albums', label: 'Albums' },
+  { id: 'duplicates', label: 'Duplicates' },
+]
+const isMedia = (f: FileInfo) => f.kind === 'image' || f.kind === 'video'
 
 const KIND_FILTERS: { value: '' | FileKind; label: string }[] = [
   { value: '', label: 'Any type' },
@@ -102,10 +119,6 @@ function DropButton({
   )
 }
 
-function monthKey(iso: string) {
-  return new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'long' })
-}
-
 export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut: () => void }) {
   const [theme, toggleTheme] = useTheme()
   const [view, setView] = useState<View>('drive')
@@ -138,6 +151,11 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const anchor = useRef<string | null>(null) // where a Shift-click range starts
   const [versionsFor, setVersionsFor] = useState<FileInfo | null>(null)
+  const [photoTab, setPhotoTab] = useState<PhotoTab>('library')
+  const [albums, setAlbums] = useState<Album[] | null>(null)
+  const [openAlbum, setOpenAlbum] = useState<Album | null>(null)
+  const [dupes, setDupes] = useState<DuplicateGroup[] | null>(null)
+  const scrollRef = useRef<HTMLElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const queue = useRef<{ file: File; key: string; ctrl: AbortController; folder: string }[]>([])
   const busy = useRef(false)
@@ -519,13 +537,48 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     if (view === 'starred') return (files ?? []).filter((f) => f.starred)
     let list = files ?? []
     if (view === 'photos') {
-      list = list.filter((f) => f.kind === 'image' || f.kind === 'video')
+      if (photoTab === 'albums') list = openAlbum?.files ?? []
+      else if (photoTab === 'duplicates') return (dupes ?? []).flatMap((g) => g.files)
+      else list = list.filter((f) => isMedia(f) && (photoTab === 'library' || f.starred))
       const lq = q.toLowerCase()
-      return lq ? list.filter((f) => f.name.toLowerCase().includes(lq)) : list
+      if (lq) list = list.filter((f) => f.name.toLowerCase().includes(lq))
+      return photoTab === 'albums' ? list : [...list].sort((a, b) => photoDate(b).localeCompare(photoDate(a)))
     }
     if (searching) return results ?? []
     return list.filter((f) => f.folder_id === folderId)
-  }, [files, trashFiles, recents, view, q, searching, results, folderId])
+  }, [files, trashFiles, recents, view, q, searching, results, folderId, photoTab, openAlbum, dupes])
+
+  // Photos: albums and duplicate groups load when their tab is open and
+  // reload whenever the file list changes
+  const openAlbumId = openAlbum?.id
+  useEffect(() => {
+    if (view !== 'photos') return
+    if (photoTab === 'albums') {
+      api.albums().then(setAlbums, (e) => notify((e as Error).message, true))
+      if (openAlbumId) api.album(openAlbumId).then(setOpenAlbum, () => setOpenAlbum(null))
+    }
+    if (photoTab === 'duplicates') api.duplicates().then(setDupes, (e) => notify((e as Error).message, true))
+  }, [view, photoTab, files, openAlbumId, notify])
+
+  const months = useMemo(
+    () => (view === 'photos' && (photoTab === 'library' || photoTab === 'favorites') ? byMonth(visible) : []),
+    [view, photoTab, visible],
+  )
+
+  const addToAlbum = useCallback(
+    async (album: Album | null, name: string, fileIds: string[]) => {
+      try {
+        const a = album ? await api.albumFiles(album.id, fileIds) : await api.createAlbum(name, fileIds)
+        notify(album ? `Added to ${a.name}` : `Made the album "${a.name}"`)
+        if (openAlbum?.id === a.id) setOpenAlbum(a)
+        api.albums().then(setAlbums, () => undefined)
+      } catch (e) {
+        notify((e as Error).message, true)
+      }
+      clearSelection()
+    },
+    [notify, openAlbum, clearSelection],
+  )
 
   const visibleFolders = useMemo(() => {
     if (view === 'trash') return folders.filter((f) => f.trashed_at && !byId.get(f.parent)?.in_trash)
@@ -549,6 +602,13 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     const d = dialog
     setDialog(null)
     if (d.kind === 'new-folder') return run(() => api.createFolder(value, folderId))
+    if (d.kind === 'album-pick') return
+    if (d.kind === 'new-album') {
+      setPhotoTab('albums')
+      return addToAlbum(null, value, d.files)
+    }
+    if (d.kind === 'rename-album')
+      return run(async () => setOpenAlbum(await api.renameAlbum(d.album.id, value)), 'Album renamed')
     const dest = value === 'root' ? '' : value
     if (d.kind === 'move-many') return moveItems(d.keys, dest)
     const { file, folder } = d.target
@@ -578,7 +638,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
   }, [dialog, folders, byId])
 
   // selection is per view and folder
-  useEffect(() => clearSelection(), [view, folderId, searching, clearSelection])
+  useEffect(() => clearSelection(), [view, folderId, searching, photoTab, openAlbum?.id, clearSelection])
   const visibleKeys = useMemo(
     () => new Set([...visibleFolders.map(folderKey), ...visible.map(fileKey)]),
     [visible, visibleFolders],
@@ -797,6 +857,24 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
             </>
           )}
           {(view === 'recent' || view === 'starred') && layoutToggle}
+          {view === 'photos' && (
+            <div role="tablist" aria-label="Photos" className="order-last flex w-full gap-1">
+              {PHOTO_TABS.map((t) => (
+                <button
+                  key={t.id}
+                  role="tab"
+                  aria-selected={photoTab === t.id}
+                  onClick={() => {
+                    setPhotoTab(t.id)
+                    setOpenAlbum(null)
+                  }}
+                  className={`rounded-full px-3 py-1 text-sm ${photoTab === t.id ? 'bg-accent-soft font-medium text-accent' : 'text-fg-2 hover:bg-surface-2 hover:text-fg'}`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          )}
           {view === 'drive' && !searching && (
             <button
               onClick={() => setDialog({ kind: 'new-folder' })}
@@ -863,17 +941,39 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
                     <Link2 size={16} aria-hidden /> Share
                   </button>
                 )}
-                <button onClick={() => setDialog({ kind: 'move-many', keys: sel })} className={barBtn}>
-                  <FolderInput size={16} aria-hidden /> Move
-                </button>
+                {view === 'photos' && openAlbum ? (
+                  <button
+                    onClick={() =>
+                      void run(async () => {
+                        setOpenAlbum(await api.albumFiles(openAlbum.id, [], selFiles.map((f) => f.id)))
+                        clearSelection()
+                      }, 'Removed from the album (the photos are still in your library)')
+                    }
+                    className={barBtn}
+                  >
+                    <ImageMinus size={16} aria-hidden /> Remove from album
+                  </button>
+                ) : (
+                  selFiles.length > 0 &&
+                  (view === 'photos' || selFiles.some(isMedia)) && (
+                    <button onClick={() => setDialog({ kind: 'album-pick', files: selFiles.map((f) => f.id) })} className={barBtn}>
+                      <ImagePlus size={16} aria-hidden /> Add to album
+                    </button>
+                  )
+                )}
+                {view !== 'photos' && (
+                  <button onClick={() => setDialog({ kind: 'move-many', keys: sel })} className={barBtn}>
+                    <FolderInput size={16} aria-hidden /> Move
+                  </button>
+                )}
                 {selFiles.length > 0 &&
                   (selFiles.every((f) => f.starred) ? (
                     <button onClick={() => void bulk('unstar', selFiles.map(fileKey), '', 'Removed {n} star(s)')} className={barBtn}>
-                      <Star size={16} aria-hidden /> Remove star
+                      <Star size={16} aria-hidden /> {view === 'photos' ? 'Remove from favorites' : 'Remove star'}
                     </button>
                   ) : (
-                    <button onClick={() => void bulk('star', selFiles.map(fileKey), '', 'Starred {n}')} className={barBtn}>
-                      <Star size={16} aria-hidden /> Star
+                    <button onClick={() => void bulk('star', selFiles.map(fileKey), '', view === 'photos' ? 'Added {n} to favorites' : 'Starred {n}')} className={barBtn}>
+                      <Star size={16} aria-hidden /> {view === 'photos' ? 'Favorite' : 'Star'}
                     </button>
                   ))}
                 <button onClick={() => void bulk('trash', sel, '', 'Moved {n} to the trash')} className={`${barBtn} text-danger`}>
@@ -887,7 +987,8 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
           </div>
         )}
 
-        <section className="min-h-0 flex-1 overflow-y-auto p-6">
+        <div className="relative flex min-h-0 flex-1 flex-col">
+        <section ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto p-6">
           {view === 'sharing' ? (
             <SharingView notify={notify} onSaved={trackJob} />
           ) : view === 'settings' ? (
@@ -917,6 +1018,70 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
             </div>
           ) : files === null ? (
             <p role="status" className="py-16 text-center text-sm text-fg-2">Loading…</p>
+          ) : view === 'photos' && photoTab === 'albums' && !openAlbum ? (
+            albums === null ? (
+              <p role="status" className="py-16 text-center text-sm text-fg-2">Loading…</p>
+            ) : (
+              <AlbumCards
+                albums={albums}
+                onOpen={(a) => {
+                  setOpenAlbum(a)
+                  api.album(a.id).then(setOpenAlbum, (e) => notify((e as Error).message, true))
+                }}
+                onNew={() => setDialog({ kind: 'new-album', files: [] })}
+              />
+            )
+          ) : view === 'photos' && openAlbum ? (
+            <>
+              <div className="mb-5 flex flex-wrap items-center gap-2">
+                <button onClick={() => setOpenAlbum(null)} className="text-sm text-fg-2 hover:text-fg">
+                  Albums
+                </button>
+                <ChevronRight size={14} className="text-fg-2" aria-hidden />
+                <h2 className="font-semibold">{openAlbum.name}</h2>
+                <span className="text-sm text-fg-2">· {openAlbum.count} {openAlbum.count === 1 ? 'item' : 'items'}</span>
+                <button onClick={() => setDialog({ kind: 'rename-album', album: openAlbum })} className={`${barBtn} ml-auto`}>
+                  <PencilLine size={16} aria-hidden /> Rename
+                </button>
+                <button
+                  onClick={() =>
+                    confirm(`Delete the album "${openAlbum.name}"? The photos in it stay in your library.`) &&
+                    void run(async () => {
+                      await api.deleteAlbum(openAlbum.id)
+                      setOpenAlbum(null)
+                    }, 'Album deleted')
+                  }
+                  className={`${barBtn} text-danger`}
+                >
+                  <Trash2 size={16} aria-hidden /> Delete album
+                </button>
+              </div>
+              {visible.length === 0 ? (
+                <p className="py-12 text-center text-sm text-fg-2">
+                  This album is empty. In Library, select photos and choose Add to album.
+                </p>
+              ) : (
+                <FileGrid files={visible} layout="grid" onOpen={openFile} onMenu={(file, x, y) => setMenu({ target: { file }, x, y })} selected={selected} onSelect={onSelect} />
+              )}
+            </>
+          ) : view === 'photos' && photoTab === 'duplicates' ? (
+            dupes === null ? (
+              <p role="status" className="py-16 text-center text-sm text-fg-2">Looking for duplicates…</p>
+            ) : dupes.length === 0 ? (
+              <p className="py-16 text-center text-sm text-fg-2">No duplicate photos or videos found.</p>
+            ) : (
+              <DuplicateList
+                groups={dupes}
+                grid={(group) => (
+                  <FileGrid files={group} layout="grid" showPath onOpen={openFile} onMenu={(file, x, y) => setMenu({ target: { file }, x, y })} selected={selected} onSelect={onSelect} />
+                )}
+                onKeepNewest={(g) => {
+                  const rest = [...g.files].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(1)
+                  if (confirm(`Move ${rest.length} older ${rest.length === 1 ? 'copy' : 'copies'} to the trash? You can restore them from Trash.`))
+                    void bulk('trash', rest.map(fileKey), '', 'Moved {n} to the trash')
+                }}
+              />
+            )
           ) : visible.length === 0 && visibleFolders.length === 0 ? (
             <div className="flex flex-col items-center gap-3 py-20 text-center">
               {view === 'trash' ? (
@@ -934,7 +1099,9 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
                       : searching || q
                     ? 'Nothing matches your search'
                     : view === 'photos'
-                      ? 'No photos or videos yet'
+                      ? photoTab === 'favorites'
+                        ? 'No favorites yet'
+                        : 'No photos or videos yet'
                       : folderId
                         ? 'This folder is empty'
                         : 'Your Drive is empty'}
@@ -948,24 +1115,12 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
               )}
             </div>
           ) : view === 'photos' ? (
-            Object.entries(
-              visible.reduce<Record<string, FileInfo[]>>((acc, f) => {
-                ;(acc[monthKey(f.created_at)] ??= []).push(f)
-                return acc
-              }, {}),
-            ).map(([month, group]) => (
-              <div key={month} className="mb-8">
-                <h2 className="mb-3 text-sm font-medium text-fg-2">{month}</h2>
-                <FileGrid
-                  files={group}
-                  layout="grid"
-                  onOpen={openFile}
-                  onMenu={(file, x, y) => setMenu({ target: { file }, x, y })}
-                  selected={selected}
-                  onSelect={onSelect}
-                />
-              </div>
-            ))
+            <Timeline
+              months={months}
+              grid={(group) => (
+                <FileGrid files={group} layout="grid" onOpen={openFile} onMenu={(file, x, y) => setMenu({ target: { file }, x, y })} selected={selected} onSelect={onSelect} />
+              )}
+            />
           ) : (
             <>
               {view === 'trash' && (
@@ -996,6 +1151,8 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
             </>
           )}
         </section>
+        {months.length > 1 && <Scrubber months={months} scrollRef={scrollRef} />}
+        </div>
       </main>
 
       {dragging && (
@@ -1025,6 +1182,28 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
           onSubmit={submitDialog}
           onClose={() => setDialog(null)}
         />
+      )}
+      {dialog?.kind === 'album-pick' && (
+        <AlbumPicker
+          count={dialog.files.length}
+          onPick={(a) => {
+            const files = dialog.files
+            setDialog(null)
+            void addToAlbum(a, '', files)
+          }}
+          onCreate={(name) => {
+            const files = dialog.files
+            setDialog(null)
+            void addToAlbum(null, name, files)
+          }}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog?.kind === 'new-album' && (
+        <NameDialog title="New album" confirmLabel="Create" onSubmit={submitDialog} onClose={() => setDialog(null)} />
+      )}
+      {dialog?.kind === 'rename-album' && (
+        <NameDialog title="Rename album" initial={dialog.album.name} confirmLabel="Rename" onSubmit={submitDialog} onClose={() => setDialog(null)} />
       )}
       {dialog?.kind === 'move-many' && (
         <MoveDialog
