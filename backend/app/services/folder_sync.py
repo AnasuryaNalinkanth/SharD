@@ -1,0 +1,318 @@
+"""Folder sync: keep a copy of chosen folders on this PC backed up in SharD,
+like a desktop sync client, one way (PC to SharD).
+
+- Each synced folder gets a SharD folder of the same name at the top of
+  Drive; subfolders are mirrored as SharD folders.
+- A scan walks the folder (standard library only, no watcher service) and
+  compares every file's size and modification time with what was synced
+  last time (``sync.json`` holds the index, so a scan after the app was
+  closed catches up on everything that changed meanwhile).
+- New file: uploaded. Changed file: uploaded again, and the old copy goes
+  into the file's version history. Deleted file: its SharD copy is moved to
+  the trash (restorable), never deleted for good.
+- Uploads are normal durable transfer jobs (resume, retry, cancel; one at a
+  time). A file still being written (changed in the last few seconds) waits
+  for the next scan.
+- Scans run on start and then every ``interval`` seconds while the app is
+  open; each folder can be paused, and **Sync now** scans at once.
+
+Renaming or moving a file on the PC shows up as a delete plus a new file, so
+it is uploaded again. Changes made in SharD are not copied back to the PC.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import shutil
+import threading
+import time
+import uuid
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from app.services.folders import FolderError, UnknownFolderError
+from app.services.manifest_store import UnknownFileError
+
+if TYPE_CHECKING:
+    from app.services.library import Library
+
+log = logging.getLogger("shard.sync")
+
+SETTLE_SECONDS = 5  # a file changed more recently than this is probably still being written
+SCAN_INTERVAL = 60.0
+MAX_EVENTS = 60
+SKIP_NAMES = {"desktop.ini", "thumbs.db", ".ds_store"}
+SKIP_PREFIXES = ("~$", ".~", "~lock.")
+SKIP_SUFFIXES = (".tmp", ".part", ".crdownload", ".partial", ".download", ".swp")
+
+
+class SyncError(ValueError):
+    """Something the user can fix (shown as a 400)."""
+
+
+def _skip(name: str) -> bool:
+    low = name.lower()
+    return low in SKIP_NAMES or low.startswith(SKIP_PREFIXES) or low.endswith(SKIP_SUFFIXES)
+
+
+class FolderSync:
+    def __init__(self, library: "Library", root: Path | str, interval: float = SCAN_INTERVAL) -> None:
+        self.library = library
+        self.path = Path(root) / "sync.json"
+        self.interval = interval
+        self.now = time.time
+        self._lock = threading.RLock()
+        self._scan_lock = threading.Lock()
+        self._stop = threading.Event()
+        self._wake = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._data = self._read()
+
+    # --- persistence ------------------------------------------------------------
+
+    def _read(self) -> dict:
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            if isinstance(data.get("folders"), dict):
+                return data
+        except (FileNotFoundError, ValueError, AttributeError):
+            pass
+        return {"v": 1, "folders": {}}
+
+    def _write(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self._data), encoding="utf-8")
+        os.replace(tmp, self.path)
+
+    def _event(self, f: dict, what: str, name: str) -> None:
+        f.setdefault("events", []).insert(0, {"at": self.now(), "what": what, "name": name})
+        del f["events"][MAX_EVENTS:]
+
+    # --- public -------------------------------------------------------------------
+
+    def _public(self, sid: str, f: dict) -> dict:
+        jobs = {j["id"]: j for j in self.library.transfers.list()}
+        pending = sum(1 for e in f["index"].values()
+                      if e.get("job") in jobs and jobs[e["job"]]["state"] in ("queued", "running", "retrying"))
+        return {
+            "id": sid, "path": f["path"], "name": Path(f["path"]).name or f["path"], "folder_id": f["folder_id"],
+            "paused": f["paused"], "files": len(f["index"]), "pending": pending,
+            "last_scan_at": f.get("last_scan_at"), "error": f.get("error"),
+            "events": f.get("events", [])[:20],
+        }
+
+    def list(self) -> list[dict]:
+        with self._lock:
+            return [self._public(s, f) for s, f in sorted(self._data["folders"].items(), key=lambda kv: kv[1]["path"].lower())]
+
+    def get(self, sid: str) -> dict:
+        with self._lock:
+            return self._public(sid, self._folder(sid))
+
+    def _folder(self, sid: str) -> dict:
+        try:
+            return self._data["folders"][sid]
+        except KeyError:
+            raise KeyError(sid) from None
+
+    def add(self, local: str) -> dict:
+        """Start syncing a folder on this PC; scans it right away (in the background)."""
+        p = Path(os.path.expandvars(os.path.expanduser((local or "").strip().strip('"'))))
+        if not p.is_absolute() or not p.is_dir():
+            raise SyncError("Choose a folder that exists on this PC")
+        p = p.resolve()
+        data_root = self.path.parent.resolve()
+        if p == data_root or data_root in p.parents or p in data_root.parents:
+            raise SyncError("That folder holds SharD's own data and can't be synced")
+        with self._lock:
+            for f in self._data["folders"].values():
+                other = Path(f["path"])
+                if p == other or other in p.parents or p in other.parents:
+                    raise SyncError(f"That overlaps a folder already being synced ({other})")
+            name = p.name or str(p).replace(":", "").strip("\\/") or "Folder"
+            folder_id = self.library.create_folder(f"{name}", "")["id"]
+            sid = uuid.uuid4().hex
+            self._data["folders"][sid] = {"path": str(p), "folder_id": folder_id, "paused": False,
+                                          "index": {}, "dirs": {"": folder_id}, "events": []}
+            self._write()
+        self.kick()
+        return self.get(sid)
+
+    def set_paused(self, sid: str, paused: bool) -> dict:
+        with self._lock:
+            self._folder(sid)["paused"] = bool(paused)
+            self._write()
+        if not paused:
+            self.kick()
+        return self.get(sid)
+
+    def remove(self, sid: str) -> None:
+        """Stop syncing. What is already in SharD stays there."""
+        with self._lock:
+            self._folder(sid)
+            del self._data["folders"][sid]
+            self._write()
+
+    # --- background loop ------------------------------------------------------------
+
+    def start(self) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._loop, name="shard-sync", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._wake.set()
+
+    def kick(self) -> None:
+        """Scan soon (Sync now, a folder added or resumed)."""
+        self._wake.set()
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                self.scan_all()
+            except Exception:  # never let the loop die
+                log.exception("Folder sync scan failed")
+            self._wake.wait(self.interval)
+            self._wake.clear()
+
+    def scan_all(self) -> dict:
+        totals = {"uploaded": 0, "trashed": 0}
+        with self._lock:
+            ids = [s for s, f in self._data["folders"].items() if not f["paused"]]
+        for sid in ids:
+            if self._stop.is_set():
+                break
+            r = self.scan(sid)
+            totals["uploaded"] += r["uploaded"]
+            totals["trashed"] += r["trashed"]
+        return totals
+
+    # --- one scan ----------------------------------------------------------------------
+
+    def _dir_folder(self, f: dict, rel_dir: str) -> str:
+        """The SharD folder for a subfolder of the synced folder (made if needed)."""
+        dirs = f["dirs"]
+        fid = dirs.get(rel_dir)
+        lib = self.library
+        if fid and lib.folders.exists(fid) and not lib.folders.in_trash(fid):
+            return fid
+        parent_rel, _, name = rel_dir.rpartition("/")
+        parent = self._dir_folder(f, parent_rel) if rel_dir else ""
+        if not rel_dir:
+            raise SyncError("The SharD folder for this sync was deleted or is in the trash. "
+                            "Restore it, or remove this folder from sync and add it again.")
+        existing = next((x["id"] for x in lib.folder_list()
+                         if x["parent"] == parent and x["name"] == name and not x["in_trash"]), None)
+        dirs[rel_dir] = existing or lib.create_folder(name, parent)["id"]
+        return dirs[rel_dir]
+
+    def _walk(self, root: Path) -> dict[str, tuple[int, int, Path]]:
+        out: dict[str, tuple[int, int, Path]] = {}
+        stack = [(root, "")]
+        while stack:
+            d, rel = stack.pop()
+            try:
+                entries = list(os.scandir(d))
+            except OSError as exc:
+                if rel == "":
+                    raise
+                log.warning("Can't read %s: %s", d, exc)
+                continue
+            for e in entries:
+                if _skip(e.name) or e.is_symlink():
+                    continue
+                r = f"{rel}/{e.name}" if rel else e.name
+                try:
+                    if e.is_dir(follow_symlinks=False):
+                        stack.append((Path(e.path), r))
+                    elif e.is_file(follow_symlinks=False):
+                        st = e.stat(follow_symlinks=False)
+                        out[r] = (st.st_size, st.st_mtime_ns, Path(e.path))
+                except OSError:
+                    continue
+        return out
+
+    def _alive(self, file_id: str | None) -> bool:
+        if not file_id:
+            return False
+        try:
+            m = self.library.engine.store.load(file_id)
+        except (UnknownFileError, ValueError):
+            return False
+        return not m.version_of and m.trashed_at is None
+
+    def scan(self, sid: str) -> dict:
+        """Compare the folder with what was synced and queue the differences."""
+        report = {"uploaded": 0, "trashed": 0}
+        with self._scan_lock:
+            with self._lock:
+                f = self._folder(sid)
+                root = Path(f["path"])
+            try:
+                seen = self._walk(root)
+            except OSError:
+                with self._lock:
+                    f["error"] = "The folder can't be found on this PC (unplugged drive, renamed or deleted?)"
+                    f["last_scan_at"] = self.now()
+                    self._write()
+                return report
+            jobs = {j["id"]: j for j in self.library.transfers.list()}
+            settle = (self.now() - SETTLE_SECONDS) * 1e9
+            lib = self.library
+            with self._lock:  # work on a copy; copying big files must not block the app
+                index = json.loads(json.dumps(f["index"]))
+                dirs = dict(f["dirs"])
+            work = {"dirs": dirs}
+            events: list[tuple[str, str]] = []
+            error = None
+            try:
+                for rel, (size, mtime, path) in sorted(seen.items()):
+                    old = index.get(rel)
+                    job = jobs.get(old.get("job")) if old else None
+                    if job and job["state"] in ("queued", "running", "retrying"):
+                        continue  # still uploading the last change
+                    if old and old["size"] == size and old["mtime"] == mtime:
+                        continue  # unchanged (a failed upload is retried from Transfers)
+                    if mtime > settle:
+                        continue  # still being written; next scan
+                    folder_id = self._dir_folder(work, rel.rpartition("/")[0])
+                    lib.check_disk_space(size)
+                    job_id, tmp = lib.transfers.new_upload_path()
+                    try:
+                        shutil.copyfile(path, tmp)
+                    except OSError as exc:  # locked or vanished: try next scan
+                        tmp.unlink(missing_ok=True)
+                        log.info("Sync skipped %s for now: %s", rel, exc)
+                        continue
+                    new = lib.transfers.upload(job_id, tmp, rel.rpartition("/")[2], size, folder_id)
+                    index[rel] = {"size": size, "mtime": mtime, "job": new["id"], "file_id": new["file_id"]}
+                    events.append(("updated" if old else "added", rel))
+                    report["uploaded"] += 1
+                for rel in [r for r in index if r not in seen]:
+                    old = index.pop(rel)
+                    fid = old.get("file_id")
+                    if self._alive(fid):
+                        try:
+                            lib.trash(fid)
+                            events.append(("trashed", rel))
+                            report["trashed"] += 1
+                        except Exception as exc:
+                            log.warning("Sync could not trash %s: %s", rel, exc)
+            except (SyncError, FolderError, UnknownFolderError, OSError) as exc:
+                error = str(exc)
+            with self._lock:
+                if sid not in self._data["folders"]:
+                    return report  # removed while scanning
+                f["index"], f["dirs"], f["error"] = index, dirs, error
+                for what, name in events:
+                    self._event(f, what, name)
+                f["last_scan_at"] = self.now()
+                self._write()
+        return report

@@ -797,3 +797,45 @@ encrypted file-list backup in #shard-index follows all of it.
 - Version 0.2.0 with the whole feature round (Drive extras, version history,
   Photos, sharing extras, open in video player). Root `SharD.exe` updated and
   published as GitHub release v0.2.0, so 0.1.2+ installs offer the update.
+
+## 2026-11-28: Folder sync (desktop backup of a chosen folder)
+
+### Built
+- **Folder sync** screen: choose a folder on the PC (native folder picker in
+  the app; a path box in browser mode). SharD makes a Drive folder with the
+  same name and mirrors the subfolders.
+- One-way backup (PC to SharD), `services/folder_sync.py`: a scan walks the
+  folder with the standard library (no watcher library or service) and
+  compares size and modification time with `sync.json`. New files are
+  uploaded, changed files are uploaded again (the old copy goes to version
+  history), files deleted on the PC are moved to the SharD trash (never
+  deleted for good). Uploads are normal durable transfer jobs (resume,
+  retry, cancel, one at a time); each file is copied to the transfer folder
+  first, so the original can keep changing.
+- Scans run when SharD opens (catching up on everything changed while it was
+  closed) and every minute while it is open; **Sync now**, **Pause /
+  Resume** and **Stop syncing** (keeps what is in SharD) per folder. Status
+  shows files tracked, uploads pending, last check, errors (folder missing,
+  SharD folder trashed) and recent activity.
+- Skipped: files changed in the last 5 seconds (still being written; next
+  scan), Office lock files (`~$...`), temp/partial downloads, desktop.ini,
+  Thumbs.db, symlinks. Folders that overlap another synced folder or SharD's
+  own data folder are refused.
+- Routes: `GET/POST /api/sync`, `PATCH/DELETE /api/sync/{id}`,
+  `POST /api/sync/{id}/run`. Bridge: `pick_folder`.
+
+### Tests
+- `tests/test_folder_sync.py` (6): first backup with subfolders and skipped
+  files, no-op rescan, change becomes a version, delete goes to trash, file
+  still being written waits, catch-up after a restart, pause/resume, remove
+  keeps files, bad/overlapping/own-data folders refused, missing folder and
+  trashed target reported, routes. 263 passed, 1 skipped.
+- UI checked in a browser: add a folder, Sync now, status and activity.
+
+### Known limitations
+- One way only; edits in SharD don't reach the PC.
+- A renamed or moved file is seen as deleted + new, so it is uploaded again
+  (the old copy goes to the trash).
+- Scans by polling (every minute); a very large folder costs a directory walk
+  each minute, no file contents are read unless something changed.
+- Sync settings are per PC (`sync.json`), not in the #shard-index backup.

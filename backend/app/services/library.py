@@ -168,6 +168,9 @@ class Library:
 
         self.sharing = Sharing(self, engine.store.root.parent)  # share links
         self.recents = RecentStore(engine.store.root.parent / "recents.json")
+        from app.services.folder_sync import FolderSync
+
+        self.sync = FolderSync(self, engine.store.root.parent)  # folders on this PC backed up automatically
 
     @contextmanager
     def deferred_backups(self):
@@ -773,6 +776,7 @@ class Library:
 
     def close(self) -> None:
         """Signing out or switching account: pause transfers (they resume later)."""
+        self.sync.stop()
         self.transfers.close(timeout=5)
         self.sharing.stop()
         self.chunk_cache.close()

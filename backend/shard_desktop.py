@@ -96,6 +96,7 @@ def build_library(user_root: Path):
     print(f"Opened library {user_root.name}: cleanup {library.startup_cleanup()}", flush=True)
     library.transfers.start()  # continue uploads/downloads left unfinished last time
     library.sharing.start_sweeper()  # share links are revoked after 30 days
+    library.sync.start()  # catch up on synced folders, then rescan every minute
     if library.backup is not None:  # retry any file-list backups that failed last time
         threading.Thread(target=library.backup.sync, daemon=True).start()
     return library
@@ -172,6 +173,16 @@ class DesktopApi:
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
         return {"ok": True, "path": str(dest), "job": job}
+
+    def pick_folder(self) -> str | None:
+        """Native folder picker (for Folder sync)."""
+        import webview
+
+        dialog = getattr(getattr(webview, "FileDialog", None), "FOLDER", None) or webview.FOLDER_DIALOG
+        chosen = _desktop["window"].create_file_dialog(dialog)
+        if not chosen:
+            return None
+        return str(chosen if isinstance(chosen, str) else chosen[0])
 
     def open_in_app(self, file_id: str) -> dict:
         """Formats the viewer can't play: rebuild a verified copy in the

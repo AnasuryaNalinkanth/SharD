@@ -25,6 +25,22 @@ export interface FileInfo {
   taken_at: string | null
 }
 
+/** A folder on this PC backed up into SharD automatically (one way). */
+export interface SyncedFolder {
+  id: string
+  path: string
+  name: string
+  /** the SharD folder it goes into */
+  folder_id: string
+  paused: boolean
+  files: number
+  /** uploads queued or running */
+  pending: number
+  last_scan_at: number | null
+  error: string | null
+  events: { at: number; what: 'added' | 'updated' | 'trashed'; name: string }[]
+}
+
 export interface Album {
   id: string
   name: string
@@ -157,6 +173,7 @@ export interface CheckResult {
 interface DesktopBridge {
   save_file(id: string): Promise<{ ok: boolean; cancelled?: boolean; path?: string; job?: Job; error?: string }>
   save_zip(file_ids: string[], folder_ids: string[], name: string): Promise<{ ok: boolean; cancelled?: boolean; path?: string; job?: Job; error?: string }>
+  pick_folder(): Promise<string | null>
   open_in_app(id: string): Promise<{ ok: boolean; path?: string; error?: string }>
   open_discord_link(url: string): Promise<boolean>
 }
@@ -261,6 +278,13 @@ export const api = {
   deleteAlbum: (id: string) => send<void>('DELETE', `/api/albums/${id}`),
   albumFiles: (id: string, add: string[], remove: string[] = []) => post<Album>(`/api/albums/${id}/files`, { add, remove }),
   duplicates: () => request<DuplicateGroup[]>('/api/duplicates'),
+  syncList: () => request<SyncedFolder[]>('/api/sync'),
+  syncAdd: (path: string) => post<SyncedFolder>('/api/sync', { path }),
+  syncPause: (id: string, paused: boolean) => send<SyncedFolder>('PATCH', `/api/sync/${id}`, { paused }),
+  syncRemove: (id: string) => send<void>('DELETE', `/api/sync/${id}`),
+  syncNow: (id: string) => post<{ uploaded: number; trashed: number; folder: SyncedFolder }>(`/api/sync/${id}/run`),
+  /** native folder picker in the app; null when cancelled or in a browser */
+  pickFolder: async (): Promise<string | null> => (window.pywebview?.api?.pick_folder ? window.pywebview.api.pick_folder() : null),
   /** The SharD app can hand videos, music and pictures to the PC's own player. */
   canOpenInApp: () => !!window.pywebview?.api?.open_in_app,
   async openInApp(id: string): Promise<void> {

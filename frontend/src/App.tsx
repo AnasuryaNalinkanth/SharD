@@ -5,6 +5,7 @@ import {
   CloudUpload,
   Download,
   FolderInput,
+  FolderSync,
   ImageMinus,
   ImagePlus,
   PencilLine,
@@ -36,6 +37,7 @@ import { UsageMeter, UsagePanel } from './components/Usage'
 import { AlbumCards, AlbumPicker, DuplicateList, Scrubber, Timeline } from './components/Photos'
 import { byMonth, photoDate } from './photos'
 import { VersionDialog } from './components/Versions'
+import { SyncView } from './components/Sync'
 import { ShareDialog, SharingView } from './components/Sharing'
 import { StorageSettings } from './components/StorageSettings'
 import { TransferList, type LocalUpload } from './components/Transfers'
@@ -44,7 +46,7 @@ import { Viewer } from './components/Viewer'
 import { FOLDER_MENU, TRASH_MENU, fileMenu, type MenuAction } from './menus'
 import { makeThumbnail, thumbSourceFor } from './previews'
 
-type View = 'drive' | 'recent' | 'starred' | 'photos' | 'sharing' | 'trash' | 'transfers' | 'settings'
+type View = 'drive' | 'recent' | 'starred' | 'photos' | 'sharing' | 'sync' | 'trash' | 'transfers' | 'settings'
 
 /** Something a menu or dialog acts on. */
 type Target = { file: FileInfo; folder?: undefined } | { folder: FolderInfo; file?: undefined }
@@ -271,6 +273,12 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     const timer = window.setInterval(() => void loadJobs(), 1000)
     return () => window.clearInterval(timer)
   }, [jobsActive, loadJobs])
+
+  // folder sync queues uploads by itself: pick them up and show new folders
+  const syncActivity = useCallback(() => {
+    void loadJobs()
+    void refresh()
+  }, [loadJobs, refresh])
 
   const jobAction = useCallback(
     async (fn: (id: string) => Promise<Job>, id: string) => {
@@ -682,12 +690,13 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     { id: 'starred', label: 'Starred', Icon: Star },
     { id: 'photos', label: 'Photos', Icon: Images },
     { id: 'sharing', label: 'Sharing', Icon: Link2 },
+    { id: 'sync', label: 'Folder sync', Icon: FolderSync },
     { id: 'trash', label: 'Trash', Icon: Trash2 },
     { id: 'transfers', label: 'Transfers', Icon: ArrowUpDown, badge: activeTransfers },
     { id: 'settings', label: 'Storage', Icon: Settings },
   ]
 
-  const title = { drive: 'Drive', recent: 'Recent', starred: 'Starred', photos: 'Photos', sharing: 'Sharing', trash: 'Trash', transfers: 'Transfers', settings: 'Storage' }[view]
+  const title = { drive: 'Drive', recent: 'Recent', starred: 'Starred', photos: 'Photos', sharing: 'Sharing', sync: 'Folder sync', trash: 'Trash', transfers: 'Transfers', settings: 'Storage' }[view]
 
   const barBtn = 'flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm hover:bg-surface-2'
   const layoutToggle = (
@@ -905,7 +914,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
           )}
           <button
             onClick={() => inputRef.current?.click()}
-            className={`flex items-center gap-2 rounded-lg bg-accent px-3.5 py-1.5 text-sm font-medium text-on-accent hover:bg-accent-hover ${view === 'transfers' || view === 'settings' || view === 'sharing' ? 'ml-auto' : ''}`}
+            className={`flex items-center gap-2 rounded-lg bg-accent px-3.5 py-1.5 text-sm font-medium text-on-accent hover:bg-accent-hover ${view === 'transfers' || view === 'settings' || view === 'sharing' || view === 'sync' ? 'ml-auto' : ''}`}
           >
             <Upload size={16} aria-hidden /> Upload
           </button>
@@ -1007,6 +1016,15 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
         <section ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto p-6">
           {view === 'sharing' ? (
             <SharingView notify={notify} onSaved={trackJob} />
+          ) : view === 'sync' ? (
+            <SyncView
+              notify={notify}
+              onActivity={syncActivity}
+              onOpenFolder={(id) => {
+                setView('drive')
+                setFolderId(id)
+              }}
+            />
           ) : view === 'settings' ? (
             <>
               <UsagePanel usage={usage} provider={storage?.provider} channelId={storage?.channel_id} serverName={storage?.server_name} />

@@ -94,6 +94,10 @@ In priority order. Details and test results in DEVLOG.
    without FFmpeg (too heavy), so the app offers **Open in my video player**
    (a verified copy opened with the PC's default app).
 
+6. **Folder sync (done 2026-11-28):** back up chosen PC folders into SharD
+   automatically, one way, with catch-up after the app was closed, pause and
+   activity. Possible follow-ups: two-way sync, detecting renames.
+
 Not in this round: database, Android, iOS.
 
 ## Later

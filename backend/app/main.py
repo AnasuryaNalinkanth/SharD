@@ -19,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from app.api.auth import build_auth_router
 from app.api.files import build_router
 from app.api.photos import build_photos_router
+from app.api.sync import build_sync_router
 from app.api.settings import build_settings_router
 from app.api.sharing import build_sharing_router
 from app.api.updates import build_updates_router
@@ -73,6 +74,7 @@ def create_app(
 
     app.include_router(build_router(library, max_upload_bytes))
     app.include_router(build_photos_router(library))
+    app.include_router(build_sync_router(library))
     owner = (lambda: (state.user or {}).get("display_name") or (state.user or {}).get("username") or "") if state else None
     app.include_router(build_sharing_router(library, owner))
     if updater is None:
