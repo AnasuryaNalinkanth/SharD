@@ -3,7 +3,17 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { FolderInfo } from '../api'
 import { treeOrder } from '../menus'
 
-export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Modal({
+  title,
+  onClose,
+  children,
+  wide = false,
+}: {
+  title: string
+  onClose: () => void
+  children: ReactNode
+  wide?: boolean
+}) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
     window.addEventListener('keydown', onKey)
@@ -18,7 +28,7 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="w-full max-w-sm rounded-xl border border-line bg-surface p-5 shadow-xl"
+        className={`w-full ${wide ? 'max-w-lg' : 'max-w-sm'} rounded-xl border border-line bg-surface p-5 shadow-xl`}
       >
         <h2 className="mb-4 font-semibold">{title}</h2>
         {children}

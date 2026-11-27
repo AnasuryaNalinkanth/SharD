@@ -1,7 +1,18 @@
-import { Download, Eye, Link2, FolderInput, FolderOpen, PencilLine, RotateCcw, ShieldCheck, Trash2, X } from 'lucide-react'
-import type { FolderInfo } from './api'
+import { Download, Eye, FileArchive, History, Link2, FolderInput, FolderOpen, PencilLine, RotateCcw, ShieldCheck, Star, StarOff, Trash2, X } from 'lucide-react'
+import type { FileInfo, FolderInfo } from './api'
 
-export type MenuAction = 'open' | 'save' | 'share' | 'rename' | 'move' | 'check' | 'trash' | 'restore' | 'delete'
+export type MenuAction =
+  | 'open'
+  | 'save'
+  | 'share'
+  | 'rename'
+  | 'move'
+  | 'check'
+  | 'trash'
+  | 'restore'
+  | 'delete'
+  | 'star'
+  | 'versions'
 
 export interface MenuItem {
   action: MenuAction
@@ -10,18 +21,25 @@ export interface MenuItem {
   danger?: boolean
 }
 
-export const FILE_MENU: MenuItem[] = [
-  { action: 'open', label: 'Open', Icon: Eye },
-  { action: 'save', label: 'Download', Icon: Download },
-  { action: 'share', label: 'Share link', Icon: Link2 },
-  { action: 'rename', label: 'Rename', Icon: PencilLine },
-  { action: 'move', label: 'Move to…', Icon: FolderInput },
-  { action: 'check', label: 'Check integrity', Icon: ShieldCheck },
-  { action: 'trash', label: 'Move to trash', Icon: Trash2, danger: true },
-]
+export function fileMenu(f: FileInfo): MenuItem[] {
+  return [
+    { action: 'open', label: 'Open', Icon: Eye },
+    { action: 'save', label: 'Download', Icon: Download },
+    { action: 'share', label: 'Share link', Icon: Link2 },
+    f.starred
+      ? { action: 'star', label: 'Remove star', Icon: StarOff }
+      : { action: 'star', label: 'Add star', Icon: Star },
+    { action: 'rename', label: 'Rename', Icon: PencilLine },
+    { action: 'move', label: 'Move to…', Icon: FolderInput },
+    { action: 'versions', label: f.versions ? `Version history (${f.versions})` : 'Version history', Icon: History },
+    { action: 'check', label: 'Check integrity', Icon: ShieldCheck },
+    { action: 'trash', label: 'Move to trash', Icon: Trash2, danger: true },
+  ]
+}
 
 export const FOLDER_MENU: MenuItem[] = [
   { action: 'open', label: 'Open', Icon: FolderOpen },
+  { action: 'save', label: 'Download as .zip', Icon: FileArchive },
   { action: 'rename', label: 'Rename', Icon: PencilLine },
   { action: 'move', label: 'Move to…', Icon: FolderInput },
   { action: 'trash', label: 'Move to trash', Icon: Trash2, danger: true },

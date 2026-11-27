@@ -144,6 +144,35 @@ class DesktopApi:
             return {"ok": False, "error": str(exc)}
         return {"ok": True, "path": str(dest), "job": job}
 
+    def save_zip(self, file_ids: list, folder_ids: list, name: str) -> dict:
+        """Save several files and/or folders as one .zip (a durable job)."""
+        import webview
+
+        from app.services.library import clean_filename
+
+        library, window = _desktop["state"].library, _desktop["window"]
+        if library is None:
+            return {"ok": False, "error": "Sign in first"}
+        try:
+            items = library.zip_items([str(f) for f in file_ids], [str(f) for f in folder_ids])
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+        if not items:
+            return {"ok": False, "error": "There is nothing to download in that selection"}
+        filename = clean_filename(str(name or "SharD"))
+        if not filename.lower().endswith(".zip"):
+            filename += ".zip"
+        dialog = getattr(getattr(webview, "FileDialog", None), "SAVE", None) or webview.SAVE_DIALOG
+        chosen = window.create_file_dialog(dialog, save_filename=filename)
+        if not chosen:
+            return {"ok": False, "cancelled": True}
+        dest = Path(chosen if isinstance(chosen, str) else chosen[0])
+        try:
+            job = library.transfers.zip(items, dest, dest.name)
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True, "path": str(dest), "job": job}
+
     def open_discord_link(self, url: str) -> bool:
         """Open a discord.com link (bot invite, developer portal) or SharD's
         GitHub releases page in the browser."""

@@ -612,3 +612,66 @@ encrypted file-list backup in #shard-index follows all of it.
 - Tests: permission check (all present, Manage Webhooks missing,
   Administrator, bot not in server) and the route; 235 passed, 1 skipped.
 - Version 0.1.3.
+
+## 2026-11-27: Drive usability and version history (feature round, batches 1 and 2)
+
+### Built
+- **Multi-select:** a check mark on every file and folder (shown on hover, and
+  on all of them once one is picked); Ctrl-click and Shift-click (range) work
+  too. With something selected, a plain click adds or removes. Ctrl+A selects
+  everything in view, Esc clears, Delete moves the selection to the trash.
+  Works in Drive, Recent, Starred, Photos and Trash.
+- **Bulk actions** (bar above the list): Download, Move, Star / Remove star,
+  Trash; in the trash Restore and Delete forever; Share when one file is
+  selected (several files in one link comes with folder links).
+  `POST /api/bulk {action, files, folders, folder_id}` does each item on its
+  own (one failure doesn't stop the rest) and reports `{done, failed}`.
+  File-list backup entries are marked and rewritten in one catch-up pass in
+  the background instead of one Discord post per item while you wait.
+- **Drag to move:** drag files or folders (or the whole selection) onto a
+  folder, a breadcrumb, or **Drive** in the sidebar. Internal drags use their
+  own data type, so they never look like an upload.
+- **Download a folder / several items as .zip:** right-click a folder,
+  **Download as .zip**, or select several items and **Download**. A new
+  transfer kind `zip`: each file is rebuilt and verified, then added to the
+  zip (photos, video, audio and archives stored as-is, other files
+  compressed). Shows in Transfers with progress and Cancel. Needs the desktop
+  app (native Save dialog); an interrupted zip starts over from the first file.
+- **Starred:** star a file from the right-click menu or the selection bar;
+  **Starred** view in the sidebar; a star badge on the card. Stored in the
+  manifest (`starred`), so it is in the encrypted file-list backup.
+- **Recent:** files opened in the viewer or uploaded lately, newest first (up
+  to 100). Opening is recorded on this PC only (`recents.json`), not backed up.
+- **Storage meter:** sidebar bar plus a **Storage usage** card on the Storage
+  page: total, split by type, older versions and trash, and where it is
+  stored (this PC, or each Discord channel; the current server is named).
+  On this PC the bar fills against the disk. Discord sets no fixed total
+  limit for bot uploads, so there the bar only shows the split.
+  `GET /api/storage/usage`.
+- **Version history:** uploading a file whose name matches a file already in
+  the same folder (ignoring case, not in the trash) keeps the old one as an
+  older version instead of a duplicate. The new copy inherits the star.
+  Right-click, **Version history** lists versions (open, download, restore,
+  delete). Restoring swaps: the old copy becomes current (same name, folder,
+  star) and the newer one joins the history. The last 10 older versions are
+  kept; older ones are deleted. Deleting a file for good, or emptying the
+  trash, deletes its versions too. Versions are ordinary stored files with
+  `version_of` set in the manifest, so they are backed up and restored on a
+  new PC like any file. Routes: `GET /api/files/{id}/versions`,
+  `POST /api/versions/{id}/restore`. An older version can be opened and
+  downloaded but not renamed, moved, starred or trashed.
+
+### Tests
+- `tests/test_drive_extras.py` (9): stars and the starred filter, recents,
+  usage split, bulk move/star/trash/restore/delete with failures, zip job
+  (folder tree, trashed file left out, duplicate names renamed), version
+  history (re-upload, star carried, restore swap, cap, delete cascade, trashed
+  file not superseded). 244 passed, 1 skipped.
+- UI checked in a browser against a local library: select, bulk star, drag a
+  photo onto a folder, version history restore, Recent, storage card.
+
+### Known limitations
+- Recents are per PC.
+- A same-name upload always becomes a new version; there is no "keep both"
+  prompt (rename the file first to keep both).
+- Folders can't be starred yet.

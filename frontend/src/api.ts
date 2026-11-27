@@ -16,7 +16,31 @@ export interface FileInfo {
   /** folder names, e.g. "Photos/2024"; "" at the top level */
   path: string
   trashed_at: string | null
+  starred: boolean
+  /** older copies kept in version history */
+  versions: number
+  /** set on an older copy: the current file's id */
+  version_of: string
 }
+
+export interface RecentFile extends FileInfo {
+  recent_at: string
+  recent_reason: 'opened' | 'uploaded'
+}
+
+export interface Usage {
+  total: number
+  files: number
+  versions: number
+  trash: number
+  by_kind: Partial<Record<FileKind, number>>
+  /** one per provider, and per Discord channel (server) */
+  places: { provider: string; channel_id: string; bytes: number; files: number }[]
+  disk: { total: number; free: number }
+  file_count: number
+}
+
+export type BulkAction = 'trash' | 'restore' | 'delete' | 'move' | 'star' | 'unstar'
 
 export interface FolderInfo {
   id: string
@@ -36,6 +60,7 @@ export interface SearchParams {
   folder?: string
   recursive?: boolean
   trash?: boolean
+  starred?: boolean
 }
 
 export interface StorageSettings {
@@ -85,7 +110,7 @@ export interface AuthState {
 /** A durable upload/download job run by the backend (survives a restart). */
 export interface Job {
   id: string
-  kind: 'upload' | 'download'
+  kind: 'upload' | 'download' | 'zip'
   name: string
   size: number
   file_id: string
@@ -111,6 +136,7 @@ export interface CheckResult {
 
 interface DesktopBridge {
   save_file(id: string): Promise<{ ok: boolean; cancelled?: boolean; path?: string; job?: Job; error?: string }>
+  save_zip(file_ids: string[], folder_ids: string[], name: string): Promise<{ ok: boolean; cancelled?: boolean; path?: string; job?: Job; error?: string }>
   open_discord_link(url: string): Promise<boolean>
 }
 
@@ -194,6 +220,24 @@ export const api = {
   restoreFolder: (id: string) => post<FolderInfo>(`/api/folders/${id}/restore`),
   deleteFolder: (id: string) => send<{ files_deleted: number; folders_deleted: number }>('DELETE', `/api/folders/${id}`),
   check: (id: string) => request<CheckResult>(`/api/files/${id}/check`),
+  get: (id: string) => request<FileInfo>(`/api/files/${id}`),
+  star: (id: string, starred: boolean) => post<FileInfo>(`/api/files/${id}/star`, { starred }),
+  /** the viewer opened it (for Recents) */
+  opened: (id: string) => post<void>(`/api/files/${id}/opened`),
+  recent: () => request<RecentFile[]>('/api/recent'),
+  usage: () => request<Usage>('/api/storage/usage'),
+  versions: (id: string) => request<FileInfo[]>(`/api/files/${id}/versions`),
+  restoreVersion: (id: string) => post<FileInfo>(`/api/versions/${id}/restore`),
+  bulk: (action: BulkAction, files: string[], folders: string[], folder_id = '') =>
+    post<{ done: number; failed: { id: string; error: string }[] }>('/api/bulk', { action, files, folders, folder_id }),
+  /** Save files and/or folders as one .zip (the desktop app only). */
+  async saveZip(files: string[], folders: string[], name: string): Promise<Job | null> {
+    if (!window.pywebview?.api?.save_zip) throw new Error('Downloading as a .zip works in the SharD app')
+    const r = await window.pywebview.api.save_zip(files, folders, name)
+    if (r.cancelled) return null
+    if (!r.ok) throw new Error(r.error ?? 'Save failed')
+    return r.job ?? null
+  },
   transfers: () => request<Job[]>('/api/transfers'),
   cancelTransfer: (id: string) => post<Job>(`/api/transfers/${id}/cancel`),
   retryTransfer: (id: string) => post<Job>(`/api/transfers/${id}/retry`),

@@ -49,6 +49,9 @@ class Manifest:
     # file management (not needed to rebuild the file): "" = top level
     folder_id: str = ""
     trashed_at: float | None = None
+    starred: bool = False
+    # versioning: the id of the current file this is an older copy of ("" = current)
+    version_of: str = ""
 
     def validate(self) -> None:
         """Reject missing, duplicated, reordered or inconsistent entries."""
@@ -71,6 +74,10 @@ class Manifest:
             raise ManifestError("folder_id must be empty or a 32-character hex id")
         if self.trashed_at is not None and not isinstance(self.trashed_at, (int, float)):
             raise ManifestError("trashed_at must be a number or null")
+        if not isinstance(self.starred, bool):
+            raise ManifestError("starred must be true or false")
+        if not isinstance(self.version_of, str) or (self.version_of and not valid_folder_id(self.version_of)):
+            raise ManifestError("version_of must be empty or a 32-character hex id")
 
         expected = expected_chunk_count(self.size_bytes, self.chunk_size)
         if len(self.chunks) != expected:

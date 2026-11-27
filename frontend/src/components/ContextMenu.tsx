@@ -31,7 +31,7 @@ export function ContextMenu({ x, y, items, onAction, onClose }: Props) {
     }
   }, [onClose])
 
-  const left = Math.min(x, window.innerWidth - 200)
+  const left = Math.min(x, window.innerWidth - 232)
   const top = Math.min(y, window.innerHeight - (items.length * 34 + 12))
 
   return (
@@ -39,7 +39,7 @@ export function ContextMenu({ x, y, items, onAction, onClose }: Props) {
       ref={ref}
       role="menu"
       style={{ left, top }}
-      className="fixed z-50 w-48 rounded-lg border border-line bg-surface p-1 shadow-xl"
+      className="fixed z-50 w-56 rounded-lg border border-line bg-surface p-1 shadow-xl"
       onKeyDown={(e) => {
         if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
         e.preventDefault()

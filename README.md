@@ -32,6 +32,13 @@ rebuilds them byte for byte on download. The full build specification is
 - **File management:** nested folders, rename, move, a trash with restore,
   delete forever and empty, and search by name, folder, type and date. The
   encrypted file-list backup keeps folders and trash state for a new PC.
+- **Drive extras:** multi-select (check marks, Ctrl/Shift-click, Ctrl+A) with
+  bulk download, move, star and trash; drag items onto a folder to move them;
+  download a folder or a selection as a .zip; **Starred** and **Recent**
+  views; a storage meter (sidebar and Storage page).
+- **Version history:** uploading a file with the same name into the same
+  folder keeps the old copy (last 10). Right-click, **Version history** to
+  open, download, restore or delete older versions.
 - **Share links:** right-click a file, **Share link**. Anyone with SharD can
   open it under **Sharing**, preview it and add it to their own SharD. Links
   can be revoked any time and end automatically after the days you pick

@@ -1,7 +1,13 @@
 import {
   ArrowUpDown,
   ChevronRight,
+  Clock,
   CloudUpload,
+  Download,
+  FolderInput,
+  RotateCcw,
+  Star,
+  X,
   FolderPlus,
   HardDrive,
   Images,
@@ -17,24 +23,31 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { api, formatBytes, sharing, updates, type BotCheck, type Share, type UpdateInfo, type DiscordUser, type FileInfo, type FileKind, type FolderInfo, type Job } from './api'
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { api, sharing, updates, type BotCheck, type BulkAction, type Share, type UpdateInfo, type DiscordUser, type FileInfo, type FileKind, type FolderInfo, type Job, type RecentFile, type Usage } from './api'
 import { ContextMenu } from './components/ContextMenu'
 import { MoveDialog, NameDialog } from './components/Dialogs'
 import { FileGrid } from './components/FileGrid'
+import { fileKey, folderKey, useDropTarget } from './selection'
+import { UsageMeter, UsagePanel } from './components/Usage'
+import { VersionDialog } from './components/Versions'
 import { ShareDialog, SharingView } from './components/Sharing'
 import { StorageSettings } from './components/StorageSettings'
 import { TransferList, type LocalUpload } from './components/Transfers'
 import { BotBanner, UpdateBanner, checkBot } from './components/Updates'
 import { Viewer } from './components/Viewer'
-import { FILE_MENU, FOLDER_MENU, TRASH_MENU, type MenuAction } from './menus'
+import { FOLDER_MENU, TRASH_MENU, fileMenu, type MenuAction } from './menus'
 import { makeThumbnail, thumbSourceFor } from './previews'
 
-type View = 'drive' | 'photos' | 'sharing' | 'trash' | 'transfers' | 'settings'
+type View = 'drive' | 'recent' | 'starred' | 'photos' | 'sharing' | 'trash' | 'transfers' | 'settings'
 
 /** Something a menu or dialog acts on. */
 type Target = { file: FileInfo; folder?: undefined } | { folder: FolderInfo; file?: undefined }
-type Dialog = { kind: 'new-folder' } | { kind: 'rename'; target: Target } | { kind: 'move'; target: Target }
+type Dialog =
+  | { kind: 'new-folder' }
+  | { kind: 'rename'; target: Target }
+  | { kind: 'move'; target: Target }
+  | { kind: 'move-many'; keys: string[] }
 
 const KIND_FILTERS: { value: '' | FileKind; label: string }[] = [
   { value: '', label: 'Any type' },
@@ -74,6 +87,21 @@ function useTheme() {
   return [theme, () => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))] as const
 }
 
+/** A place items can be dropped on to move them there (breadcrumb, Drive). */
+function DropButton({
+  onDropKeys,
+  className,
+  children,
+  ...rest
+}: { onDropKeys?: (keys: string[]) => void; className: string; children: ReactNode } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  const target = useDropTarget(onDropKeys)
+  return (
+    <button {...rest} {...target.props} className={`${className} ${target.over ? 'bg-accent-soft ring-2 ring-accent' : ''}`}>
+      {children}
+    </button>
+  )
+}
+
 function monthKey(iso: string) {
   return new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'long' })
 }
@@ -104,7 +132,12 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
   const [update, setUpdate] = useState<UpdateInfo | null>(null)
   const [checkingUpdate, setCheckingUpdate] = useState(false)
   const [botCheck, setBotCheck] = useState<BotCheck | null>(null)
-  const [storage, setStorage] = useState<{ provider: string; server_name: string } | null>(null)
+  const [storage, setStorage] = useState<{ provider: string; server_name: string; channel_id?: string } | null>(null)
+  const [usage, setUsage] = useState<Usage | null>(null)
+  const [recents, setRecents] = useState<RecentFile[]>([])
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const anchor = useRef<string | null>(null) // where a Shift-click range starts
+  const [versionsFor, setVersionsFor] = useState<FileInfo | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const queue = useRef<{ file: File; key: string; ctrl: AbortController; folder: string }[]>([])
   const busy = useRef(false)
@@ -126,6 +159,8 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
       setFolders(dirs)
       setTrashFiles(trash)
       setLoadError(null)
+      api.usage().then(setUsage, () => undefined)
+      api.recent().then(setRecents, () => undefined)
     } catch (e) {
       setLoadError((e as Error).message)
     }
@@ -157,8 +192,14 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
       }
       const before = jobStates.current.get(j.id)
       if (before && before !== j.state) {
-        if (j.state === 'done' && j.kind === 'upload') void refresh()
-        if (j.state === 'done' && j.kind === 'download') notify(`Saved a verified copy to ${j.dest}`)
+        if (j.state === 'done' && j.kind === 'upload') {
+          void refresh()
+          api.get(j.file_id).then(
+            (f) => f.versions > 0 && notify(`${f.name} replaced the file of the same name; the previous copy is in Version history`),
+            () => undefined,
+          )
+        }
+        if (j.state === 'done' && j.kind !== 'upload') notify(`Saved a verified copy to ${j.dest}`)
         if (j.state === 'failed') notify(`${j.name}: ${j.error ?? 'transfer failed'}`, true)
       }
       jobStates.current.set(j.id, j.state)
@@ -289,6 +330,27 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     [notify, trackJob],
   )
 
+  /** Open in the viewer, and remember it for Recents (older versions aren't). */
+  const openFile = useCallback((f: FileInfo) => {
+    setViewing(f)
+    if (!f.version_of) void api.opened(f.id).catch(() => undefined)
+  }, [])
+
+  const saveZip = useCallback(
+    async (fileIds: string[], folderIds: string[], name: string) => {
+      try {
+        const job = await api.saveZip(fileIds, folderIds, name)
+        if (job) {
+          trackJob(job)
+          notify(`Saving ${job.name}; progress is under Transfers`)
+        }
+      } catch (e) {
+        notify((e as Error).message, true)
+      }
+    },
+    [notify, trackJob],
+  )
+
   const run = useCallback(
     async (fn: () => Promise<unknown>, done?: string) => {
       try {
@@ -307,10 +369,16 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     const d = t.folder
     const name = f?.name ?? d!.name
     if (action === 'open') {
-      if (f) setViewing(f)
-      else setFolderId(d!.id)
+      if (f) openFile(f)
+      else {
+        setView('drive')
+        setFolderId(d!.id)
+      }
     }
     if (action === 'save' && f) await save(f)
+    if (action === 'save' && d) await saveZip([], [d.id], d.name)
+    if (action === 'star' && f) await run(() => api.star(f.id, !f.starred), f.starred ? 'Star removed' : `Starred "${name}"`)
+    if (action === 'versions' && f) setVersionsFor(f)
     if (action === 'share' && f) setSharingFile({ file: f, busy: false, share: null, error: null })
     if (action === 'rename' || action === 'move') setDialog({ kind: action, target: t })
     if (action === 'check' && f) {
@@ -349,6 +417,75 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     })
   }
 
+  // --- selection and bulk actions ----------------------------------------------
+
+  const clearSelection = useCallback(() => {
+    setSelected(new Set())
+    anchor.current = null
+  }, [])
+
+  /** Ctrl/plain click toggles; Shift-click selects the range from the last one. */
+  const onSelect = useCallback((key: string, e: MouseEvent, ordered: string[]) => {
+    setSelected((cur) => {
+      const next = new Set(cur)
+      const a = anchor.current ? ordered.indexOf(anchor.current) : -1
+      const b = ordered.indexOf(key)
+      if (e.shiftKey && a >= 0 && b >= 0) {
+        for (const k of ordered.slice(Math.min(a, b), Math.max(a, b) + 1)) next.add(k)
+      } else if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+    if (!e.shiftKey) anchor.current = key
+  }, [])
+
+  const split = (keys: Iterable<string>) => {
+    const fileIds: string[] = []
+    const folderIds: string[] = []
+    for (const k of keys) (k.startsWith('f:') ? fileIds : folderIds).push(k.slice(2))
+    return { fileIds, folderIds }
+  }
+
+  const bulk = useCallback(
+    async (action: BulkAction, keys: Iterable<string>, folderId = '', done?: string) => {
+      const { fileIds, folderIds } = split(keys)
+      try {
+        const r = await api.bulk(action, fileIds, folderIds, folderId)
+        if (r.failed.length) notify(`${r.done} done, ${r.failed.length} failed: ${r.failed[0].error}`, true)
+        else if (done) notify(done.replace('{n}', String(r.done)))
+      } catch (e) {
+        notify((e as Error).message, true)
+      }
+      clearSelection()
+      void refresh()
+    },
+    [notify, refresh, clearSelection],
+  )
+
+  const moveItems = useCallback(
+    (keys: string[], dest: string) => {
+      const name = dest ? (folders.find((f) => f.id === dest)?.name ?? 'folder') : 'Drive'
+      void bulk('move', keys, dest, `Moved {n} ${keys.length === 1 ? 'item' : 'items'} to ${name}`)
+    },
+    [bulk, folders],
+  )
+
+  const downloadKeys = async (keys: string[]) => {
+    const { fileIds, folderIds } = split(keys)
+    const byFile = new Map([...(files ?? []), ...trashFiles, ...recents].map((f) => [f.id, f]))
+    if (fileIds.length === 1 && !folderIds.length) {
+      const f = byFile.get(fileIds[0])
+      if (f) await save(f)
+      return
+    }
+    const name = folderIds.length === 1 && !fileIds.length ? (folders.find((f) => f.id === folderIds[0])?.name ?? 'SharD') : 'SharD download'
+    await saveZip(fileIds, folderIds, name)
+    clearSelection()
+  }
+
+  // what a drag carries: the whole selection when the dragged item is in it
+  const dragFor = useCallback((key: string) => (selected.has(key) ? [...selected] : [key]), [selected])
+
   // --- folders, search ---------------------------------------------------------
 
 
@@ -376,8 +513,10 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     }
   }, [searching, q, kindFilter, dateFilter, searchIn, files, notify])
 
-  const visible = useMemo(() => {
+  const visible = useMemo((): FileInfo[] => {
     if (view === 'trash') return trashFiles
+    if (view === 'recent') return recents
+    if (view === 'starred') return (files ?? []).filter((f) => f.starred)
     let list = files ?? []
     if (view === 'photos') {
       list = list.filter((f) => f.kind === 'image' || f.kind === 'video')
@@ -386,7 +525,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     }
     if (searching) return results ?? []
     return list.filter((f) => f.folder_id === folderId)
-  }, [files, trashFiles, view, q, searching, results, folderId])
+  }, [files, trashFiles, recents, view, q, searching, results, folderId])
 
   const visibleFolders = useMemo(() => {
     if (view === 'trash') return folders.filter((f) => f.trashed_at && !byId.get(f.parent)?.in_trash)
@@ -410,10 +549,11 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     const d = dialog
     setDialog(null)
     if (d.kind === 'new-folder') return run(() => api.createFolder(value, folderId))
+    const dest = value === 'root' ? '' : value
+    if (d.kind === 'move-many') return moveItems(d.keys, dest)
     const { file, folder } = d.target
     if (d.kind === 'rename')
       return run(() => (file ? api.updateFile(file.id, { name: value }) : api.updateFolder(folder!.id, { name: value })))
-    const dest = value === 'root' ? '' : value
     const destName = dest ? byId.get(dest)?.name : 'Drive'
     return run(
       () => (file ? api.updateFile(file.id, { folder_id: dest }) : api.updateFolder(folder!.id, { parent: dest })),
@@ -423,20 +563,52 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
 
   // a folder can't move into itself or anything inside it
   const moveExclude = useMemo(() => {
-    const t = dialog?.kind === 'move' ? dialog.target.folder : undefined
-    if (!t) return new Set<string>()
+    const moving =
+      dialog?.kind === 'move'
+        ? dialog.target.folder
+          ? [dialog.target.folder.id]
+          : []
+        : dialog?.kind === 'move-many'
+          ? dialog.keys.filter((k) => k.startsWith('d:')).map((k) => k.slice(2))
+          : []
     const out = new Set<string>()
-    for (const f of folders) for (let p: FolderInfo | undefined = f; p; p = byId.get(p.parent)) if (p.id === t.id) out.add(f.id)
+    if (!moving.length) return out
+    for (const f of folders) for (let p: FolderInfo | undefined = f; p; p = byId.get(p.parent)) if (moving.includes(p.id)) out.add(f.id)
     return out
   }, [dialog, folders, byId])
 
-  const used = useMemo(() => (files ?? []).reduce((n, f) => n + f.size, 0), [files])
+  // selection is per view and folder
+  useEffect(() => clearSelection(), [view, folderId, searching, clearSelection])
+  const visibleKeys = useMemo(
+    () => new Set([...visibleFolders.map(folderKey), ...visible.map(fileKey)]),
+    [visible, visibleFolders],
+  )
+  const sel = useMemo(() => [...selected].filter((k) => visibleKeys.has(k)), [selected, visibleKeys])
+  const selFiles = useMemo(() => visible.filter((f) => selected.has(fileKey(f))), [visible, selected])
+  const canSelect = view === 'drive' || view === 'photos' || view === 'trash' || view === 'recent' || view === 'starred'
+
+  useEffect(() => {
+    if (!canSelect) return
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement
+      if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || viewing || dialog || menu) return
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+        e.preventDefault()
+        setSelected(new Set(visibleKeys))
+      } else if (e.key === 'Escape' && sel.length) clearSelection()
+      else if (e.key === 'Delete' && sel.length && view !== 'trash') void bulk('trash', sel, '', 'Moved {n} to the trash')
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [canSelect, visibleKeys, sel, view, viewing, dialog, menu, bulk, clearSelection])
   const activeTransfers =
     transfers.filter((t) => t.state === 'queued' || t.state === 'receiving').length +
     jobs.filter((j) => ['queued', 'running', 'retrying'].includes(j.state)).length
 
   const nav: { id: View; label: string; Icon: typeof HardDrive; badge?: number }[] = [
     { id: 'drive', label: 'Drive', Icon: HardDrive },
+    { id: 'recent', label: 'Recent', Icon: Clock },
+    { id: 'starred', label: 'Starred', Icon: Star },
     { id: 'photos', label: 'Photos', Icon: Images },
     { id: 'sharing', label: 'Sharing', Icon: Link2 },
     { id: 'trash', label: 'Trash', Icon: Trash2 },
@@ -444,7 +616,24 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     { id: 'settings', label: 'Storage', Icon: Settings },
   ]
 
-  const title = { drive: 'Drive', photos: 'Photos', sharing: 'Sharing', trash: 'Trash', transfers: 'Transfers', settings: 'Storage' }[view]
+  const title = { drive: 'Drive', recent: 'Recent', starred: 'Starred', photos: 'Photos', sharing: 'Sharing', trash: 'Trash', transfers: 'Transfers', settings: 'Storage' }[view]
+
+  const barBtn = 'flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm hover:bg-surface-2'
+  const layoutToggle = (
+    <div className="ml-auto flex rounded-lg border border-line" role="group" aria-label="Layout">
+      {(['grid', 'list'] as const).map((l) => (
+        <button
+          key={l}
+          onClick={() => setLayout(l)}
+          aria-pressed={layout === l}
+          aria-label={l === 'grid' ? 'Grid view' : 'List view'}
+          className={`p-1.5 ${layout === l ? 'bg-surface-2 text-fg' : 'text-fg-2'}`}
+        >
+          {l === 'grid' ? <LayoutGrid size={16} /> : <List size={16} />}
+        </button>
+      ))}
+    </div>
+  )
 
   return (
     <div
@@ -468,8 +657,9 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
         </div>
         <nav aria-label="Main" className="space-y-0.5">
           {nav.map(({ id, label, Icon, badge }) => (
-            <button
+            <DropButton
               key={id}
+              onDropKeys={id === 'drive' ? (keys) => moveItems(keys, '') : undefined}
               onClick={() => {
                 if (id === 'drive' && view === 'drive') setFolderId('')
                 setView(id)
@@ -484,12 +674,12 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
               {!!badge && (
                 <span className="rounded-full bg-accent px-1.5 text-xs text-on-accent max-md:hidden">{badge}</span>
               )}
-            </button>
+            </DropButton>
           ))}
         </nav>
         <div className="mt-auto space-y-3 px-2 pb-1">
-          <div className="text-xs text-fg-2 max-md:hidden">
-            <div className="text-fg">{formatBytes(used)} used</div>
+          <div className="space-y-1 text-xs text-fg-2 max-md:hidden">
+            <UsageMeter usage={usage} provider={storage?.provider} onOpen={() => setView('settings')} />
             <div>
               {storage?.provider === 'discord'
                 ? `New uploads go to Discord (${storage.server_name || 'your server'})`
@@ -543,19 +733,24 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
         <header className="flex flex-wrap items-center gap-3 border-b border-line px-6 py-3">
           {view === 'drive' && crumbs.length > 0 && !searching ? (
             <nav aria-label="Folder path" className="flex min-w-0 items-center gap-1 text-lg">
-              <button onClick={() => setFolderId('')} className="rounded-md px-1 font-semibold text-fg-2 hover:text-fg">
+              <DropButton
+                onDropKeys={(keys) => moveItems(keys, '')}
+                onClick={() => setFolderId('')}
+                className="rounded-md px-1 font-semibold text-fg-2 hover:text-fg"
+              >
                 Drive
-              </button>
+              </DropButton>
               {crumbs.map((c, i) => (
                 <span key={c.id} className="flex min-w-0 items-center gap-1">
                   <ChevronRight size={16} className="shrink-0 text-fg-2" aria-hidden />
-                  <button
+                  <DropButton
+                    onDropKeys={i === crumbs.length - 1 ? undefined : (keys) => moveItems(keys, c.id)}
                     onClick={() => setFolderId(c.id)}
                     aria-current={i === crumbs.length - 1 ? 'location' : undefined}
                     className={`truncate rounded-md px-1 font-semibold ${i === crumbs.length - 1 ? '' : 'text-fg-2 hover:text-fg'}`}
                   >
                     {c.name}
-                  </button>
+                  </DropButton>
                 </span>
               ))}
             </nav>
@@ -598,21 +793,10 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
                   )}
                 </>
               )}
-              <div className="ml-auto flex rounded-lg border border-line" role="group" aria-label="Layout">
-                {(['grid', 'list'] as const).map((l) => (
-                  <button
-                    key={l}
-                    onClick={() => setLayout(l)}
-                    aria-pressed={layout === l}
-                    aria-label={l === 'grid' ? 'Grid view' : 'List view'}
-                    className={`p-1.5 ${layout === l ? 'bg-surface-2 text-fg' : 'text-fg-2'}`}
-                  >
-                    {l === 'grid' ? <LayoutGrid size={16} /> : <List size={16} />}
-                  </button>
-                ))}
-              </div>
+              {layoutToggle}
             </>
           )}
+          {(view === 'recent' || view === 'starred') && layoutToggle}
           {view === 'drive' && !searching && (
             <button
               onClick={() => setDialog({ kind: 'new-folder' })}
@@ -648,11 +832,69 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
           />
         </header>
 
+        {sel.length > 0 && (
+          <div role="toolbar" aria-label="Selected items" className="flex flex-wrap items-center gap-1 border-b border-line bg-accent-soft px-4 py-2">
+            <button onClick={clearSelection} aria-label="Clear selection" className={barBtn}>
+              <X size={16} aria-hidden />
+            </button>
+            <span className="mr-3 text-sm font-medium">{sel.length} selected</span>
+            {view === 'trash' ? (
+              <>
+                <button onClick={() => void bulk('restore', sel, '', 'Restored {n}')} className={barBtn}>
+                  <RotateCcw size={16} aria-hidden /> Restore
+                </button>
+                <button
+                  onClick={() =>
+                    confirm(`Delete ${sel.length} item(s) forever? Their stored pieces are removed and they can't be restored.`) &&
+                    void bulk('delete', sel, '', 'Deleted {n} for good')
+                  }
+                  className={`${barBtn} text-danger`}
+                >
+                  <X size={16} aria-hidden /> Delete forever
+                </button>
+              </>
+            ) : (
+              <>
+                <button onClick={() => void downloadKeys(sel)} className={barBtn}>
+                  <Download size={16} aria-hidden /> Download
+                </button>
+                {selFiles.length === 1 && sel.length === 1 && (
+                  <button onClick={() => setSharingFile({ file: selFiles[0], busy: false, share: null, error: null })} className={barBtn}>
+                    <Link2 size={16} aria-hidden /> Share
+                  </button>
+                )}
+                <button onClick={() => setDialog({ kind: 'move-many', keys: sel })} className={barBtn}>
+                  <FolderInput size={16} aria-hidden /> Move
+                </button>
+                {selFiles.length > 0 &&
+                  (selFiles.every((f) => f.starred) ? (
+                    <button onClick={() => void bulk('unstar', selFiles.map(fileKey), '', 'Removed {n} star(s)')} className={barBtn}>
+                      <Star size={16} aria-hidden /> Remove star
+                    </button>
+                  ) : (
+                    <button onClick={() => void bulk('star', selFiles.map(fileKey), '', 'Starred {n}')} className={barBtn}>
+                      <Star size={16} aria-hidden /> Star
+                    </button>
+                  ))}
+                <button onClick={() => void bulk('trash', sel, '', 'Moved {n} to the trash')} className={`${barBtn} text-danger`}>
+                  <Trash2 size={16} aria-hidden /> Trash
+                </button>
+              </>
+            )}
+            <button onClick={() => setSelected(new Set(visibleKeys))} className={`${barBtn} ml-auto`}>
+              Select all
+            </button>
+          </div>
+        )}
+
         <section className="min-h-0 flex-1 overflow-y-auto p-6">
           {view === 'sharing' ? (
             <SharingView notify={notify} onSaved={trackJob} />
           ) : view === 'settings' ? (
-            <StorageSettings onChanged={(s) => setStorage(s)} onLibraryChanged={() => void refresh()} />
+            <>
+              <UsagePanel usage={usage} provider={storage?.provider} channelId={storage?.channel_id} serverName={storage?.server_name} />
+              <StorageSettings onChanged={(s) => setStorage(s)} onLibraryChanged={() => void refresh()} />
+            </>
           ) : view === 'transfers' ? (
             <TransferList
               uploads={transfers}
@@ -685,7 +927,11 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
               <p className="font-medium">
                 {view === 'trash'
                   ? 'The trash is empty'
-                  : searching || q
+                  : view === 'recent'
+                    ? 'Nothing opened or uploaded yet'
+                    : view === 'starred'
+                      ? 'No starred files'
+                      : searching || q
                     ? 'Nothing matches your search'
                     : view === 'photos'
                       ? 'No photos or videos yet'
@@ -695,7 +941,9 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
               </p>
               {view === 'trash' ? (
                 <p className="text-sm text-fg-2">Deleted files wait here until you empty the trash.</p>
-              ) : (
+              ) : view === 'starred' ? (
+                <p className="text-sm text-fg-2">Right-click a file and choose Add star to find it here quickly.</p>
+              ) : view === 'recent' ? null : (
                 !searching && !q && <p className="text-sm text-fg-2">Drag files here or use Upload.</p>
               )}
             </div>
@@ -708,7 +956,14 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
             ).map(([month, group]) => (
               <div key={month} className="mb-8">
                 <h2 className="mb-3 text-sm font-medium text-fg-2">{month}</h2>
-                <FileGrid files={group} layout="grid" onOpen={setViewing} onMenu={(file, x, y) => setMenu({ target: { file }, x, y })} />
+                <FileGrid
+                  files={group}
+                  layout="grid"
+                  onOpen={openFile}
+                  onMenu={(file, x, y) => setMenu({ target: { file }, x, y })}
+                  selected={selected}
+                  onSelect={onSelect}
+                />
               </div>
             ))
           ) : (
@@ -721,9 +976,13 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
               <FileGrid
                 files={visible}
                 layout={layout}
-                showPath={searching || view === 'trash'}
+                showPath={searching || view === 'trash' || view === 'recent' || view === 'starred'}
                 folders={visibleFolders}
-                onOpen={setViewing}
+                selected={selected}
+                onSelect={onSelect}
+                onDropInto={view === 'drive' ? (dest, keys) => moveItems(keys, dest) : undefined}
+                dragFor={view === 'drive' ? dragFor : undefined}
+                onOpen={openFile}
                 onMenu={(file, x, y) => setMenu({ target: { file }, x, y })}
                 onOpenFolder={(folder) => {
                   if (view === 'trash') return
@@ -749,7 +1008,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
         <ContextMenu
           x={menu.x}
           y={menu.y}
-          items={view === 'trash' ? TRASH_MENU : menu.target.file ? FILE_MENU : FOLDER_MENU}
+          items={view === 'trash' ? TRASH_MENU : menu.target.file ? fileMenu(menu.target.file) : FOLDER_MENU}
           onClose={() => setMenu(null)}
           onAction={(a) => void onMenuAction(a, menu.target)}
         />
@@ -764,6 +1023,16 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
           initial={dialog.target.file?.name ?? dialog.target.folder!.name}
           confirmLabel="Rename"
           onSubmit={submitDialog}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog?.kind === 'move-many' && (
+        <MoveDialog
+          name={`${dialog.keys.length} items`}
+          folders={folders}
+          current={folderId}
+          exclude={moveExclude}
+          onPick={(id) => void submitDialog(id || 'root')}
           onClose={() => setDialog(null)}
         />
       )}
@@ -799,7 +1068,28 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
       )}
 
       {viewing && (
-        <Viewer file={viewing} files={visible} onNavigate={setViewing} onSave={save} onClose={() => setViewing(null)} onThumbnail={refresh} />
+        <Viewer
+          file={viewing}
+          files={viewing.version_of ? [] : visible}
+          onNavigate={openFile}
+          onSave={save}
+          onClose={() => setViewing(null)}
+          onThumbnail={refresh}
+        />
+      )}
+
+      {versionsFor && (
+        <VersionDialog
+          file={versionsFor}
+          notify={notify}
+          onOpen={(f) => {
+            setVersionsFor(null)
+            setViewing(f)
+          }}
+          onSave={(f) => void save(f)}
+          onChanged={() => void refresh()}
+          onClose={() => setVersionsFor(null)}
+        />
       )}
 
       {toast && (

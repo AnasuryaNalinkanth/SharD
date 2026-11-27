@@ -54,7 +54,7 @@ search by words in name or folder path, type, upload date and folder. The
 PC gets the same structure. Details and limits in DEVLOG. Possible follow-ups:
 
 - Automatic trash purge after 30 days.
-- Multi-select and drag-to-move.
+- (Done 2026-11-27: multi-select and drag-to-move, see section 5.)
 - Live test of folder backup and restore against real Discord.
 
 ## 4. File sharing (share links built 2026-11-27)
@@ -72,6 +72,24 @@ Design: [SHARING_PLAN.md](SHARING_PLAN.md) (section 9). Possible follow-ups:
 - Record links in the #shard-index backup so a new PC can revoke them.
 - Folder links; optional passphrase; resumable link creation for big files.
 - Named shares to a specific Discord user (stricter option in the plan).
+
+## 5. Feature round (started 2026-11-27)
+
+In priority order. Details and test results in DEVLOG.
+
+1. **Drive usability (done):** multi-select with bulk Download / Move / Star /
+   Trash / Restore / Delete forever, drag to move, folder and multi-item
+   download as .zip, Starred, Recent, storage meter (by type, versions,
+   trash, and per Discord server/channel).
+2. **Version history (done):** same-name re-upload keeps the old copy (last
+   10), view / open / download / restore / delete versions.
+3. **Photos:** albums, photo favorites, timeline scrubber, duplicate
+   detection. (next)
+4. **Sharing extras:** folder links, named-recipient links, password links.
+5. **Playback:** MKV / AVI / HEVC in the viewer, only if possible without
+   heavy or paid dependencies.
+
+Not in this round: database, Android, iOS.
 
 ## Later
 

@@ -9,6 +9,9 @@ connection the job continues from the next piece instead of starting over:
   file's wrapped key, so resumed pieces use the same key.
 - Download: the partial file ``<job>.part`` is its own checkpoint (pieces in
   it are re-checked against the manifest's per-piece hashes on resume).
+- Zip (a folder or several files saved as one .zip): each file is rebuilt and
+  verified into ``<job>.item``, then added to ``<job>.part``. A zip that is
+  interrupted starts again from the first file.
 
 Transient errors (network, Discord 5xx, rate limits) are retried per piece by
 the engine and then for the whole transfer here, with growing waits, before a
@@ -21,6 +24,8 @@ One worker thread runs one job at a time, which keeps memory and disk use flat.
 from __future__ import annotations
 
 import json
+import mimetypes
+import zipfile
 import logging
 import os
 import threading
@@ -82,8 +87,9 @@ class Job:
     wrapped_key: str | None = None
     entries: list[dict] = field(default_factory=list)
     folder_id: str = ""  # where the new file goes ("" = top level)
-    # download
+    # download / zip
     dest: str = ""
+    items: list[dict] = field(default_factory=list)  # zip: [{"file_id", "arc"}]
 
     def public(self) -> dict:
         return {
@@ -136,13 +142,16 @@ class TransferManager:
     def _part(self, job_id: str) -> Path:
         return self.root / f"{job_id}.part"
 
+    def _item(self, job_id: str) -> Path:
+        return self.root / f"{job_id}.item"
+
     def _save(self, job: Job) -> None:
         tmp = self.root / f"{job.id}.json.tmp"
         tmp.write_text(json.dumps(asdict(job)), encoding="utf-8")
         os.replace(tmp, self._json(job.id))
 
     def _forget_files(self, job: Job) -> None:
-        for p in (self._json(job.id), self.src_path(job.id), self._part(job.id)):
+        for p in (self._json(job.id), self.src_path(job.id), self._part(job.id), self._item(job.id)):
             p.unlink(missing_ok=True)
 
     def _load(self) -> None:
@@ -163,7 +172,7 @@ class TransferManager:
             jobs.append(job)
         known = {j.id for j in jobs}
         for p in self.root.iterdir():  # leftovers of jobs that no longer exist
-            if p.suffix in (".src", ".part", ".recv") and p.stem not in known:
+            if p.suffix in (".src", ".part", ".recv", ".item") and p.stem not in known:
                 p.unlink(missing_ok=True)
         for job in sorted(jobs, key=lambda j: j.created_at):
             self._jobs[job.id] = job
@@ -214,6 +223,16 @@ class TransferManager:
         job = Job(id=uuid.uuid4().hex, kind="download", name=manifest.original_filename,
                   size=manifest.size_bytes, file_id=file_id, total_chunks=len(manifest.chunks),
                   dest=str(dest))
+        return self._enqueue(job)
+
+    def zip(self, items: list[tuple[str, str]], dest: Path | str, name: str) -> dict:
+        """Save several files as one .zip: ``items`` is [(file id, path in the zip)]."""
+        store = self.library.engine.store
+        manifests = [(fid, arc, store.load(fid)) for fid, arc in items]
+        job = Job(id=uuid.uuid4().hex, kind="zip", name=name, file_id="",
+                  size=sum(m.size_bytes for _, _, m in manifests),
+                  total_chunks=sum(len(m.chunks) for _, _, m in manifests), dest=str(dest),
+                  items=[{"file_id": fid, "arc": arc} for fid, arc, _ in manifests])
         return self._enqueue(job)
 
     def _enqueue(self, job: Job) -> dict:
@@ -326,6 +345,8 @@ class TransferManager:
                 self._save(job)
                 if job.kind == "upload":
                     self._do_upload(job)
+                elif job.kind == "zip":
+                    self._do_zip(job)
                 else:
                     self._do_download(job)
                 job.state, job.error, job.done_bytes, job.done_chunks = "done", None, job.size, job.total_chunks
@@ -402,6 +423,37 @@ class TransferManager:
                 manifest.folder_id = job.folder_id  # else the top level: its folder went away
             engine.store.save(job.file_id, manifest)
         self.library.finish_add(job.file_id, src)
+
+    def _do_zip(self, job: Job) -> None:
+        engine = self.library.engine
+        part, item = self._part(job.id), self._item(job.id)
+        part.unlink(missing_ok=True)
+        base_chunks = base_bytes = 0
+        job.done_chunks = job.done_bytes = 0
+        with zipfile.ZipFile(part, "w", allowZip64=True) as zf:
+            for it in job.items:
+                try:
+                    manifest = engine.store.load(it["file_id"])
+                except UnknownFileError:  # deleted since: leave it out
+                    continue
+
+                def on_chunk(done_chunks: int, done_bytes: int) -> None:
+                    job.done_chunks, job.done_bytes = base_chunks + done_chunks, base_bytes + done_bytes
+                    self._check(job)
+
+                item.unlink(missing_ok=True)
+                restore_resumable(manifest, engine.adapter_for(manifest), item,
+                                  retry=engine.retry, keyring=engine.keyring, on_chunk=on_chunk)
+                mime = mimetypes.guess_type(manifest.original_filename)[0] or ""
+                packed = mime.startswith(("image/", "video/", "audio/")) or "zip" in mime or "compressed" in mime
+                zf.write(item, it["arc"], compress_type=zipfile.ZIP_STORED if packed else zipfile.ZIP_DEFLATED)
+                item.unlink(missing_ok=True)
+                base_chunks += len(manifest.chunks)
+                base_bytes += manifest.size_bytes
+                self._check(job)
+        dest = Path(job.dest)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        move_into_place(part, dest)
 
     def _do_download(self, job: Job) -> None:
         engine = self.library.engine

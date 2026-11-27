@@ -6,6 +6,8 @@ Single-user for the PC test build. Ownership checks arrive with Discord login.
 from __future__ import annotations
 
 import dataclasses
+from contextlib import contextmanager
+import json
 import logging
 import mimetypes
 import os
@@ -18,13 +20,15 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app.services.backup import CatalogBackup
+from app.services.backup import FOLDERS_KEY, CatalogBackup
 from app.services.engine import FileEngine
 from app.services.folders import FolderError, FolderStore, UnknownFolderError
 from app.services.manifest import Manifest
 from app.services.streaming import ChunkCache, RangeReader
 from app.services.thumbnails import ThumbnailCache
 
+MAX_VERSIONS = 10  # older copies kept per file; the oldest beyond this is deleted
+RECENT_LIMIT = 100
 _BAD_CHARS = re.compile(r'[\x00-\x1f\x7f<>:"/\\|?*]')
 MAX_NAME_LEN = 200
 
@@ -38,6 +42,55 @@ def _iso(ts: float | None) -> str | None:
 
 class InsufficientDiskSpaceError(OSError):
     pass
+
+
+class RecentStore:
+    """When each file was last opened (this PC only; not backed up)."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._lock = threading.Lock()
+
+    def load(self) -> dict[str, float]:
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+            return {k: float(v) for k, v in raw.items() if isinstance(k, str)}
+        except (FileNotFoundError, ValueError, TypeError, AttributeError):
+            return {}
+
+    def _change(self, fn) -> None:
+        """``fn`` edits the dict in place and returns False when nothing changed."""
+        with self._lock:
+            data = self.load()
+            if fn(data) is False:
+                return
+            if len(data) > 2 * RECENT_LIMIT:  # keep the file small
+                data = dict(sorted(data.items(), key=lambda kv: kv[1], reverse=True)[:RECENT_LIMIT])
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data), encoding="utf-8")
+            os.replace(tmp, self.path)
+
+    def touch(self, file_id: str) -> None:
+        self._change(lambda d: d.__setitem__(file_id, time.time()))
+
+    def forget(self, file_id: str) -> None:
+        self._change(lambda d: d.pop(file_id, None) is not None)
+
+    def replace(self, old: str, new: str) -> None:
+        def fn(d):
+            if old not in d:
+                return False
+            d[new] = max(d.pop(old), d.get(new, 0))
+        self._change(fn)
+
+    def prune(self, known: set[str]) -> None:
+        def fn(d):
+            gone = [k for k in d if k not in known]
+            for k in gone:
+                del d[k]
+            return bool(gone)
+        self._change(fn)
 
 
 def clean_filename(name: str | None) -> str:
@@ -84,6 +137,9 @@ class FileInfo:
     folder_id: str  # "" = top level
     path: str  # folder names, "Photos/2024"; "" at the top level
     trashed_at: str | None
+    starred: bool = False
+    versions: int = 0  # older copies kept in version history
+    version_of: str = ""  # set on an older copy: the current file's id
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -98,6 +154,7 @@ class Library:
         self.backup = backup
         self.folders = FolderStore(engine.store.root.parent / "folders.json")
         self._meta_lock = threading.RLock()  # rename / move / trash
+        self._defer = threading.local()  # see deferred_backups
         self.chunk_cache = ChunkCache()  # pieces recently streamed to the viewer
         from app.services.transfers import TransferManager
 
@@ -106,9 +163,31 @@ class Library:
         from app.services.sharing import Sharing
 
         self.sharing = Sharing(self, engine.store.root.parent)  # share links
+        self.recents = RecentStore(engine.store.root.parent / "recents.json")
+
+    @contextmanager
+    def deferred_backups(self):
+        """Bulk actions: mark changed file-list entries instead of rewriting
+        each one on the spot, then catch up in the background."""
+        self._defer.active = True
+        try:
+            yield
+        finally:
+            self._defer.active = False
+            if self.backup is not None:
+                threading.Thread(target=self._sync_backup, daemon=True).start()
+
+    def _sync_backup(self) -> None:
+        try:
+            self.backup.sync()
+        except Exception as exc:
+            log.warning("File list backup catch-up failed: %s", exc)
 
     def _backup(self, file_id: str) -> None:
         if self.backup is None:
+            return
+        if getattr(self._defer, "active", False):
+            self.backup.mark_dirty(file_id)
             return
         try:
             self.backup.backup(file_id)
@@ -118,12 +197,22 @@ class Library:
     def _backup_folders(self) -> None:
         if self.backup is None:
             return
+        if getattr(self._defer, "active", False):
+            self.backup.mark_dirty(FOLDERS_KEY)
+            return
         try:
             self.backup.backup_folders()
         except Exception as exc:  # retried by sync
             log.warning("Folder list backup failed: %s", exc)
 
-    def _info(self, file_id: str, m: Manifest) -> FileInfo:
+    def _version_counts(self, items=None) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for _, m in items if items is not None else self.engine.list_files():
+            if m.version_of:
+                counts[m.version_of] = counts.get(m.version_of, 0) + 1
+        return counts
+
+    def _info(self, file_id: str, m: Manifest, versions: int | None = None) -> FileInfo:
         mime = mimetypes.guess_type(m.original_filename)[0] or "application/octet-stream"
         mtime = self.engine.store._path(file_id).stat().st_mtime
         folder = self.folders.resolve(m.folder_id)
@@ -141,6 +230,9 @@ class Library:
             folder_id=folder,
             path=self.folders.path_of(folder) if folder else "",
             trashed_at=_iso(m.trashed_at),
+            starred=m.starred,
+            versions=self._version_counts().get(file_id, 0) if versions is None else versions,
+            version_of=m.version_of,
         )
 
     def use_primary_adapter(self, adapter) -> None:
@@ -172,11 +264,17 @@ class Library:
         return self.get(file_id)
 
     def finish_add(self, file_id: str, source: Path) -> None:
-        """After a file is stored: thumbnail (images) and file-list backup."""
+        """After a file is stored: thumbnail (images), version history (a file
+        of the same name already in that folder becomes an older copy of
+        this one) and file-list backup."""
         name = self.engine.store.load(file_id).original_filename
         if (mimetypes.guess_type(name)[0] or "").startswith("image/"):
             self.thumbs.make(file_id, source)
         self._backup(file_id)
+        try:
+            self._supersede(file_id)
+        except Exception as exc:  # the upload itself is fine; it just stays a separate file
+            log.warning("Could not add %s to version history: %s", file_id, exc)
 
     def list(self) -> list[FileInfo]:
         """Every file not in the trash, newest first (the Photos view)."""
@@ -184,6 +282,70 @@ class Library:
 
     def _in_trash(self, m: Manifest) -> bool:
         return m.trashed_at is not None or self.folders.in_trash(m.folder_id)
+
+    # --- version history ----------------------------------------------------------
+
+    def _supersede(self, file_id: str) -> None:
+        with self._meta_lock:
+            m = self.engine.store.load(file_id)
+            if m.version_of or self._in_trash(m):
+                return
+            where = self.folders.resolve(m.folder_id)
+            name = m.original_filename.casefold()
+            same = [
+                (self.engine.store._path(fid).stat().st_mtime, fid, o)
+                for fid, o in self.engine.list_files()
+                if fid != file_id and not o.version_of and not self._in_trash(o)
+                and o.original_filename.casefold() == name and self.folders.resolve(o.folder_id) == where
+            ]
+            if not same:
+                return
+            _, old_id, old = max(same, key=lambda t: t[0])
+            self._make_current(file_id, old_id)
+            if old.starred:
+                self._set_meta(file_id, starred=True)
+            self.on_replaced(old_id, file_id)
+        self._prune_versions(file_id)
+
+    def on_replaced(self, old_id: str, new_id: str) -> None:
+        """Things that point at a file follow it to its new current copy."""
+        self.recents.replace(old_id, new_id)
+
+    def _make_current(self, new_id: str, old_id: str) -> None:
+        """``old_id`` and its older copies become versions of ``new_id``."""
+        for fid, o in self.engine.list_files():
+            if o.version_of == old_id:
+                self._set_meta(fid, version_of=new_id)
+        self._set_meta(old_id, version_of=new_id, starred=False)
+
+    def _prune_versions(self, file_id: str) -> None:
+        olds = self.versions(file_id)
+        for v in olds[MAX_VERSIONS:]:
+            try:
+                self._delete_one(v.id)
+            except Exception as exc:
+                log.warning("Could not delete old version %s: %s", v.id, exc)
+
+    def versions(self, file_id: str) -> list[FileInfo]:
+        """Older copies of a file, newest first."""
+        out = [self._info(fid, m, 0) for fid, m in self.engine.list_files() if m.version_of == file_id]
+        return sorted(out, key=lambda f: f.created_at, reverse=True)
+
+    def restore_version(self, version_id: str) -> FileInfo:
+        """Make an older copy the current file again; the current one (and
+        every other copy) goes into its version history."""
+        with self._meta_lock:
+            v = self.engine.store.load(version_id)
+            if not v.version_of:
+                return self.get(version_id)
+            cur_id = v.version_of
+            cur = self.engine.store.load(cur_id)
+            self._set_meta(version_id, version_of="", folder_id=cur.folder_id, trashed_at=cur.trashed_at,
+                           starred=cur.starred, original_filename=cur.original_filename)
+            self._make_current(version_id, cur_id)
+            self._set_meta(cur_id, trashed_at=None)
+            self.on_replaced(cur_id, version_id)
+        return self.get(version_id)
 
     def search(
         self,
@@ -194,6 +356,7 @@ class Library:
         since: datetime | None = None,
         until: datetime | None = None,
         trash: bool = False,
+        starred: bool = False,
     ) -> list[FileInfo]:
         """Files, newest first.
 
@@ -210,7 +373,13 @@ class Library:
                 raise UnknownFolderError(folder)
             scope = self.folders.descendants(folder) if recursive else {folder}
         out = []
-        for fid, m in self.engine.list_files():
+        items = self.engine.list_files()
+        counts = self._version_counts(items)
+        for fid, m in items:
+            if m.version_of:  # older copies live in version history
+                continue
+            if starred and not m.starred:
+                continue
             if trash:
                 if m.trashed_at is None or self.folders.in_trash(m.folder_id):
                     continue
@@ -221,7 +390,7 @@ class Library:
                 continue
             if folder == "" and not recursive and where != "":
                 continue
-            info = self._info(fid, m)
+            info = self._info(fid, m, counts.get(fid, 0))
             if kinds and info.kind not in kinds:
                 continue
             if since or until:
@@ -250,6 +419,95 @@ class Library:
         if backup:
             self._backup(file_id)
         return self.get(file_id)
+
+    def set_starred(self, file_id: str, starred: bool) -> FileInfo:
+        m = self.engine.store.load(file_id)
+        if m.version_of:
+            raise ValueError("An older version can't be starred")
+        if m.starred == starred:
+            return self.get(file_id)
+        return self._set_meta(file_id, starred=starred)
+
+    def mark_opened(self, file_id: str) -> None:
+        self.engine.store.load(file_id)
+        self.recents.touch(file_id)
+
+    def recent(self, limit: int = RECENT_LIMIT) -> list[dict]:
+        """Files opened or uploaded lately, most recent first, each with
+        ``recent_at`` and why (``opened`` / ``uploaded``)."""
+        opened = self.recents.load()
+        out = []
+        for info in self.search():
+            up = datetime.fromisoformat(info.created_at).timestamp()
+            at = opened.get(info.id, 0)
+            d = info.to_dict()
+            d["recent_at"] = _iso(max(at, up))
+            d["recent_reason"] = "opened" if at > up else "uploaded"
+            out.append(d)
+        out.sort(key=lambda d: d["recent_at"], reverse=True)
+        return out[:limit]
+
+    def usage(self) -> dict:
+        """How much is stored: by type, by place (provider / Discord channel)
+        and by state (files, older versions, trash)."""
+        items = self.engine.list_files()
+        by_kind: dict[str, int] = {}
+        places: dict[str, dict] = {}
+        totals = {"files": 0, "versions": 0, "trash": 0}
+        for _, m in items:
+            if m.version_of:
+                totals["versions"] += m.size_bytes
+            elif self._in_trash(m):
+                totals["trash"] += m.size_bytes
+            else:
+                totals["files"] += m.size_bytes
+                k = kind_for(mimetypes.guess_type(m.original_filename)[0] or "application/octet-stream")
+                by_kind[k] = by_kind.get(k, 0) + m.size_bytes
+            # Discord refs are "<channel id>:<message id>": one place per channel (server)
+            channel = m.chunks[0].storage_ref.split(":", 1)[0] if m.provider == "discord" and m.chunks else ""
+            p = places.setdefault(f"{m.provider}:{channel}",
+                                  {"provider": m.provider, "channel_id": channel, "bytes": 0, "files": 0})
+            p["bytes"] += m.size_bytes
+            p["files"] += 1
+        disk = shutil.disk_usage(self.engine.staging_root)
+        return {
+            "total": sum(totals.values()), **totals, "by_kind": by_kind,
+            "places": sorted(places.values(), key=lambda p: -p["bytes"]),
+            "disk": {"total": disk.total, "free": disk.free},
+            "file_count": sum(1 for _, m in items if not m.version_of),
+        }
+
+    def zip_items(self, file_ids: list[str], folder_ids: list[str]) -> list[tuple[str, str]]:
+        """(file id, path inside the zip) for these files and everything in
+        these folders (not what is in the trash). Names are made unique."""
+        out: list[tuple[str, str]] = []
+        taken: set[str] = set()
+
+        def add(fid: str, arc: str) -> None:
+            stem, dot, ext = arc.rpartition(".")
+            if not dot or "/" in ext:
+                stem, ext = arc, ""
+            n, candidate = 1, arc
+            while candidate.casefold() in taken:
+                n += 1
+                candidate = f"{stem} ({n}).{ext}" if ext else f"{stem} ({n})"
+            taken.add(candidate.casefold())
+            out.append((fid, candidate))
+
+        for fid in file_ids:
+            m = self.engine.store.load(fid)
+            add(fid, m.original_filename)
+        live = [(fid, m) for fid, m in self.engine.list_files() if not m.version_of and not self._in_trash(m)]
+        for folder_id in folder_ids:
+            top = self.folders.get(folder_id)["name"]
+            base = self.folders.path_of(folder_id)
+            inside = self.folders.descendants(folder_id)
+            for fid, m in live:
+                where = self.folders.resolve(m.folder_id)
+                if where in inside:
+                    rel = self.folders.path_of(where)[len(base):].lstrip("/")
+                    add(fid, "/".join(p for p in (top, rel, m.original_filename) if p))
+        return out
 
     def rename(self, file_id: str, name: str) -> FileInfo:
         return self._set_meta(file_id, original_filename=clean_filename(name))
@@ -313,7 +571,7 @@ class Library:
         """Delete a folder, everything below it and the files in it, for good."""
         self.folders.get(folder_id)
         gone = self.folders.descendants(folder_id)
-        files = [fid for fid, m in self.engine.list_files() if m.folder_id in gone]
+        files = [fid for fid, m in self.engine.list_files() if m.folder_id in gone and not m.version_of]
         for fid in files:
             self.delete(fid)
         self.folders.remove(gone)
@@ -324,7 +582,7 @@ class Library:
         """Delete every trashed file and folder (and what is inside them).
         This is the only place, besides delete, that removes stored pieces."""
         doomed_folders = {fid for fid in self.folders.export() if self.folders.in_trash(fid)}
-        files = [fid for fid, m in self.engine.list_files() if self._in_trash(m)]
+        files = [fid for fid, m in self.engine.list_files() if self._in_trash(m) and not m.version_of]
         failed = 0
         for fid in files:
             try:
@@ -333,7 +591,7 @@ class Library:
                 log.warning("Could not delete %s while emptying the trash: %s", fid, exc)
                 failed += 1
         if failed:  # keep folders so the leftover files stay in the trash
-            still = {m.folder_id for _, m in self.engine.list_files()}
+            still = {m.folder_id for _, m in self.engine.list_files() if not m.version_of}
             doomed_folders = {f for f in doomed_folders if not (self.folders.descendants(f) & still)}
         self.folders.remove(doomed_folders)
         if doomed_folders:
@@ -361,7 +619,15 @@ class Library:
         return self.thumbs.make(file_id, image)
 
     def delete(self, file_id: str) -> None:
+        """Delete for good. Deleting a current file deletes its older copies too."""
+        for fid, m in self.engine.list_files():
+            if m.version_of == file_id:
+                self._delete_one(fid)
+        self._delete_one(file_id)
+
+    def _delete_one(self, file_id: str) -> None:
         self.engine.delete_file(file_id)
+        self.recents.forget(file_id)
         self.chunk_cache.forget(file_id)
         self.thumbs.delete(file_id)
         if self.backup is not None:
@@ -377,6 +643,7 @@ class Library:
         self.chunk_cache.close()
 
     def startup_cleanup(self) -> dict:
+        self.recents.prune(set(self.engine.store.ids()))
         report = asdict(self.engine.reconcile(keep=self.transfers.held_refs()))
         known = set(self.engine.store.ids())
         stale = self.thumbs.ids() - known

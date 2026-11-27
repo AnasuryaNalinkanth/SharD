@@ -19,7 +19,7 @@ interface Row {
   name: string
   size: number
   done: number
-  kind: 'upload' | 'download'
+  kind: 'upload' | 'download' | 'zip'
   state: RowState
   label: string
   onCancel?: () => void
@@ -34,7 +34,7 @@ function jobLabel(j: Job): string {
     case 'queued':
       return j.done_chunks ? `Waiting to continue (${j.done_chunks} of ${j.total_chunks} pieces done)` : 'Waiting'
     case 'running':
-      return `${j.kind === 'upload' ? 'Storing' : 'Downloading'} · piece ${Math.min(j.done_chunks + 1, j.total_chunks)} of ${j.total_chunks}`
+      return `${j.kind === 'upload' ? 'Storing' : j.kind === 'zip' ? 'Zipping' : 'Downloading'} · piece ${Math.min(j.done_chunks + 1, j.total_chunks)} of ${j.total_chunks}`
     case 'retrying': {
       const secs = j.retry_at ? Math.max(0, Math.ceil(j.retry_at - Date.now() / 1000)) : 0
       return `Connection problem, retrying in ${secs}s (try ${j.attempt + 1}) · ${j.error ?? ''}`
@@ -122,7 +122,7 @@ export function TransferList({
                 <div className="flex items-baseline gap-2">
                   <span className="truncate text-sm">{r.name}</span>
                   <span className="shrink-0 text-xs text-fg-2">
-                    {r.kind === 'download' ? 'Save · ' : ''}
+                    {r.kind !== 'upload' ? 'Save · ' : ''}
                     {active && r.done > 0 ? `${formatBytes(r.done)} of ` : ''}
                     {formatBytes(r.size)}
                   </span>

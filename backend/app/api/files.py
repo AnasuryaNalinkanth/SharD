@@ -44,6 +44,21 @@ class FilePatch(BaseModel):
     folder_id: str | None = Field(default=None, max_length=32)
 
 
+class StarIn(BaseModel):
+    starred: bool = True
+
+
+_ID = r"^[0-9a-f]{32}$"
+
+
+class BulkIn(BaseModel):
+    """One action on many items: trash, restore, delete (for good), move, star, unstar."""
+    action: str = Field(pattern="^(trash|restore|delete|move|star|unstar)$")
+    files: list[str] = Field(default_factory=list, max_length=5000)
+    folders: list[str] = Field(default_factory=list, max_length=5000)
+    folder_id: str = Field(default="", max_length=32)  # move: where to ("" = top level)
+
+
 class FolderIn(BaseModel):
     name: str = Field(min_length=1, max_length=1024)
     parent: str = Field(default="", max_length=32)
@@ -118,6 +133,13 @@ def build_router(library: Library, max_upload_bytes: int) -> APIRouter:
         except (UnknownFileError, ValueError):
             raise HTTPException(404, "File not found") from None
 
+    def _current(file_id: str):
+        """A file as it is now; an older version can't be renamed, moved, starred..."""
+        info = _lookup(file_id)
+        if info.version_of:
+            raise HTTPException(400, "That is an older version. Restore it first.")
+        return info
+
     def _folders(fn, *args, **kwargs):
         try:
             return fn(*args, **kwargs)
@@ -148,19 +170,21 @@ def build_router(library: Library, max_upload_bytes: int) -> APIRouter:
         since: str | None = Query(None, max_length=40),
         until: str | None = Query(None, max_length=40),
         trash: bool = False,
+        starred: bool = False,
     ):
         kinds = {k for k in kind.split(",") if k} or None
         if kinds and not kinds <= KINDS:
             raise HTTPException(400, "Unknown file type")
         where = "" if folder == "root" else folder
         found = _folders(library.search, folder=where, recursive=recursive, q=q, kinds=kinds,
-                         since=_when(since, False), until=_when(until, True), trash=trash)
+                         since=_when(since, False), until=_when(until, True), trash=trash,
+                         starred=starred)
         return [f.to_dict() for f in found]
 
     @router.patch("/files/{file_id}")
     def patch_file(file_id: str, body: FilePatch):
         """Rename and/or move (``folder_id`` "" = top level)."""
-        _lookup(file_id)
+        _current(file_id)
         info = None
         if body.folder_id is not None:
             info = _folders(library.move, file_id, body.folder_id)
@@ -170,13 +194,84 @@ def build_router(library: Library, max_upload_bytes: int) -> APIRouter:
 
     @router.post("/files/{file_id}/trash")
     def trash_file(file_id: str):
-        _lookup(file_id)
+        _current(file_id)
         return library.trash(file_id).to_dict()
 
     @router.post("/files/{file_id}/restore")
     def restore_file(file_id: str):
-        _lookup(file_id)
+        _current(file_id)
         return library.restore(file_id).to_dict()
+
+    @router.post("/files/{file_id}/star")
+    def star_file(file_id: str, body: StarIn):
+        _current(file_id)
+        return library.set_starred(file_id, body.starred).to_dict()
+
+    @router.post("/files/{file_id}/opened", status_code=204)
+    def opened(file_id: str):
+        """The viewer opened this file (for Recents)."""
+        _lookup(file_id)
+        library.mark_opened(file_id)
+
+    @router.get("/recent")
+    def recent():
+        return library.recent()
+
+    @router.get("/storage/usage")
+    def usage():
+        return library.usage()
+
+    @router.get("/files/{file_id}/versions")
+    def versions(file_id: str):
+        """Older copies kept when a file of the same name was uploaded again."""
+        _current(file_id)
+        return [v.to_dict() for v in library.versions(file_id)]
+
+    @router.post("/versions/{version_id}/restore")
+    def restore_version(version_id: str):
+        """Make an older copy current again; the current one becomes a version."""
+        _lookup(version_id)
+        return library.restore_version(version_id).to_dict()
+
+    @router.post("/bulk")
+    def bulk(body: BulkIn):
+        """The same action on every selected file and folder. Each item is
+        done on its own: one failure doesn't stop the rest."""
+        import re
+
+        ids = body.files + body.folders
+        if any(not re.fullmatch(_ID, i) for i in ids):
+            raise HTTPException(400, "Bad id")
+        if body.action in ("star", "unstar") and body.folders:
+            raise HTTPException(400, "Only files can be starred")
+        if body.action == "move":
+            _folders(library.check_upload_folder, body.folder_id)
+        file_fn = {
+            "trash": library.trash, "restore": library.restore, "delete": library.delete,
+            "move": lambda f: library.move(f, body.folder_id),
+            "star": lambda f: library.set_starred(f, True), "unstar": lambda f: library.set_starred(f, False),
+        }[body.action]
+        folder_fn = {
+            "trash": library.trash_folder, "restore": library.restore_folder, "delete": library.delete_folder,
+            "move": lambda f: library.update_folder(f, None, body.folder_id),
+        }.get(body.action)
+        done, failed = 0, []
+        with library.deferred_backups():
+            for kind, items, fn in (("folder", body.folders, folder_fn), ("file", body.files, file_fn)):
+                for item in items:
+                    try:
+                        if kind == "file" and library.engine.store.load(item).version_of:
+                            raise ValueError("That is an older version")
+                        fn(item)
+                        done += 1
+                    except (UnknownFileError, UnknownFolderError):
+                        if body.action == "delete":  # went with a folder deleted just before
+                            done += 1
+                        else:
+                            failed.append({"id": item, "error": "Not found"})
+                    except Exception as exc:  # e.g. storage unreachable, folder loop
+                        failed.append({"id": item, "error": str(exc) or type(exc).__name__})
+        return {"done": done, "failed": failed}
 
     @router.post("/trash/empty")
     def empty_trash():
