@@ -839,3 +839,8 @@ encrypted file-list backup in #shard-index follows all of it.
 - Scans by polling (every minute); a very large folder costs a directory walk
   each minute, no file contents are read unless something changed.
 - Sync settings are per PC (`sync.json`), not in the #shard-index backup.
+
+## 2026-11-28: release v0.2.1
+
+- Version 0.2.1 adds Folder sync. Root `SharD.exe` updated and published as
+  GitHub release v0.2.1.
