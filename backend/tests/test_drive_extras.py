@@ -147,3 +147,24 @@ def test_trashed_same_name_is_not_superseded(client):
     b = up(client, "x.txt")
     assert client.get(f"/api/files/{b['id']}", headers=H).json()["versions"] == 0
     assert names(client, trash=1) == ["x.txt"]
+
+
+def test_copy_for_player(client, lib, tmp_path):
+    import os
+    import time
+
+    import pytest
+
+    v = up(client, "film.mkv", b"M" * 2500)
+    doc = up(client, "run.bat", b"echo hi")
+    out = tmp_path / "open"
+    out.mkdir()
+    stale = out / "old.avi"
+    stale.write_bytes(b"x")
+    os.utime(stale, (time.time() - 3 * 86400,) * 2)
+    path = lib.copy_for_player(v["id"], out)
+    assert path.read_bytes() == b"M" * 2500 and path.name.endswith("film.mkv")
+    assert not stale.exists()
+    assert lib.copy_for_player(v["id"], out) == path  # reused, not rebuilt
+    with pytest.raises(ValueError, match="Only videos"):
+        lib.copy_for_player(doc["id"], out)

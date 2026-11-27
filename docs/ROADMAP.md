@@ -70,8 +70,8 @@ Design: [SHARING_PLAN.md](SHARING_PLAN.md) (section 9). Possible follow-ups:
 
 - Live test against real Discord (bot must be re-invited once for Manage Webhooks).
 - Record links in the #shard-index backup so a new PC can revoke them.
-- Folder links; optional passphrase; resumable link creation for big files.
-- Named shares to a specific Discord user (stricter option in the plan).
+- (Done 2026-11-27: folder links, password links, links for one person; see section 5.)
+- Resumable link creation for big files.
 
 ## 5. Feature round (started 2026-11-27)
 
@@ -87,9 +87,12 @@ In priority order. Details and test results in DEVLOG.
    EXIF date taken with a scrubber, duplicate detection (identical and
    look-alike). Not built: map view (map tiles cost or have usage limits)
    and face/object grouping (needs a heavy ML model).
-4. **Sharing extras:** folder links, named-recipient links, password links.
-5. **Playback:** MKV / AVI / HEVC in the viewer, only if possible without
-   heavy or paid dependencies.
+4. **Sharing extras (done):** folder and multi-item links (snapshots),
+   password links, links only one person can open (sealed to their SharD ID).
+5. **Playback (done, partly):** MKV and HEVC are tried in the viewer and play
+   when the PC supports the codec; AVI/WMV/MPEG can't play inside SharD
+   without FFmpeg (too heavy), so the app offers **Open in my video player**
+   (a verified copy opened with the PC's default app).
 
 Not in this round: database, Android, iOS.
 

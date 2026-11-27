@@ -157,6 +157,7 @@ export interface CheckResult {
 interface DesktopBridge {
   save_file(id: string): Promise<{ ok: boolean; cancelled?: boolean; path?: string; job?: Job; error?: string }>
   save_zip(file_ids: string[], folder_ids: string[], name: string): Promise<{ ok: boolean; cancelled?: boolean; path?: string; job?: Job; error?: string }>
+  open_in_app(id: string): Promise<{ ok: boolean; path?: string; error?: string }>
   open_discord_link(url: string): Promise<boolean>
 }
 
@@ -186,7 +187,10 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(path, { ...init, headers: { ...headers, ...init.headers } })
   if (!res.ok) {
     const body = await res.json().catch(() => ({}))
-    throw new Error(body.detail ?? `Request failed (${res.status})`)
+    const err = new Error(body.detail ?? `Request failed (${res.status})`) as Error & { needs?: string }
+    // a locked share link says what it needs: "password", or "person" (sent to someone else)
+    err.needs = res.headers.get('X-SharD-Needs') ?? undefined
+    throw err
   }
   return (res.status === 204 ? undefined : await res.json()) as T
 }
@@ -257,6 +261,12 @@ export const api = {
   deleteAlbum: (id: string) => send<void>('DELETE', `/api/albums/${id}`),
   albumFiles: (id: string, add: string[], remove: string[] = []) => post<Album>(`/api/albums/${id}/files`, { add, remove }),
   duplicates: () => request<DuplicateGroup[]>('/api/duplicates'),
+  /** The SharD app can hand videos, music and pictures to the PC's own player. */
+  canOpenInApp: () => !!window.pywebview?.api?.open_in_app,
+  async openInApp(id: string): Promise<void> {
+    const r = await window.pywebview!.api.open_in_app(id)
+    if (!r.ok) throw new Error(r.error ?? "Couldn't open it")
+  },
   /** Save files and/or folders as one .zip (the desktop app only). */
   async saveZip(files: string[], folders: string[], name: string): Promise<Job | null> {
     if (!window.pywebview?.api?.save_zip) throw new Error('Downloading as a .zip works in the SharD app')
@@ -321,12 +331,24 @@ export const api = {
   },
 }
 
+export type Protection = 'plain' | 'password' | 'person'
+
+/** Who can open a new link: anyone with it, people with the password, or one person (their SharD ID). */
+export interface ShareOptions {
+  password?: string
+  to?: string
+}
+
 /** A share link this user made. */
 export interface Share {
   id: string
   file_id: string
   name: string
   size: number
+  count: number
+  protection: Protection
+  /** name of the one person a "person" link is for */
+  recipient: string
   created_at: number // seconds
   expires_at: number
   link: string
@@ -344,6 +366,15 @@ export interface ReceivedLink {
   expired: boolean
   saved_file_id: string | null
   has_thumbnail: boolean
+  count: number
+  protection: Protection
+  files: { index: number; name: string; path: string; size: number; mime: string; has_thumbnail: boolean }[]
+}
+
+export interface Contact {
+  id: string
+  name: string
+  fingerprint: string
 }
 
 export interface UpdateInfo {
@@ -372,15 +403,24 @@ export const updates = {
 }
 
 export const sharing = {
-  create: (fileId: string, days = 30) => post<Share>(`/api/files/${fileId}/share`, { days }),
+  create: (fileId: string, days = 30, opts: ShareOptions = {}) => post<Share>(`/api/files/${fileId}/share`, { days, ...opts }),
+  /** one link to several files and/or folders */
+  createMany: (files: string[], folders: string[], days = 30, opts: ShareOptions = {}) =>
+    post<Share>('/api/shares', { files, folders, days, ...opts }),
   list: () => request<Share[]>('/api/shares'),
   revoke: (id: string) => send<void>('DELETE', `/api/shares/${id}`),
-  open: (link: string) => post<ReceivedLink>('/api/links/open', { link }),
+  open: (link: string, password?: string) => post<ReceivedLink>('/api/links/open', { link, password }),
   received: () => request<ReceivedLink[]>('/api/links'),
-  save: (id: string) => post<Job>(`/api/links/${id}/save`, {}),
+  /** one file: the upload job; several: every job, into a new folder */
+  save: (id: string, index?: number) =>
+    post<Job | { jobs: Job[]; folder_id: string }>(`/api/links/${id}/save`, index === undefined ? {} : { index }),
   forget: (id: string) => send<void>('DELETE', `/api/links/${id}`),
-  streamUrl: (id: string) => `/api/links/${id}/stream?t=${encodeURIComponent(token)}`,
-  thumbnailUrl: (id: string) => `/api/links/${id}/thumbnail?t=${encodeURIComponent(token)}`,
+  streamUrl: (id: string, i = 0) => `/api/links/${id}/stream?i=${i}&t=${encodeURIComponent(token)}`,
+  thumbnailUrl: (id: string, i = 0) => `/api/links/${id}/thumbnail?i=${i}&t=${encodeURIComponent(token)}`,
+  me: () => request<{ id: string; fingerprint: string }>('/api/sharing/me'),
+  contacts: () => request<Contact[]>('/api/contacts'),
+  addContact: (id: string, name = '') => post<Contact>('/api/contacts', { id, name }),
+  removeContact: (id: string) => send<void>('DELETE', `/api/contacts?id=${encodeURIComponent(id)}`),
 }
 
 export function formatBytes(n: number): string {

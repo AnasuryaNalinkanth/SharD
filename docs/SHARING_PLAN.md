@@ -243,3 +243,16 @@ own private channel:
 **Decided and built 2026-11-27:** webhook links, 30-day automatic revoke,
 Revoke in the Sharing screen, Add to my SharD as the transfer. Details in
 DEVLOG.
+
+## 10. Update 2026-11-27: folder, password and one-person links
+
+Built on top of the webhook links (details in DEVLOG):
+
+- **Folder / multi-item links** (snapshots, bundle version 2).
+- **Password links** (section 3, point 5): scrypt-locked link key.
+- **One-person links** instead of Approach 1's bot invites: each user has a
+  SharD ID (X25519 key derived from their master key); the link key is sealed
+  to it, so only that person's SharD can open the link. This gives the
+  "stricter" property of named shares (a forwarded link is useless) without
+  inviting anyone's bot or a separate channel per contact. Live folders
+  remain a later step.

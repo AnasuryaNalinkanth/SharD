@@ -136,7 +136,18 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
   const [scope, setScope] = useState<'all' | 'here'>('all')
   const [results, setResults] = useState<FileInfo[] | null>(null)
   const [dialog, setDialog] = useState<Dialog | null>(null)
-  const [sharingFile, setSharingFile] = useState<{ file: FileInfo; busy: boolean; share: Share | null; error: string | null } | null>(null)
+  // what the Share dialog is for: one file, a folder, or a selection
+  const [sharingFile, setSharingFile] = useState<{
+    key: string
+    name: string
+    files: string[]
+    folders: string[]
+    busy: boolean
+    share: Share | null
+    error: string | null
+  } | null>(null)
+  const shareItems = (name: string, files: string[], folders: string[]) =>
+    setSharingFile({ key: crypto.randomUUID(), name, files, folders, busy: false, share: null, error: null })
   const [transfers, setTransfers] = useState<LocalUpload[]>([])
   const [jobs, setJobs] = useState<Job[]>([])
   const jobStates = useRef(new Map<string, Job['state']>())
@@ -397,7 +408,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     if (action === 'save' && d) await saveZip([], [d.id], d.name)
     if (action === 'star' && f) await run(() => api.star(f.id, !f.starred), f.starred ? 'Star removed' : `Starred "${name}"`)
     if (action === 'versions' && f) setVersionsFor(f)
-    if (action === 'share' && f) setSharingFile({ file: f, busy: false, share: null, error: null })
+    if (action === 'share') shareItems(name, f ? [f.id] : [], d ? [d.id] : [])
     if (action === 'rename' || action === 'move') setDialog({ kind: action, target: t })
     if (action === 'check' && f) {
       try {
@@ -936,11 +947,16 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
                 <button onClick={() => void downloadKeys(sel)} className={barBtn}>
                   <Download size={16} aria-hidden /> Download
                 </button>
-                {selFiles.length === 1 && sel.length === 1 && (
-                  <button onClick={() => setSharingFile({ file: selFiles[0], busy: false, share: null, error: null })} className={barBtn}>
-                    <Link2 size={16} aria-hidden /> Share
-                  </button>
-                )}
+                <button
+                  onClick={() => {
+                    const { fileIds, folderIds } = split(sel)
+                    const only = sel.length === 1 ? (selFiles[0]?.name ?? folders.find((f) => f.id === folderIds[0])?.name) : undefined
+                    shareItems(only ?? `${sel.length} items`, fileIds, folderIds)
+                  }}
+                  className={barBtn}
+                >
+                  <Link2 size={16} aria-hidden /> Share
+                </button>
                 {view === 'photos' && openAlbum ? (
                   <button
                     onClick={() =>
@@ -1228,18 +1244,21 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
 
       {sharingFile && (
         <ShareDialog
-          name={sharingFile.file.name}
+          name={sharingFile.name}
           busy={sharingFile.busy}
           share={sharingFile.share}
           error={sharingFile.error}
-          onCreate={async (days) => {
-            const f = sharingFile.file
-            setSharingFile((s) => (s && s.file.id === f.id ? { ...s, busy: true, error: null } : s))
+          onCreate={async (days, opts) => {
+            const { key, files: fileIds, folders: folderIds } = sharingFile
+            setSharingFile((s) => (s && s.key === key ? { ...s, busy: true, error: null } : s))
             try {
-              const share = await sharing.create(f.id, days)
-              setSharingFile((s) => (s && s.file.id === f.id ? { ...s, busy: false, share } : s))
+              const share =
+                fileIds.length === 1 && !folderIds.length
+                  ? await sharing.create(fileIds[0], days, opts)
+                  : await sharing.createMany(fileIds, folderIds, days, opts)
+              setSharingFile((s) => (s && s.key === key ? { ...s, busy: false, share } : s))
             } catch (e) {
-              setSharingFile((s) => (s && s.file.id === f.id ? { ...s, busy: false, error: (e as Error).message } : s))
+              setSharingFile((s) => (s && s.key === key ? { ...s, busy: false, error: (e as Error).message } : s))
             }
           }}
           onClose={() => setSharingFile(null)}

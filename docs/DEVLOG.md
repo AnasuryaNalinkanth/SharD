@@ -723,3 +723,71 @@ encrypted file-list backup in #shard-index follows all of it.
 - UI checked in a browser against a local library: timeline grouping and
   scrubber jump, Duplicates groups, Add to album from a selection, album
   view, Remove from album.
+
+## 2026-11-27: Sharing extras and playback (feature round, batches 4 and 5)
+
+### Built: sharing
+- **Folder and multi-item links:** right-click a folder, **Share link**, or
+  select several items and **Share**. The link is a snapshot of what is in
+  them now (up to 1000 files; very large selections are refused before any
+  upload because the sealed file list must stay under ~6 MB). Bundle
+  version 2 lists every file with its path and its own cipher id; version 1
+  (single-file) bundles from v0.1.3 still open. `POST /api/shares {files,
+  folders, days, password?, to?}`.
+- Recipient: a multi-file link shows its file list (preview or add each
+  file), and **Add all to my SharD** makes a folder named after the link,
+  with the link's subfolders, and one background upload per file.
+  `POST /api/links/{id}/save` (all, or `{"index": n}`),
+  `/stream?i=n`, `/thumbnail?i=n`.
+- **Password links:** the link key after `#` is locked with
+  scrypt (N=2^15, r=8, p=1) + AES-256-GCM (`p.` links). Opening asks for the
+  password (`X-SharD-Needs: password`); after that the unlocked link is kept
+  on that PC only. The owner's list never stores the raw key for these.
+  Minimum 8 characters, since anyone holding the link can guess offline.
+- **Links for one person (the stricter, named share):** each user has a
+  **SharD ID** (`shard://id/...`, an X25519 public key) shown under Sharing
+  with a fingerprint to compare. It is derived from the master key, so
+  nothing new is stored or backed up, and links sent to it still open on a
+  new PC once the recovery key is added (opening tries every key on the PC).
+  A `r.` link seals the link key to that ID (X25519 + HKDF-SHA256 +
+  AES-256-GCM): only that person's SharD can open it, even if the link is
+  forwarded or leaks. People you share with are remembered (`contacts.json`,
+  `GET/POST/DELETE /api/contacts`). This uses the existing webhook links, so
+  it needs no bot invite on either side (the plan's "invite their bot"
+  version is not needed for this).
+- New file `services/link_keys.py`; no new dependencies (all in
+  `cryptography`).
+
+### Built: playback (batch 5)
+- Checked what is possible without new heavy or paid pieces. Edge WebView2
+  plays MP4/H.264, WebM (VP8/VP9/AV1) and many MKV files whose codecs it
+  knows; HEVC/H.265 only when the PC has hardware support and the HEVC
+  extension. AVI, WMV, MPEG-PS/TS, FLV and similar cannot be played by it at
+  all. Making those play inside SharD would need FFmpeg (a native tool, ~80
+  MB) or ffmpeg.wasm (~30 MB, slow, needs the whole file in memory), so it
+  was left out.
+- Instead: the viewer still tries MKV and HEVC; for formats it can never play
+  (by extension) it skips straight to the explanation; and in the app there
+  is **Open in my video player**: a verified, decrypted copy is rebuilt in
+  `%LOCALAPPDATA%\SharD\open` and opened with the PC's default app (Films &
+  TV, VLC...). Only videos, music and pictures can be opened this way (never
+  documents or programs, which could run code). Copies are deleted after a
+  day. `Library.copy_for_player`, bridge `open_in_app`.
+
+### Tests
+- `tests/test_sharing_extras.py` (6): folder link keeps structure and Add all
+  rebuilds it, mixed selection, password link (short, missing, wrong,
+  right; no raw key stored), link for one person (stranger refused, friend
+  opens, ID stable, contact name), person link opens on a new PC with the
+  recovery key, old v1 bundles, routes (locked header, index bounds, save
+  one / all, contacts). Plus `copy_for_player`. 257 passed, 1 skipped.
+- UI checked in a browser: Share dialog for a mixed selection with the
+  three "who can open it" choices; Sharing screen sections. Creating links
+  needs Discord, so link creation itself was tested only against the fake
+  Discord in the test suite.
+
+### Known limitations
+- Folder links are snapshots; files added later aren't in the link.
+- A decrypted copy opened in another player sits unencrypted on this PC for
+  up to a day.
+- Links still carry the webhook token (the trade-off in SHARING_PLAN section 9).

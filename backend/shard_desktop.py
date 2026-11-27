@@ -173,6 +173,20 @@ class DesktopApi:
             return {"ok": False, "error": str(exc)}
         return {"ok": True, "path": str(dest), "job": job}
 
+    def open_in_app(self, file_id: str) -> dict:
+        """Formats the viewer can't play: rebuild a verified copy in the
+        "open" folder of SharD's data folder (deleted after a day) and hand it
+        to the PC's default app for that type. Videos, music and pictures only."""
+        library = _desktop["state"].library
+        if library is None:
+            return {"ok": False, "error": "Sign in first"}
+        try:
+            path = library.copy_for_player(str(file_id), data_dir() / "open")
+            os.startfile(str(path))  # type: ignore[attr-defined]  # Windows only
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True, "path": str(path)}
+
     def open_discord_link(self, url: str) -> bool:
         """Open a discord.com link (bot invite, developer portal) or SharD's
         GitHub releases page in the browser."""

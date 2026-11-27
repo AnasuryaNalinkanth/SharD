@@ -40,6 +40,7 @@ export function fileMenu(f: FileInfo): MenuItem[] {
 export const FOLDER_MENU: MenuItem[] = [
   { action: 'open', label: 'Open', Icon: FolderOpen },
   { action: 'save', label: 'Download as .zip', Icon: FileArchive },
+  { action: 'share', label: 'Share link', Icon: Link2 },
   { action: 'rename', label: 'Rename', Icon: PencilLine },
   { action: 'move', label: 'Move to…', Icon: FolderInput },
   { action: 'trash', label: 'Move to trash', Icon: Trash2, danger: true },

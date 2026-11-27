@@ -45,8 +45,12 @@ rebuilds them byte for byte on download. The full build specification is
 - **Share links:** right-click a file, **Share link**. Anyone with SharD can
   open it under **Sharing**, preview it and add it to their own SharD. Links
   can be revoked any time and end automatically after the days you pick
-  when making them (1 to 30). See
-  `docs/SHARING_PLAN.md`.
+  when making them (1 to 30). A link can hold a folder or several items, and
+  can be locked with a password or made for one person only (their SharD ID,
+  under Sharing). See `docs/SHARING_PLAN.md`.
+- **Playback:** videos the built-in player can't play (AVI, WMV, some MKV and
+  HEVC) can be opened with **Open in my video player**, which hands a
+  verified copy to the PC's default app.
 - **Updates:** on launch SharD asks GitHub for the latest release of
   `AnasuryaNalinkanth/SharD`; if it is newer, a banner offers **Update now**
   (download, SHA-256 check, swap the exe, restart). **Check for updates** in

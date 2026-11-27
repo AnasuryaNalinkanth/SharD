@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Download, LoaderCircle, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Download, ExternalLink, LoaderCircle, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, formatBytes, type FileInfo } from '../api'
 import { makeThumbnail, thumbSourceFor } from '../previews'
@@ -15,7 +15,12 @@ interface Props {
 
 type Mode = 'image' | 'video' | 'audio' | 'pdf' | 'text' | 'none'
 
+// Containers the built-in player (Edge WebView2) can't read at all; MKV and
+// HEVC are tried, since they play when the codec inside is supported.
+const NEVER_PLAYS = /\.(avi|wmv|asf|flv|f4v|vob|mpg|mpeg|m2ts|mts|ts|3gp|3g2|rm|rmvb|divx|ogv|wma|ape|ac3|dts|amr)$/i
+
 function modeFor(f: FileInfo): Mode {
+  if ((f.kind === 'video' || f.kind === 'audio') && NEVER_PLAYS.test(f.name)) return 'none'
   if (f.kind === 'image') return 'image'
   if (f.kind === 'video') return 'video'
   if (f.kind === 'audio') return 'audio'
@@ -34,6 +39,7 @@ function modeFor(f: FileInfo): Mode {
 export function Viewer({ file, files, onNavigate, onSave, onClose, onThumbnail }: Props) {
   const [loaded, setLoaded] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [opening, setOpening] = useState<string | null>(null) // "Opening in your player…" / an error
   const closeRef = useRef<HTMLButtonElement>(null)
   const media = files.filter((f) => f.kind === 'image' || f.kind === 'video')
   const idx = media.findIndex((f) => f.id === file.id)
@@ -42,7 +48,19 @@ export function Viewer({ file, files, onNavigate, onSave, onClose, onThumbnail }
   useEffect(() => {
     setLoaded(false)
     setFailed(false)
+    setOpening(null)
   }, [file.id])
+
+  const playable = file.kind === 'video' || file.kind === 'audio'
+  const openElsewhere = async () => {
+    setOpening('Rebuilding a verified copy for your player…')
+    try {
+      await api.openInApp(file.id)
+      setOpening('Opened in your default player.')
+    } catch (e) {
+      setOpening((e as Error).message)
+    }
+  }
 
   useEffect(() => closeRef.current?.focus(), [])
 
@@ -93,11 +111,26 @@ export function Viewer({ file, files, onNavigate, onSave, onClose, onThumbnail }
         {failed ? (
           <p className="max-w-xs text-sm text-danger">
             {mode === 'video' || mode === 'audio'
-              ? "This file can't be played in the viewer. It may use a format the viewer doesn't support, or a piece failed its integrity check. Download it to open it in another app."
+              ? "The built-in player can't play this file. It probably uses a format it doesn't support (some MKV and HEVC/H.265 videos), or a piece failed its integrity check."
               : 'This file could not be shown. It may not be a format the viewer supports, or it failed its integrity check. Try Check integrity from the right-click menu.'}
           </p>
+        ) : playable ? (
+          <p className="max-w-xs text-sm">The built-in player can't play this format (AVI, WMV, MPEG and similar).</p>
         ) : (
           <p className="max-w-xs text-sm">Previews for this file type aren't available. Download it to open it.</p>
+        )}
+        {playable && api.canOpenInApp() && (
+          <div className="flex flex-col items-center gap-1.5">
+            <button
+              onClick={() => void openElsewhere()}
+              disabled={opening === 'Rebuilding a verified copy for your player…'}
+              className="flex items-center gap-2 rounded-lg bg-accent px-3 py-1.5 text-sm text-on-accent hover:bg-accent-hover disabled:opacity-60"
+            >
+              <ExternalLink size={16} aria-hidden /> Open in my video player
+            </button>
+            {opening && <p role="status" className="max-w-xs text-xs">{opening}</p>}
+            <p className="max-w-xs text-xs">Uses the app Windows opens this type with (Films &amp; TV, VLC…). The copy is deleted after a day.</p>
+          </div>
         )}
         <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-left text-xs">
           <dt>Type</dt>

@@ -584,6 +584,31 @@ class Library:
         groups.sort(key=lambda g: (-len(g["files"]), g["files"][0].created_at), reverse=False)
         return [{"reason": g["reason"], "files": [f.to_dict() for f in g["files"]]} for g in groups]
 
+    OPEN_EXTERNALLY = ("video", "audio", "image")  # never documents or programs: those could run code
+
+    def copy_for_player(self, file_id: str, folder: Path, max_age: float = 86_400) -> Path:
+        """A verified, decrypted copy of a video, song or picture in ``folder``
+        for another app (the PC's default player) to open, for formats the
+        viewer can't play (MKV, AVI, HEVC...). Copies older than ``max_age``
+        seconds are deleted first."""
+        info = self.get(file_id)
+        if info.kind not in self.OPEN_EXTERNALLY:
+            raise ValueError("Only videos, music and pictures can be opened in another app")
+        folder = Path(folder)
+        folder.mkdir(parents=True, exist_ok=True)
+        now = time.time()
+        for old in folder.iterdir():
+            try:
+                if old.is_file() and now - old.stat().st_mtime > max_age:
+                    old.unlink()
+            except OSError:  # still open in the player
+                pass
+        dest = folder / f"{file_id[:8]} {info.name}"
+        if not dest.is_file() or dest.stat().st_size != info.size:
+            self.restore_to(file_id, dest, overwrite=True)
+        os.utime(dest)
+        return dest
+
     def zip_items(self, file_ids: list[str], folder_ids: list[str]) -> list[tuple[str, str]]:
         """(file id, path inside the zip) for these files and everything in
         these folders (not what is in the trash). Names are made unique."""
