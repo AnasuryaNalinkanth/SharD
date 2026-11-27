@@ -1,0 +1,37 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Secrets and local config
+.env
+.env.*
+!.env.example
+
+# Local data: chunks, staging, databases, test files
+backend/data/
+*.sqlite
+*.sqlite3
+*.db
+*.part
+*.bin
+
+# Frontend (later phases)
+node_modules/
+dist/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Build output
+build/
+*.spec
+
+
+# Browser test output
+.playwright-mcp/

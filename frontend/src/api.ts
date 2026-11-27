@@ -1,0 +1,314 @@
+export type FileKind = 'image' | 'video' | 'audio' | 'document' | 'archive' | 'file'
+
+export interface FileInfo {
+  id: string
+  name: string
+  size: number
+  mime: string
+  kind: FileKind
+  sha256: string
+  chunks: number
+  created_at: string
+  has_thumbnail: boolean
+  provider: string
+  /** "" = top level of Drive */
+  folder_id: string
+  /** folder names, e.g. "Photos/2024"; "" at the top level */
+  path: string
+  trashed_at: string | null
+}
+
+export interface FolderInfo {
+  id: string
+  name: string
+  parent: string
+  path: string
+  created_at: string | null
+  trashed_at: string | null
+  /** this folder or one above it is in the trash */
+  in_trash: boolean
+}
+
+export interface SearchParams {
+  q?: string
+  kind?: string
+  since?: string
+  folder?: string
+  recursive?: boolean
+  trash?: boolean
+}
+
+export interface StorageSettings {
+  provider: 'local' | 'discord'
+  has_token: boolean
+  server_id: string
+  server_name: string
+  channel_id: string
+  channel_name?: string
+  encrypted?: boolean
+  backup?: { backed_up: number; pending: number } | null
+  restored?: number
+  not_private?: string[]
+}
+
+export interface RestoreResult {
+  restored: number
+  already_here: number
+  no_key: number
+  unreadable: number
+  folders?: number
+}
+
+export interface BotInfo {
+  bot_name: string
+  application_id: string
+  invite_url: string
+  servers: { id: string; name: string }[]
+}
+
+export interface DiscordUser {
+  id: string
+  username: string
+  display_name: string
+  avatar_url: string | null
+}
+
+export interface AuthState {
+  signed_in: boolean
+  user: DiscordUser | null
+  sign_in_available: boolean
+  needs_client_id: boolean
+  redirect_uri: string
+  problem: string | null
+}
+
+/** A durable upload/download job run by the backend (survives a restart). */
+export interface Job {
+  id: string
+  kind: 'upload' | 'download'
+  name: string
+  size: number
+  file_id: string
+  state: 'queued' | 'running' | 'retrying' | 'done' | 'failed' | 'cancelled'
+  done_bytes: number
+  done_chunks: number
+  total_chunks: number
+  error: string | null
+  attempt: number
+  retry_at: number | null
+  cancelling: boolean
+  created_at: number
+  dest: string | null
+}
+
+export interface CheckResult {
+  ok: boolean
+  chunks: number
+  missing: number[]
+  corrupt: number[]
+  unreadable: number[]
+}
+
+interface DesktopBridge {
+  save_file(id: string): Promise<{ ok: boolean; cancelled?: boolean; path?: string; job?: Job; error?: string }>
+  open_discord_link(url: string): Promise<boolean>
+}
+
+declare global {
+  interface Window {
+    pywebview?: { api: DesktopBridge }
+  }
+}
+
+// The launcher passes a per-launch token as ?t=; keep it for this session only
+// and remove it from the address bar.
+const token = (() => {
+  const url = new URL(location.href)
+  const fromUrl = url.searchParams.get('t')
+  if (fromUrl) {
+    sessionStorage.setItem('shard-token', fromUrl)
+    url.searchParams.delete('t')
+    history.replaceState(null, '', url.pathname + url.search + url.hash)
+    return fromUrl
+  }
+  return sessionStorage.getItem('shard-token') ?? ''
+})()
+
+const headers = { 'X-SharD-Token': token }
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(path, { ...init, headers: { ...headers, ...init.headers } })
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}))
+    throw new Error(body.detail ?? `Request failed (${res.status})`)
+  }
+  return (res.status === 204 ? undefined : await res.json()) as T
+}
+
+const send = <T,>(method: string, path: string, body?: unknown) =>
+  request<T>(path, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+const post = <T,>(path: string, body?: unknown) => send<T>('POST', path, body)
+
+function query(p: SearchParams): string {
+  const u = new URLSearchParams()
+  for (const [k, v] of Object.entries(p)) if (v !== undefined && v !== '' && v !== false) u.set(k, v === true ? '1' : String(v))
+  const s = u.toString()
+  return s ? `?${s}` : ''
+}
+
+export const api = {
+  hasToken: () => token !== '',
+  me: () => request<AuthState>('/api/auth/me'),
+  setClientId: (client_id: string) => post<AuthState>('/api/auth/client-id', { client_id }),
+  startSignIn: () => post<{ url: string }>('/api/auth/start'),
+  signOut: () => post<void>('/api/auth/logout'),
+  storageSettings: () => request<StorageSettings>('/api/settings/storage'),
+  verifyBot: (bot_token: string) => post<BotInfo>('/api/settings/discord/verify', { bot_token }),
+  connectDiscord: (bot_token: string, server_id: string, server_name: string) =>
+    post<StorageSettings>('/api/settings/discord/connect', { bot_token, server_id, server_name }),
+  useLocal: () => post<StorageSettings>('/api/settings/storage/local'),
+  recoveryKey: () => request<{ recovery_key: string; key_id: string }>('/api/settings/recovery-key'),
+  restore: (recovery_key: string) => post<RestoreResult>('/api/settings/restore', { recovery_key }),
+  openLink(url: string) {
+    if (window.pywebview?.api?.open_discord_link) void window.pywebview.api.open_discord_link(url)
+    else window.open(url, '_blank', 'noopener,noreferrer')
+  },
+  /** Every file not in the trash (newest first). */
+  list: () => request<FileInfo[]>('/api/files'),
+  /** Search by name/folder words, type, date and folder; or list the trash. */
+  search: (p: SearchParams) => request<FileInfo[]>(`/api/files${query(p)}`),
+  /** Delete for good, pieces included. */
+  remove: (id: string) => request<void>(`/api/files/${id}`, { method: 'DELETE' }),
+  updateFile: (id: string, p: { name?: string; folder_id?: string }) => send<FileInfo>('PATCH', `/api/files/${id}`, p),
+  trash: (id: string) => post<FileInfo>(`/api/files/${id}/trash`),
+  restoreFile: (id: string) => post<FileInfo>(`/api/files/${id}/restore`),
+  emptyTrash: () => post<{ files_deleted: number; folders_deleted: number; failed: number }>('/api/trash/empty'),
+  folders: () => request<FolderInfo[]>('/api/folders'),
+  createFolder: (name: string, parent: string) => post<FolderInfo>('/api/folders', { name, parent }),
+  updateFolder: (id: string, p: { name?: string; parent?: string }) => send<FolderInfo>('PATCH', `/api/folders/${id}`, p),
+  trashFolder: (id: string) => post<FolderInfo>(`/api/folders/${id}/trash`),
+  restoreFolder: (id: string) => post<FolderInfo>(`/api/folders/${id}/restore`),
+  deleteFolder: (id: string) => send<{ files_deleted: number; folders_deleted: number }>('DELETE', `/api/folders/${id}`),
+  check: (id: string) => request<CheckResult>(`/api/files/${id}/check`),
+  transfers: () => request<Job[]>('/api/transfers'),
+  cancelTransfer: (id: string) => post<Job>(`/api/transfers/${id}/cancel`),
+  retryTransfer: (id: string) => post<Job>(`/api/transfers/${id}/retry`),
+  clearTransfers: () => post<void>('/api/transfers/clear'),
+  thumbnailUrl: (id: string) => `/api/files/${id}/thumbnail?t=${encodeURIComponent(token)}`,
+  /** Byte-range streaming: the player or PDF viewer fetches only the pieces it needs. */
+  streamUrl: (id: string) => `/api/files/${id}/stream?t=${encodeURIComponent(token)}`,
+  /** Hand the backend a thumbnail the app rendered (video frame, PDF page). */
+  putThumbnail: (id: string, image: Blob) =>
+    request<void>(`/api/files/${id}/thumbnail`, { method: 'PUT', headers: { 'Content-Type': image.type }, body: image }),
+  contentUrl: (id: string, download = false) =>
+    `/api/files/${id}/content?t=${encodeURIComponent(token)}${download ? '&download=1' : ''}`,
+
+  /** Hand a file to SharD with byte-level progress (fetch cannot report
+   * upload progress). Resolves with the backend job that then stores it. */
+  upload(file: File, onProgress: (sent: number) => void, signal: AbortSignal, folder = ''): Promise<Job> {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest()
+      xhr.open('POST', `/api/files?name=${encodeURIComponent(file.name)}&background=1&folder=${encodeURIComponent(folder)}`)
+      xhr.setRequestHeader('X-SharD-Token', token)
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream')
+      xhr.upload.onprogress = (e) => onProgress(e.loaded)
+      xhr.onload = () => {
+        let body: { detail?: string } & Partial<Job> = {}
+        try {
+          body = JSON.parse(xhr.responseText)
+        } catch {
+          /* non-JSON error */
+        }
+        if (xhr.status === 202) resolve(body as Job)
+        else reject(new Error(body.detail ?? `Upload failed (${xhr.status})`))
+      }
+      xhr.onerror = () => reject(new Error('Connection to SharD was lost'))
+      xhr.onabort = () => reject(new DOMException('Cancelled', 'AbortError'))
+      signal.addEventListener('abort', () => xhr.abort())
+      xhr.send(file)
+    })
+  },
+
+  /** Save a verified copy: native Save dialog in the desktop app (returns the
+   * download job), browser download otherwise. */
+  async save(file: FileInfo): Promise<Job | null> {
+    if (window.pywebview?.api?.save_file) {
+      const r = await window.pywebview.api.save_file(file.id)
+      if (r.cancelled) return null
+      if (!r.ok) throw new Error(r.error ?? 'Save failed')
+      return r.job ?? null
+    }
+    const a = document.createElement('a')
+    a.href = api.contentUrl(file.id, true)
+    a.download = file.name
+    a.click()
+    return null
+  },
+}
+
+/** A share link this user made. */
+export interface Share {
+  id: string
+  file_id: string
+  name: string
+  size: number
+  created_at: number // seconds
+  expires_at: number
+  link: string
+}
+
+/** A share link this user opened. */
+export interface ReceivedLink {
+  id: string
+  name: string
+  size: number
+  mime: string
+  from: string
+  expires_at: number
+  opened_at: number
+  expired: boolean
+  saved_file_id: string | null
+  has_thumbnail: boolean
+}
+
+export interface UpdateInfo {
+  current: string
+  latest: string
+  update_available: boolean
+  can_install: boolean
+  notes: string
+  url: string
+}
+
+export const updates = {
+  check: (fresh = false) => request<UpdateInfo>(`/api/updates${fresh ? '?fresh=1' : ''}`),
+  install: () => post<{ installed: string }>('/api/updates/install'),
+}
+
+export const sharing = {
+  create: (fileId: string, days = 30) => post<Share>(`/api/files/${fileId}/share`, { days }),
+  list: () => request<Share[]>('/api/shares'),
+  revoke: (id: string) => send<void>('DELETE', `/api/shares/${id}`),
+  open: (link: string) => post<ReceivedLink>('/api/links/open', { link }),
+  received: () => request<ReceivedLink[]>('/api/links'),
+  save: (id: string) => post<Job>(`/api/links/${id}/save`, {}),
+  forget: (id: string) => send<void>('DELETE', `/api/links/${id}`),
+  streamUrl: (id: string) => `/api/links/${id}/stream?t=${encodeURIComponent(token)}`,
+  thumbnailUrl: (id: string) => `/api/links/${id}/thumbnail?t=${encodeURIComponent(token)}`,
+}
+
+export function formatBytes(n: number): string {
+  if (n < 1000) return `${n} B`
+  const units = ['KB', 'MB', 'GB', 'TB']
+  let v = n
+  let i = -1
+  do {
+    v /= 1000
+    i++
+  } while (v >= 1000 && i < units.length - 1)
+  return `${v.toFixed(v < 10 ? 1 : 0)} ${units[i]}`
+}

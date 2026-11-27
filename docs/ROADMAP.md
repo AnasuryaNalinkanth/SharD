@@ -1,0 +1,83 @@
+# SharD roadmap
+
+What's next, in priority order. Recorded 2026-11-27; items 1 to 3 are built.
+History and test results are in [DEVLOG.md](DEVLOG.md).
+
+## Where things stand
+
+- **Sign in with Discord:** official OAuth2 (authorization code + PKCE,
+  `identify` only) on the first-launch screen; per-account library on the PC.
+- **Encryption:** AES-256-GCM per piece, recovery key, encrypted file-list
+  backup in #shard-index.
+- **Storage:** local, or the user's own Discord bot in their own server.
+- **App:** Windows `SharD.exe` with Drive and Photos views, thumbnails, viewer
+  for images, upload/download, integrity check, delete.
+- Live-tested by the user against real Discord: sign-in and a picture upload
+  through their own bot both worked.
+- **Transfers:** uploads and saves resume after a closed app, retry on
+  connection problems, and can be cancelled.
+- **Previews:** video, audio, PDF and text stream into the viewer piece by
+  piece; videos and PDFs have thumbnails.
+- **File management:** folders, rename, move, trash with restore and empty,
+  search by name, type, date and folder; all of it kept in the encrypted
+  file-list backup.
+
+## 1. Reliability (done 2026-11-27)
+
+Built: durable upload and download jobs that resume after a crash or closed
+app, whole-transfer retries with backoff shown as "retrying" in Transfers,
+Cancel at any stage (deleting a cancelled upload's pieces), Retry for failed
+jobs. Details and limits in DEVLOG. Possible follow-ups:
+
+- Resume for the viewer and browser-mode downloads (today only Save).
+- Live test against Discord with the network dropped mid-transfer.
+
+## 2. Previews (done 2026-11-27)
+
+Built: byte-range streaming that fetches and checks only the pieces a player
+asks for (memory cache, read-ahead of the next piece), video and audio
+playback, PDF and text in the WebView's viewer, video-frame and PDF-page
+thumbnails drawn by the app (no FFmpeg). Details and limits in DEVLOG.
+Possible follow-ups:
+
+- (Done 2026-11-27: the user tested PDF, video and MP3 previews against real Discord in SharD.exe; all worked.)
+- Formats the WebView can't play (MKV, AVI, HEVC) would need FFmpeg; skipped
+  to keep the app small and free of native tools.
+- Office documents (docx, xlsx) have no preview.
+
+## 3. File management (done 2026-11-27)
+
+Built: nested folders, rename, move (folder picker), trash for files and
+folders with restore, delete forever and empty (pieces deleted only then),
+search by words in name or folder path, type, upload date and folder. The
+#shard-index backup carries folders, names, places and trash state, so a new
+PC gets the same structure. Details and limits in DEVLOG. Possible follow-ups:
+
+- Automatic trash purge after 30 days.
+- Multi-select and drag-to-move.
+- Live test of folder backup and restore against real Discord.
+
+## 4. File sharing (share links built 2026-11-27)
+
+Built: **Share link** on any file. The owner's bot makes a private channel and
+a webhook for that link, posts the file re-encrypted with a fresh link key,
+and the link (`shard://link/...`) carries the webhook and key. Anyone with
+SharD can open it under **Sharing**, preview it, and **Add to my SharD**
+(copied into their own storage with their own key). **Links you made** lists
+links with Copy and Revoke; each link is revoked automatically after the
+number of days picked when making it (1 to 30, default 30).
+Design: [SHARING_PLAN.md](SHARING_PLAN.md) (section 9). Possible follow-ups:
+
+- Live test against real Discord (bot must be re-invited once for Manage Webhooks).
+- Record links in the #shard-index backup so a new PC can revoke them.
+- Folder links; optional passphrase; resumable link creation for big files.
+- Named shares to a specific Discord user (stricter option in the plan).
+
+## Later
+
+Database instead of JSON manifests, Android, iOS.
+
+## Rules that stay
+
+Official OAuth2 only. No self-bots, no capturing or storing a Discord account
+token, no acting as the user's account. Storage goes through the user's own bot.

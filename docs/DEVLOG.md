@@ -1,0 +1,598 @@
+# SharD development log
+
+## 2026-11-27 · Phase 1: core engine
+
+**Scope (spec section 19):** Python backend scaffold, local storage adapter,
+bounded binary split and reconstruction, SHA-256 checks, simulated object cap,
+tests. No OAuth, database, API, encryption or remote providers.
+
+### Built
+- `StorageAdapter` interface: capabilities, `put`, `get`, `delete`, `health_check`.
+  References are opaque.
+- `LocalStorageAdapter`: UUID hex refs (anything else is rejected, which blocks
+  path traversal), atomic writes (temp file, fsync, rename), simulated per-object
+  cap, deterministic `FaultPlan` (fail put/get or corrupt get on given call numbers).
+- `split_file`: reads one chunk at a time, hashes each chunk and the whole file,
+  reads back each stored chunk to verify it, and deletes already-stored chunks
+  if anything fails.
+- `Manifest`: version, filename, size, SHA-256, chunk size, provider, ordered
+  chunk entries (sequence, offset, length, SHA-256, ref), encryption scheme
+  (`none` for now) and key ref. `validate()` rejects missing, duplicated,
+  reordered or inconsistent entries. JSON round-trip.
+- `reconstruct_file`: verifies each chunk's length and hash, writes to a temp
+  file, checks total size and full SHA-256, then moves it into place. A failed
+  restore leaves no file at the destination and no temp file.
+- Runtime dependencies: none (standard library). Dev: pytest 9.2.0.
+
+### Test results (Windows 11, Python 3.11.5)
+- Regular suite: 66 passed, 1 skipped (the opt-in 1 GB test), 1.6 s.
+- 1 GB test (`SHARD_RUN_LARGE=1`), 10,000,000-byte chunks, 20,000,000-byte cap:
+  passed. 100 chunks, SHA-256 matched. Generate 3.6 s, split+store+verify 4.6 s
+  (216 MB/s), reconstruct+verify 2.1 s (480 MB/s). Python heap peak 19.1 MiB,
+  process peak RSS 57.9 MiB. Temp disk at peak about 3 GB (source, chunks,
+  restored copy).
+
+### Known limitations
+- Read-back verification after each put doubles reads during upload; it can
+  become optional once providers report their own checksums.
+- Orphan cleanup is best effort within one call; crash recovery and
+  reconciliation are Phase 2/7 work.
+- Settings are read from the process environment only; no `.env` loader yet.
+- No disk-space check before splitting or reconstructing yet (Phase 5).
+
+## 2026-11-27 · Phase 2: storage abstraction
+
+**Direction from the user:** official Discord OAuth2 login (no token capture,
+no self-bot); later a server-side SharD bot owning its own server/channels for
+storage, gated by the spec's policy check; a Windows .exe test build first,
+Android and iOS later; an uploader and a viewer with cached thumbnails that
+fetches full files only on open or download.
+
+### Built
+- `TransientStorageError` vs permanent `StorageError`; `RetryPolicy` and
+  `call_with_retries` (exponential backoff, transient errors only). Split,
+  restore and scan all retry.
+- `FaultPlan` extended: lost acknowledgement after a successful write (creates a
+  duplicate on retry), latency injection. Call counters are public.
+- `ManifestStore`: one JSON manifest per file id, atomic writes, id validation.
+- `scan_file`: health report (missing, corrupt, unreadable chunk sequences)
+  without writing anything to disk.
+- `reconcile`: removes orphaned chunks, half-written `.tmp` objects and
+  manifests, and leftover staging `.part` files. Must run with no upload in
+  flight (startup).
+- `FileEngine`: store, restore, check, list, delete. A file becomes visible only
+  after its chunks are stored and verified and its manifest is saved; delete
+  removes the manifest first so a crash leaves only orphans.
+- `MANIFEST_ROOT` setting.
+
+### Test results (Windows 11, Python 3.11.5)
+- Regular suite: 90 passed, 1 skipped (1 GB opt-in), 1.7 s.
+- 1 GB test re-run: passed. Split+store+verify 3.4 s, reconstruct+verify 1.7 s,
+  Python heap peak 28.7 MiB, process peak RSS 63.7 MiB.
+
+### Known limitations
+- Reconciliation has no in-flight upload protection yet (Phase 7 durable jobs).
+- Manifests are JSON files until the database lands (Phase 3).
+- Health scan reads every chunk in full; providers with server-side checksums
+  could do it cheaper.
+
+## 2026-11-27 · Windows test build (SharD.exe)
+
+Pulls a minimal slice of roadmap phases 3 and 6 forward, at the user's request,
+so they can test on PC. No database or login yet.
+
+### Built
+- `Library` (engine + thumbnails + display metadata), `ThumbnailCache`
+  (Pillow, 320 px WebP, pixel limit, EXIF orientation, derived assets stored
+  separately and deleted with the original).
+- FastAPI app on 127.0.0.1 with a per-launch token (header or `?t=`), no CORS,
+  `nosniff`. Routes: health, list, raw-body streaming upload with size limit
+  and disk-space check, thumbnail, verified content (rebuilt to staging,
+  streamed, then deleted), integrity check, delete.
+- React/TypeScript/Vite/Tailwind UI using the spec's tokens and Inter: Drive and
+  Photos (month-grouped) views, grid/list, search, drag-and-drop and multi-file
+  upload with progress, transfer states, viewer (thumbnail first, full image on
+  open, arrow-key navigation), right-click menu, light/dark theme saved locally.
+- `shard_desktop.py`: starts the server and a pywebview (WebView2) window; the
+  native Save dialog writes a verified copy directly. Data in
+  `%LOCALAPPDATA%\SharD`. `build.ps1` produces a one-file `dist\SharD.exe`.
+
+### Bugs found while testing the .exe (fixed)
+- Windowed .exe has no console, which crashed uvicorn's logging; output now goes
+  to a log file.
+- pywebview walked the whole library object graph through the js_api object and
+  starved the server thread; the bridge object now holds only methods.
+
+### Test results
+- 106 passed, 1 skipped. UI checked in a browser against the real backend:
+  grid, viewer, right-click menu, integrity toast, Photos view, light theme.
+- `SharD.exe` (23.5 MB) launched: window "SharD" opened, server answered (401
+  without token, page 200), WebView2 connected to it.
+
+### Known limitations
+- Video/audio/PDF have no inline preview; download to open. Video thumbnails
+  need FFmpeg (not bundled).
+- Every open/download rebuilds the file into staging; large files take a moment.
+- The one-file .exe unpacks itself on each start (a few seconds).
+
+### Next
+1. ~~First Windows .exe test build~~ (done above): FastAPI backend + React UI in a desktop
+   window, local storage, uploader and thumbnail viewer (pulls roadmap phases
+   3 and 6 forward in minimal form).
+2. Discord OAuth2 login (Phase 4).
+3. Discord bot storage adapter, only after the user confirms permitted use and
+   verified limits.
+
+## 2026-11-27 · Discord storage (testing)
+
+**User decision:** test with Discord storage now; the .exe is how SharD will
+be distributed to everyone. Therefore no bot token is built into the .exe:
+each install connects the user's own bot and server (stored in
+`%LOCALAPPDATA%\SharD\config.json`). A shared, hosted bot is a later option.
+
+**Checked 2026-11-27:**
+- docs.discord.com/developers/reference: default upload limit is 20 MiB per
+  file (changelog 3 Sep 2026 raised it from 10 MiB); may be higher with Boosts.
+- Rate limits: 50 requests/s global per bot, plus per-route 429s.
+- Discord Developer Policy (effective 8 Jul 2024): no clause explicitly bans
+  storing files; it requires respecting API limits and not sending sensitive
+  data (health, financial). Discord has publicly recommended a proper storage
+  service for file storage and made attachment URLs expire. Developer Terms
+  page could not be fetched (403), so it is unread.
+
+### Built
+- `DiscordStorageAdapter` (HTTPX, bot token only): one chunk per message in
+  #shard-storage, refs `channel:message`, fresh signed CDN URL fetched per
+  read, token never sent to the CDN or shown in repr, 429 handling, 5xx and
+  network errors transient, 401/403 explained, listing for reconciliation.
+- `DiscordSetup`: verify token, invite link with minimal permissions, list the
+  bot's servers, find or create #shard-storage.
+- Engine routes reads/deletes by each manifest's provider, so files stored
+  locally before switching keep working. Remote reconciliation is opt-in only.
+- Settings API and Storage screen in the app: paste token, invite bot, pick
+  server, connect (does a real upload/download/delete test before switching).
+
+### Tests
+- 129 passed, 1 skipped (1 GB opt-in). Discord tests run against an in-memory
+  fake API (`tests/fake_discord.py`); no real token or network.
+- UI checked in a browser; a dummy token returns "Discord did not accept this
+  bot token" from the real API.
+- Rebuilt `SharD.exe` (26.7 MB): window opens, server answers.
+
+### Not yet verified
+- A live upload to a real bot and server (needs the user's bot token).
+
+### Known limitations
+- Chunks are not encrypted yet; Discord can read them. Encryption (Phase 5) next.
+- The file list (manifests) and thumbnails live only on the user's PC; losing
+  the PC loses the ability to rebuild files from Discord. Manifest backup to
+  Discord is a follow-up.
+- Uploads are sequential, one 10 MB piece per message.
+
+## 2026-11-27 · Encryption and file-list backup (Phase 5 slice)
+
+### Built
+- `services/encryption.py`: AES-256-GCM (`cryptography` 50.0.2). Keyring of
+  master keys in `%LOCALAPPDATA%\SharD\keys`; per-file random data key wrapped
+  with the master key and bound to the file id; each piece stored as
+  nonce || ciphertext || tag with associated data binding file id + sequence.
+  Overhead (28 bytes per piece) is counted against the provider cap.
+- Recovery key (64 hex chars) shown in the Storage screen. Adding a recovery
+  key to another install makes that key's files readable there.
+- Old unencrypted files stay readable. Encryption is on by default
+  (`ENCRYPT_CHUNKS=0` turns it off for debugging).
+- `services/backup.py`: every file stored on Discord gets an encrypted catalog
+  entry (manifest + thumbnail + upload time) in #shard-index. Deleting a file
+  deletes its entry. Failed backups don't fail the upload; they're retried on
+  the next start. Restore reads #shard-index with the keys this PC has.
+- Connect now creates #shard-storage and #shard-index.
+
+### Tests
+- 156 passed, 1 skipped (1 GB opt-in). New: tamper, swap, cross-file move,
+  wrong/missing key, recovery-key restore, new-PC restore end to end via the
+  API against the fake Discord, backup entries contain no plaintext names.
+- 1 GB opt-in, now encrypted: passed. Split+encrypt+store+verify 5.7 s,
+  decrypt+reconstruct+verify 4.2 s, Python heap peak 47.7 MiB, RSS 94.4 MiB.
+- SharD.exe rebuilt (30.3 MB): launches, creates a keyring, server answers.
+
+### Known limitations
+- Master keys are plain files protected only by Windows user permissions
+  (no DPAPI or passphrase yet).
+- Not yet tried against a real Discord bot.
+
+## 2026-11-27 · Sign in with Discord (Phase 4 slice)
+
+**Boundary (user and coordinator):** official OAuth2 only. No self-bots, no
+capturing or storing the user's Discord account token, no acting as the
+user's account. Storage still goes through the user's own bot.
+
+**Checked 2026-11-27** (discord.com/.well-known/openid-configuration and
+docs.discord.com/developers/topics/oauth2): token endpoint auth methods
+include `none`, allowed for an authorization-code exchange that sends an S256
+PKCE `code_verifier` with `client_id`; `S256` is the only challenge method;
+the token endpoint accepts form bodies only; the redirect carries `iss`, which
+should be checked. Not stated in the docs: whether `http://127.0.0.1` redirects
+are allowed (Discord's portal accepts them in practice; to be confirmed on the
+user's first real sign-in).
+
+### Built
+- `core/discord_oauth.py`: authorization-code + PKCE (no client secret in the
+  .exe), `identify` scope only, one-time `state` (10 min), `iss` check. The
+  access token reads `/users/@me` once and is then revoked; nothing but the
+  profile is kept. (The half-finished version from the previous thread also
+  asked for `guilds` and stored access/refresh tokens; both removed.)
+- `core/app_state.py`: the app's own session (`session.json` = user id),
+  per-Discord-user library under `users/<id>`, resume on start, sign out keeps
+  data, files from before sign-in move to the first account that signs in.
+  Application ID entered on the sign-in screen, saved in `app.json`.
+- `api/auth.py`: `/api/auth/me`, `/client-id`, `/start`, `/logout` (behind the
+  per-launch token) and `/auth/callback` (state-protected, HTML-escaped page).
+- `UserConfig.settings_for`: builds each user's Settings without touching
+  `os.environ`, so a second account on the same launch can't inherit the first
+  account's bot.
+- `shard_desktop.py`: fixed port 53134 (`SHARD_PORT`) so the redirect
+  `http://127.0.0.1:53134/auth/callback` can be registered; if the port is
+  taken the sign-in screen says so. `/api/health` answers while signed out
+  (the launcher's startup probe used to wait 5 s for nothing).
+- UI: `components/SignIn.tsx` first-launch screen (one-time Application ID
+  setup with copyable redirect, Sign in with Discord opens the browser, the
+  window waits and continues by itself), user name/avatar and Sign out in the
+  sidebar.
+- Docs: `docs/SETUP.md`, `docs/RECOVERY.md`, README, `.env.example`.
+
+### Tests
+- 171 passed, 1 skipped (1 GB opt-in). New `tests/test_auth.py` (15 tests)
+  against an in-memory fake of Discord's OAuth endpoints that really checks
+  the PKCE verifier: round trip, no secret sent, token revoked and absent from
+  disk, replayed and forged `state`, wrong `iss`, user cancel, failed
+  exchange, HTML escaping, sign out and resume, legacy files migration,
+  Application ID entry, busy port, per-user bot isolation.
+- UI checked in a browser against the real backend: setup screen, Sign in
+  button, start URL (`scope=identify`, S256, redirect on 127.0.0.1:53134),
+  forged callback rejected, signed-in sidebar, sign out back to the sign-in
+  screen.
+- `SharD.exe` rebuilt (30.3 MB): window "SharD" opens, page 200, `/api`
+  without token 401, forged callback 400.
+
+### Live check (reported by the user, 2026-11-27)
+- A real sign-in on discord.com went through, and a real picture upload
+  through the user's own bot worked.
+
+### Known limitations
+- One SharD at a time (fixed port).
+- Signing in with a different account on the same PC shows that account's own
+  empty library; nothing is shared between accounts.
+
+## 2026-11-27 · Reliability: resume, retries, cancel (roadmap item 1)
+
+**Goal:** a dropped connection or a closed app must not ruin a big transfer.
+
+### Built
+- `services/transfers.py`: durable transfer jobs. Each job is a JSON file in
+  `users/<id>/transfers/`, rewritten after every stored piece. One worker
+  thread runs one job at a time (flat memory and disk use).
+  - **Upload:** the window hands the bytes to SharD (`POST /api/files?background=1`
+    answers 202 with the job), the job keeps a local copy (`<job>.src`) until the
+    file is stored, and records each stored and verified piece plus the file's
+    wrapped key. After a crash or restart it continues from the next piece; the
+    source is only re-read to rebuild the whole-file hash.
+  - **Download (Save in the desktop app):** the partial file is its own
+    checkpoint. On resume every piece already in it is re-checked against the
+    manifest's per-piece SHA-256 and kept; fetching starts at the first missing
+    or bad piece. The file only appears at the chosen place after the full
+    size and SHA-256 match.
+  - **Retries:** the engine's quick per-piece retries (3 tries) stay; on top,
+    a transient error (network, Discord 5xx, rate limit) puts the whole job in
+    "retrying" with waits of 5, 10, 20, 40, 60, 60, 60 s. After 8 tries it is
+    "failed" but keeps its progress; Retry continues where it stopped.
+  - **Cancel:** works while waiting, running, retrying or failed. A running job
+    stops after the current piece. A cancelled upload deletes the pieces it
+    stored; a cancelled download deletes its partial file.
+  - Signing out or switching account pauses the worker; jobs resume at next
+    sign-in. Startup cleanup keeps pieces of unfinished uploads (they have no
+    manifest yet) instead of treating them as orphans.
+- `split_file`: can resume (`done`, `wrapped_key`), reports each stored piece
+  (`on_chunk`), can be stopped (`check`), and with `cleanup_on_error=False`
+  keeps checkpointed pieces on failure (pieces stored but not checkpointed are
+  still deleted).
+- `reconstruction.restore_resumable` + `move_into_place`.
+- API: `GET /api/transfers`, `POST /api/transfers/{id}/cancel`,
+  `POST /api/transfers/{id}/retry`, `POST /api/transfers/clear`. Plain
+  `POST /api/files` (without `background`) still waits and answers 201.
+- UI (`components/Transfers.tsx`): uploads and saves both listed, with bytes
+  done, piece N of M, "Connection problem, retrying in Ns", Cancel (X), Retry,
+  and Discard for failed jobs. The list polls once a second only while a job
+  is active, and shows jobs resumed from last time on launch.
+
+### Tests
+- 182 passed, 1 skipped (1 GB opt-in). New `tests/test_transfers.py` (11):
+  background upload via the API, resume after the app closes mid-upload (only
+  the missing pieces are sent; startup cleanup keeps the stored ones),
+  transient errors retried for the whole transfer with no leftover duplicates,
+  give up then Retry continues, cancel a running upload (all its pieces
+  deleted), cancel a failed upload, download job and cancel, download of a
+  deleted file, restore resuming from a partial file with a damaged piece and
+  trailing junk, provider removed, lost local copy. Encryption is on in all of
+  them.
+- In a browser against the real backend with slow local storage and injected
+  failures: killed the server mid-upload (8 of 12 pieces done), restarted, the
+  upload continued from piece 9 and the downloaded file was byte-identical;
+  "retrying in Ns (try 3)" shown and the upload completed; cancelling a waiting
+  and a running upload left exactly the pieces of the finished files.
+- `SharD.exe` rebuilt (30.3 MB); starts, page 200, `/api/transfers` answers
+  (401 signed out, as expected).
+
+### Known limitations
+- The hand-off from the window to SharD ("Preparing") cannot resume: if the app
+  closes during it, pick the file again. It is a local copy, so it is fast.
+- Cancel takes effect after the current piece (up to 10 MB to Discord).
+- Deleting a cancelled upload's pieces on Discord is best effort; if Discord is
+  unreachable they stay in the channel (remote cleanup is opt-in).
+- Resumable downloads cover Save in the desktop app. The viewer and the
+  browser-mode download still rebuild in one go (with per-piece retries).
+- Not yet tried live against Discord with a pulled network cable.
+
+## 2026-11-27 · Previews: PDF, video and audio (roadmap item 2)
+
+### Built
+- **Range streaming** (`services/streaming.py`, `GET|HEAD /api/files/{id}/stream`):
+  answers HTTP `Range` requests (`bytes=a-b`, `a-`, `-n`; 206 with
+  `Content-Range`, 416 past the end, 200 for the whole file). Only the pieces
+  covering the range are fetched, decrypted and checked against their SHA-256
+  in the manifest. The first piece is fetched before headers are sent, so a
+  missing or corrupt piece is a proper 500/502, not a silently cut stream.
+- **Piece cache:** decrypted, verified pieces stay in memory (64 MB, least
+  recently used out, per signed-in library, cleared on delete and sign-out).
+  Players re-read headers and the MP4 index and seek back and forth; these
+  come from the cache. The next piece is read ahead in the background (2
+  workers) so playback over Discord doesn't stall at each 10 MB boundary.
+- **Viewer** (`components/Viewer.tsx`): video and audio play from the stream
+  (video uses its thumbnail as poster; arrow keys go to the previous/next
+  photo or video); PDF and plain text open in the WebView's own viewer
+  (pages, zoom, search, print) reading byte ranges. Images unchanged (cached
+  thumbnail, then the verified full copy). Formats the WebView can't play
+  show a clear message and Download.
+- **Video and PDF thumbnails without new native tools:** the app draws a video
+  frame (about 10% in, at most 3 s) with the WebView's own decoder, or page 1
+  of a PDF with pdf.js, and sends it with `PUT /api/files/{id}/thumbnail`;
+  the backend decodes it with Pillow and re-encodes the usual 320 px WebP
+  (5 MB limit, videos and documents only). At upload this reads the local
+  file, so nothing is fetched back; files uploaded earlier get one the first
+  time they are opened. Video tiles get a small play badge.
+- **Hardening:** `/content` (inline) and `/stream` only send a file's real type
+  for video, audio, PDF, plain text/CSV and common raster images. HTML, SVG
+  and anything else go out as `application/octet-stream`, so a stored page
+  can't run with the app's origin (and its token). Download keeps the real
+  type as an attachment.
+- `.mjs` is served as JavaScript (Windows' registry maps it to text/plain,
+  which module workers refuse).
+- New dependency: `pdfjs-dist` 6.5.438 (front end only, Apache-2.0, free),
+  legacy build so it also runs on older WebView2 runtimes. Loaded only when a
+  PDF thumbnail is made; adds about 1.8 MB to the .exe. No FFmpeg.
+
+### Tests
+- 200 passed, 1 skipped (1 GB opt-in). New `tests/test_previews.py` (18 with
+  plain and encrypted variants): range parsing, a range fetches only its
+  pieces (plus one read-ahead), ranges across pieces and served again from
+  the cache, whole file / suffix / 416 / HEAD / token / unknown file, corrupt
+  piece answered as an error, empty file, HTML and SVG never served as a
+  page, viewer-made thumbnails (accepted, re-encoded, rejected for wrong
+  kinds, junk and oversize), delete clears cached pieces, cache stays within
+  its byte limit.
+- In a browser against the real backend (encrypted local storage, 256 KB
+  pieces): uploaded a 1.9 MB WebM, a 30-page 1.4 MB PDF and an MP3. The
+  video got a frame thumbnail during upload, played, and seeked to 0:15
+  straight away; the PDF opened in the built-in viewer (1/30 pages) and got a
+  page-1 thumbnail the first time it was opened; the MP3 played.
+- `SharD.exe` rebuilt (30.9 MB); starts, page 200, the pdf.js worker is
+  served as `text/javascript`, `/stream` requires the token.
+
+### Known limitations
+- A streamed preview checks each piece but not the whole-file SHA-256 (the
+  whole-file check still runs on Download). The PDF viewer's own download and
+  print buttons save from the stream, so use SharD's Download for a fully
+  verified copy.
+- Playback depends on the WebView's codecs: MP4 (H.264/AAC), WebM, MP3, WAV,
+  Ogg work; MKV, AVI, HEVC and similar show "can't be played" and need
+  Download. No transcoding (that would need FFmpeg).
+- A video whose index (moov atom) is at the end of a large file needs the
+  last piece before it can start; over Discord that is one extra 10 MB fetch.
+- Not yet tried in the packaged app against real Discord (tested with local
+  storage in Chromium, which has no H.264; the WebView2 in SharD.exe does).
+- Thumbnails made at upload are lost if the app closes before the upload
+  finishes; the file then gets one when first opened.
+
+## 2026-11-27 · File management
+
+**Scope (roadmap item 3):** folders (create, nest), rename, move, a trash you
+can restore from and empty, and search by name, type, date and folder. The
+encrypted file-list backup in #shard-index follows all of it.
+
+### Built
+- **Folders:** `services/folders.py`, one `folders.json` per user next to the
+  manifests (id, name, parent, times, trashed). Nesting up to 32 levels; a
+  folder can't move into itself or below itself; nothing new can go into a
+  folder that is in the trash. Folders hold no pieces.
+- **Files point at folders** through two new manifest fields, `folder_id`
+  ("" = top level) and `trashed_at`. They default to empty, so older manifests
+  and backup entries load unchanged. A file whose folder no longer exists
+  shows at the top level.
+- **Rename / move** rewrite only the manifest (pieces and their encryption are
+  untouched: a piece's AAD is the file id and sequence, not the name) and keep
+  the upload time.
+- **Trash:** Delete in the app now moves to the trash; pieces stay until
+  **Empty trash** or **Delete forever**. Trashing a folder hides everything
+  under it; restoring it brings the subtree back. Restoring a file whose folder
+  is gone or still in the trash puts it at the top level. If some pieces can't
+  be deleted while emptying (storage offline), those files stay in the trash.
+- **Search:** `GET /api/files` takes `q` (every word must appear in the name
+  or folder path, any case), `kind` (comma list), `since` / `until` (day or ISO
+  time), `folder` (`root` or an id, with `recursive`) and `trash`. The UI has a
+  type filter, a date filter (today, 7 / 30 days, year) and "Everywhere / In
+  this folder"; results show which folder each file is in. Matching folders
+  are listed too.
+- **New routes:** `PATCH /api/files/{id}`, `POST /api/files/{id}/trash|restore`,
+  `POST /api/trash/empty`, `GET|POST /api/folders`,
+  `PATCH|DELETE /api/folders/{id}`, `POST /api/folders/{id}/trash|restore`.
+  Uploads take `?folder=`; a background upload whose folder disappears while
+  it runs lands at the top level. `DELETE /api/files/{id}` is still the
+  permanent delete.
+- **UI:** folder tiles and a breadcrumb path in Drive, New folder, right-click
+  Rename / Move to… (folder picker) / Move to trash on files and folders, a
+  Trash view with Restore, Delete forever and Empty trash. Uploads and
+  drag-and-drop go into the open folder.
+- **Index backup (`services/backup.py`):** a rename, move or trash rewrites
+  that file's entry (the manifest carries the folder and trash state). The
+  folder table is one more encrypted entry (`kind: "folders"`), rewritten on
+  every folder change. Entries now carry `saved_at`; restore keeps the newest
+  entry per file, so an old copy that couldn't be deleted never wins. A backup
+  that fails is marked out of date (`catalog_refs.dirty.json`) and rewritten by
+  the next sync; folders made before Discord was connected are backed up on
+  connect. Restore on a new PC brings back folders (including empty ones),
+  names, places and trash state.
+
+### Tests
+- 213 passed, 1 skipped (1 GB opt-in). New `tests/test_file_management.py`
+  (13): nested folders and listing, loops and bad ids rejected, rename + move
+  keep content and upload time, trash / restore / empty (pieces kept until
+  emptied), trashed folder hides and restores its subtree, restore to top
+  level when the folder is gone, delete folder for good, search by words,
+  folder path, type, date and folder scope, background upload into a folder,
+  new PC gets folders + new names + trash state from the index, a failed
+  rename backup is retried and the newest entry wins, empty trash removes
+  index entries.
+- In a browser against the real backend (local storage): opened nested
+  folders through the breadcrumb, searched "png" across folders with paths
+  shown, moved a file with the folder picker, trashed and restored a folder,
+  renamed a file (the extension kept).
+- `SharD.exe` rebuilt (32.4 MB); starts, page 200, the new `/api/folders`
+  route requires the token.
+
+### Known limitations
+- The trash is never emptied automatically (no 30-day purge yet).
+- No multi-select or drag-to-move yet; one item at a time from the menu.
+- Folder names don't have to be unique (like Google Drive).
+- Restore on a PC that already has the library doesn't pull newer names or
+  places from another PC; SharD is not a live sync between PCs.
+- An older SharD.exe can't read manifests written by this version (they have
+  the two new fields).
+- Search scans the manifests on each request; fine for thousands of files,
+  the planned database would be needed for much larger libraries.
+
+## 2026-11-27: private SharD channels (sharing groundwork)
+
+- `DiscordSetup.ensure_storage_channel` now creates `#shard-storage` and
+  `#shard-index` with permission overwrites: `@everyone` (role id = server id)
+  denied View Channel; the bot member allowed View Channel, Send Messages,
+  Attach Files, Read Message History. Needs only Manage Channels, so the
+  invite link is unchanged.
+- Existing channels are not touched (would need Manage Roles). Connect returns
+  `not_private`, and the Storage screen explains how to switch them to
+  Private Channel in Discord, adding the SharD bot.
+- Fake Discord keeps `permission_overwrites`. Tests: 3 new or extended in
+  `test_discord.py`; full suite 215 passed, 1 skipped.
+- `SharD.exe` not rebuilt: PyInstaller couldn't overwrite `dist\SharD.exe`
+  because the app was open.
+- Sharing plan: docs/SHARING_PLAN.md (links-first update in section 9).
+
+## 2026-11-27: share links (webhook per link)
+
+- User chose webhook links that last until revoked, revoked automatically
+  after 30 days, with a "transfer" option that copies the file into the
+  recipient's own server and account.
+- **Owner (`services/sharing.py`, `storage/discord_links.py`):** Share link
+  makes a private `#shard-link-xxxxxxxx` channel (only the bot can see it)
+  and a webhook in it. Each piece is read and decrypted with the owner's key,
+  re-encrypted with a fresh 256-bit link key (`FileCipher`, AAD bound to the
+  share id and piece number) and posted through the webhook. A sealed bundle
+  (name, size, SHA-256s, piece message ids, thumbnail, owner name, expiry)
+  follows. Link: `shard://link/<webhook id>/<token>/<bundle id>#<key>`.
+  Records in `shares.json`. A failed creation deletes its channel.
+- **Revoke:** delete the webhook (link dies at once), then the channel;
+  failed channel deletes are retried. Expiry: 30 days; a sweep runs at
+  startup, hourly while open, and when the Sharing screen loads. The
+  recipient's SharD also refuses a bundle past its expiry.
+- **Recipient:** `POST /api/links/open` fetches the bundle with the
+  webhook token only (no bot token is ever sent), checks it, and lists it
+  under Shared with me (`received_links.json`, thumbnails re-encoded).
+  Preview streams through the usual `RangeReader` (link key wrapped under the
+  recipient's own master key in a manifest built on the fly). Add to my
+  SharD rebuilds and verifies the whole file, then queues a normal upload
+  job to the recipient's own storage with their own key.
+- Bot invite permissions gain Manage Webhooks (`1 << 29`); a bot without it
+  gets a message saying to re-invite. Stream route logic moved to
+  `range_response` for reuse.
+- UI: Share link in the file menu (dialog with link, Copy, expiry date),
+  Sharing in the sidebar (open a link, Shared with me with Preview / Add to
+  my SharD / remove, Links you made with Copy / Revoke).
+- Tests: `tests/test_sharing.py` (7) with two libraries on one fake Discord
+  that now has channel delete and webhooks: preview + transfer round trip,
+  pieces never in plaintext, private link channel, no auth header on webhook
+  calls, revoke keeps the transferred copy, 30-day expiry both sides, wrong
+  key, missing Manage Webhooks cleans up, local-only owner told to connect,
+  HTTP routes. Full suite 222 passed, 1 skipped. Checked in a browser
+  against the fake: share dialog, open, image preview, add, revoke.
+- `SharD.exe` rebuilt (32.4 MB).
+
+### Known limitations
+- Not yet tested against real Discord.
+- Expiry is enforced by the owner's SharD; if it isn't opened after day 30,
+  the link keeps working until it is (the recipient's SharD refuses it).
+- Making a link copies the whole file (as long as an upload) in one request,
+  not a resumable job.
+- Links aren't in the #shard-index backup, so a new PC can't revoke links
+  made on the old one (deleting the `shard-link-` channel in Discord does).
+- A link holder could also post into or delete messages in that link's
+  private channel (webhook token trade-off, accepted).
+- Pieces already viewed stay in the viewer's memory cache after a revoke
+  until SharD closes.
+
+## 2026-11-27: choose how long a share link lasts
+
+- The Share link dialog now asks first: 1, 3, 7, 14 or 30 days, or any
+  number from 1 to 30, with the end date shown, then **Create link**.
+- `POST /api/files/{id}/share` takes `{"days": 1..30}` (default 30, 422
+  outside the range); `Sharing.create(days=...)` checks it too. The bundle's
+  `expires_at` follows it, so both the owner's sweep and the recipient's
+  SharD use the chosen date.
+- Test added (`test_expiry_days_can_be_chosen`); 223 passed, 1 skipped.
+  Checked the dialog in a browser against the fake Discord.
+
+## 2026-11-27: fix "Add to my SharD" not showing in Drive
+
+- Bug (reported by the user): after Add to my SharD, the copy didn't appear
+  in the recipient's Drive. The Sharing screen refreshed the file list right
+  after queuing the upload job, before it finished, and never told the app
+  about the job, so nothing polled it or refreshed Drive when it was done
+  (and a failed job showed no error).
+- Fix: the Sharing screen hands the job to the app (`trackJob`), the same
+  path normal uploads use: it shows in Transfers, Drive refreshes when it
+  finishes, and a failure shows a message. Checked in a browser against the
+  fake Discord; 223 passed.
+
+## 2026-11-27: updates from GitHub releases (v0.1.2)
+
+- `app/__init__.py` has `__version__` (0.1.2); a release tag `v<version>` is
+  compared against it.
+- `services/updates.py`: `GET https://api.github.com/repos/AnasuryaNalinkanth/SharD/releases/latest`
+  (no token, cached 10 minutes). Install downloads the `SharD.exe` asset
+  (HTTPS, only from github.com / *.githubusercontent.com), requires and checks
+  GitHub's SHA-256 `digest` and the size, renames the running exe to
+  `SharD.old.exe`, moves the new one in (rolls back on failure), pauses
+  transfers, starts the new exe through a detached `cmd` after a ~3 s wait
+  (`ping`; `timeout` fails without a console, measured) and exits. The next
+  start deletes `SharD.old.exe`. Run from source, it only links to the
+  release page.
+- Routes: `GET /api/updates[?fresh=1]`, `POST /api/updates/install`
+  (behind the app token).
+- UI: banner on launch when a newer release exists (What's new, Update now
+  or Download, dismiss); **Check for updates** in the sidebar.
+- Tests: `tests/test_updates.py` (10) with a fake GitHub: version compare,
+  check, install swaps and restarts, bad checksum / missing checksum /
+  foreign download host refused with the exe untouched, routes need the
+  token. 233 passed, 1 skipped. Built exe started headless reports 0.1.2 and
+  reached the real GitHub API.
+- Known limits: v0.1.0/v0.1.1 have no updater, so they must download v0.1.2
+  by hand once. The update trusts whatever is published as the latest
+  release in that repository. If SharD.exe sits in a folder the user can't
+  write to, it points to the releases page instead.

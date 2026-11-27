@@ -1,0 +1,227 @@
+import { ChevronLeft, ChevronRight, Download, LoaderCircle, X } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { api, formatBytes, type FileInfo } from '../api'
+import { makeThumbnail, thumbSourceFor } from '../previews'
+import { FileIcon } from './FileIcon'
+
+interface Props {
+  file: FileInfo
+  files: FileInfo[]
+  onNavigate: (f: FileInfo) => void
+  onSave: (f: FileInfo) => void
+  onClose: () => void
+  onThumbnail: () => void
+}
+
+type Mode = 'image' | 'video' | 'audio' | 'pdf' | 'text' | 'none'
+
+function modeFor(f: FileInfo): Mode {
+  if (f.kind === 'image') return 'image'
+  if (f.kind === 'video') return 'video'
+  if (f.kind === 'audio') return 'audio'
+  if (f.mime === 'application/pdf') return 'pdf'
+  if (f.mime === 'text/plain' || f.mime === 'text/csv') return 'text'
+  return 'none'
+}
+
+/**
+ * Images: the cached thumbnail at once, then the full image, rebuilt and
+ * verified now. Video, audio, PDF and text are streamed: the player asks for
+ * byte ranges and the backend fetches and checks only the pieces they cover,
+ * so playback starts without downloading the whole file. Download still
+ * rebuilds and verifies the full file.
+ */
+export function Viewer({ file, files, onNavigate, onSave, onClose, onThumbnail }: Props) {
+  const [loaded, setLoaded] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const closeRef = useRef<HTMLButtonElement>(null)
+  const media = files.filter((f) => f.kind === 'image' || f.kind === 'video')
+  const idx = media.findIndex((f) => f.id === file.id)
+  const mode = modeFor(file)
+
+  useEffect(() => {
+    setLoaded(false)
+    setFailed(false)
+  }, [file.id])
+
+  useEffect(() => closeRef.current?.focus(), [])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+      if ((e.target as HTMLElement)?.tagName === 'VIDEO') return // arrows seek
+      if (idx >= 0 && e.key === 'ArrowRight' && idx < media.length - 1) onNavigate(media[idx + 1])
+      if (idx > 0 && e.key === 'ArrowLeft') onNavigate(media[idx - 1])
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [idx, media, onClose, onNavigate])
+
+  // Older files (or ones whose thumbnail couldn't be made at upload) get one
+  // the first time they are viewed, once the preview itself has loaded.
+  useEffect(() => {
+    const source = thumbSourceFor(file.kind, file.mime)
+    if (!source || file.has_thumbnail || !loaded || failed) return
+    let live = true
+    void makeThumbnail(source, api.streamUrl(file.id)).then(async (blob) => {
+      if (!blob || !live) return
+      try {
+        await api.putThumbnail(file.id, blob)
+        onThumbnail()
+      } catch {
+        /* a thumbnail is optional */
+      }
+    })
+    return () => {
+      live = false
+    }
+  }, [file.id, file.kind, file.mime, file.has_thumbnail, loaded, failed, onThumbnail])
+
+  const navBtn =
+    'absolute top-1/2 -translate-y-1/2 rounded-full bg-surface/80 p-2 text-fg hover:bg-surface disabled:opacity-0'
+  const spinner = (text: string) => (
+    <div role="status" className="absolute flex items-center gap-2 rounded-full bg-surface px-3 py-1.5 text-sm text-fg-2">
+      <LoaderCircle size={16} className="animate-spin" aria-hidden /> {text}
+    </div>
+  )
+
+  let body: ReactNode
+  if (failed || mode === 'none') {
+    body = (
+      <div className="flex flex-col items-center gap-3 rounded-xl bg-surface p-10 text-center text-fg-2">
+        <FileIcon kind={file.kind} size={56} />
+        {failed ? (
+          <p className="max-w-xs text-sm text-danger">
+            {mode === 'video' || mode === 'audio'
+              ? "This file can't be played in the viewer. It may use a format the viewer doesn't support, or a piece failed its integrity check. Download it to open it in another app."
+              : 'This file could not be shown. It may not be a format the viewer supports, or it failed its integrity check. Try Check integrity from the right-click menu.'}
+          </p>
+        ) : (
+          <p className="max-w-xs text-sm">Previews for this file type aren't available. Download it to open it.</p>
+        )}
+        <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-left text-xs">
+          <dt>Type</dt>
+          <dd className="text-fg">{file.mime}</dd>
+          <dt>Added</dt>
+          <dd className="text-fg">{new Date(file.created_at).toLocaleString()}</dd>
+          <dt>SHA-256</dt>
+          <dd className="max-w-56 break-all font-mono text-fg">{file.sha256}</dd>
+        </dl>
+      </div>
+    )
+  } else if (mode === 'image') {
+    body = (
+      <>
+        {!loaded && file.has_thumbnail && (
+          <img src={api.thumbnailUrl(file.id)} alt="" className="absolute max-h-[70%] max-w-[70%] scale-150 blur-md" />
+        )}
+        {!loaded && spinner('Rebuilding and verifying…')}
+        <img
+          key={file.id}
+          src={api.contentUrl(file.id)}
+          alt={file.name}
+          onLoad={() => setLoaded(true)}
+          onError={() => setFailed(true)}
+          className={`max-h-full max-w-full rounded-lg object-contain shadow-2xl ${loaded ? '' : 'invisible'}`}
+        />
+      </>
+    )
+  } else if (mode === 'video') {
+    body = (
+      <>
+        {!loaded && spinner('Fetching the first pieces…')}
+        <video
+          key={file.id}
+          src={api.streamUrl(file.id)}
+          poster={file.has_thumbnail ? api.thumbnailUrl(file.id) : undefined}
+          controls
+          autoPlay
+          playsInline
+          onLoadedData={() => setLoaded(true)}
+          onError={() => setFailed(true)}
+          aria-label={file.name}
+          className="max-h-full max-w-full rounded-lg bg-black shadow-2xl"
+        />
+      </>
+    )
+  } else if (mode === 'audio') {
+    body = (
+      <div className="flex w-full max-w-md flex-col items-center gap-5 rounded-xl bg-surface p-10 text-fg-2">
+        <FileIcon kind="audio" size={56} />
+        <div className="max-w-full truncate text-sm text-fg">{file.name}</div>
+        <audio
+          key={file.id}
+          src={api.streamUrl(file.id)}
+          controls
+          autoPlay
+          onLoadedData={() => setLoaded(true)}
+          onError={() => setFailed(true)}
+          aria-label={file.name}
+          className="w-full"
+        />
+        {!loaded && <p className="text-xs">Fetching the first pieces…</p>}
+      </div>
+    )
+  } else {
+    // pdf / text: the WebView's own viewer, reading byte ranges
+    body = (
+      <>
+        {!loaded && spinner('Opening…')}
+        <iframe
+          key={file.id}
+          src={api.streamUrl(file.id)}
+          title={file.name}
+          onLoad={() => setLoaded(true)}
+          className="size-full rounded-lg bg-white shadow-2xl"
+        />
+      </>
+    )
+  }
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={file.name}
+      className="fixed inset-0 z-40 flex flex-col bg-overlay backdrop-blur-sm"
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <header className="flex items-center gap-3 px-5 py-3 text-fg">
+        <div className="min-w-0 flex-1">
+          <div className="truncate font-medium">{file.name}</div>
+          <div className="text-xs text-fg-2">
+            {formatBytes(file.size)} · {file.chunks} {file.chunks === 1 ? 'chunk' : 'chunks'}
+            {(mode === 'video' || mode === 'audio' || mode === 'pdf') && ' · streaming, pieces checked as they arrive'}
+          </div>
+        </div>
+        <button
+          onClick={() => onSave(file)}
+          className="flex items-center gap-2 rounded-lg bg-accent px-3 py-1.5 text-sm text-on-accent hover:bg-accent-hover"
+        >
+          <Download size={16} aria-hidden /> Download
+        </button>
+        <button ref={closeRef} onClick={onClose} aria-label="Close" className="rounded-lg p-1.5 hover:bg-surface-2">
+          <X size={20} />
+        </button>
+      </header>
+
+      <div
+        className="relative flex min-h-0 flex-1 items-center justify-center p-6"
+        onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+      >
+        {body}
+
+        {idx >= 0 && (
+          <>
+            <button aria-label="Previous" disabled={idx <= 0} onClick={() => onNavigate(media[idx - 1])} className={`${navBtn} left-4`}>
+              <ChevronLeft size={22} />
+            </button>
+            <button aria-label="Next" disabled={idx >= media.length - 1} onClick={() => onNavigate(media[idx + 1])} className={`${navBtn} right-4`}>
+              <ChevronRight size={22} />
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}

@@ -1,0 +1,14 @@
+# Desktop window and .exe packaging (Windows).
+-r requirements-dev.txt
+pywebview==6.2.1
+pyinstaller==6.22.3
+# transitive
+altgraph==0.17.5
+bottle==0.13.4
+clr_loader==0.3.1
+opentelemetry-api==1.45.2
+pefile==2024.8.26
+proxy_tools==0.1.0
+pyinstaller-hooks-contrib==2026.10
+pythonnet==3.2.1
+pywin32-ctypes==0.2.3

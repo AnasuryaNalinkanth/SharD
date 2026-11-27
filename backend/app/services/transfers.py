@@ -1,0 +1,418 @@
+"""Durable transfer jobs: uploads and downloads that survive a closed app.
+
+Each job is a small JSON file under ``<user>/transfers/`` and is rewritten
+after every stored piece, so after a crash, a closed window or a dropped
+connection the job continues from the next piece instead of starting over:
+
+- Upload: the received bytes are kept as ``<job>.src`` until the file is
+  stored. The JSON lists the pieces already stored and verified, plus the
+  file's wrapped key, so resumed pieces use the same key.
+- Download: the partial file ``<job>.part`` is its own checkpoint (pieces in
+  it are re-checked against the manifest's per-piece hashes on resume).
+
+Transient errors (network, Discord 5xx, rate limits) are retried per piece by
+the engine and then for the whole transfer here, with growing waits, before a
+job is marked failed. A failed job keeps its progress and can be retried.
+Cancelling stops after the current piece and deletes what the job stored.
+
+One worker thread runs one job at a time, which keeps memory and disk use flat.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import threading
+import time
+import uuid
+from collections import deque
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from app.services.chunking import delete_refs, split_file
+from app.services.encryption import FileCipher
+from app.services.manifest import ChunkEntry, expected_chunk_count
+from app.services.manifest_store import UnknownFileError, new_file_id
+from app.services.reconstruction import move_into_place, restore_resumable
+from app.storage.base import StorageError, TransientStorageError
+
+if TYPE_CHECKING:
+    from app.services.library import Library
+
+log = logging.getLogger("shard.transfers")
+
+ACTIVE = ("queued", "running", "retrying")
+FINISHED = ("done", "cancelled")
+
+
+class TransferCancelled(Exception):
+    pass
+
+
+class _Stopping(Exception):
+    """The library is closing (sign out / exit); the job resumes next time."""
+
+
+class TransferNotFound(KeyError):
+    pass
+
+
+@dataclass
+class Job:
+    id: str
+    kind: str  # "upload" | "download"
+    name: str
+    size: int
+    file_id: str
+    state: str = "queued"  # queued, running, retrying, done, failed, cancelled
+    done_bytes: int = 0
+    done_chunks: int = 0
+    total_chunks: int = 0
+    error: str | None = None
+    attempt: int = 0
+    retry_at: float | None = None
+    cancelling: bool = False
+    created_at: float = field(default_factory=time.time)
+    # upload
+    provider: str = ""
+    chunk_size: int = 0
+    key_ref: str | None = None
+    wrapped_key: str | None = None
+    entries: list[dict] = field(default_factory=list)
+    folder_id: str = ""  # where the new file goes ("" = top level)
+    # download
+    dest: str = ""
+
+    def public(self) -> dict:
+        return {
+            "id": self.id, "kind": self.kind, "name": self.name, "size": self.size,
+            "file_id": self.file_id, "state": self.state, "done_bytes": self.done_bytes,
+            "done_chunks": self.done_chunks, "total_chunks": self.total_chunks,
+            "error": self.error, "attempt": self.attempt, "retry_at": self.retry_at,
+            "cancelling": self.cancelling, "created_at": self.created_at,
+            "dest": self.dest or None,
+        }
+
+
+@dataclass(frozen=True)
+class TransferRetry:
+    """Whole-transfer retries, after the engine's quick per-piece retries."""
+
+    attempts: int = 8
+    base_delay: float = 5.0
+    max_delay: float = 60.0
+
+    def delay_for(self, attempt: int) -> float:
+        return min(self.max_delay, self.base_delay * (2 ** (attempt - 1)))
+
+
+class TransferManager:
+    def __init__(self, library: "Library", root: Path | str, retry: TransferRetry = TransferRetry()) -> None:
+        self.library = library
+        self.root = Path(root)
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.retry = retry
+        self._lock = threading.Lock()
+        self._jobs: dict[str, Job] = {}
+        self._queue: deque[str] = deque()
+        self._cancel: set[str] = set()
+        self._current: str | None = None
+        self._kick = threading.Condition(self._lock)
+        self._stop = False
+        self._closed = False  # close() pauses until start() is called again
+        self._worker: threading.Thread | None = None
+        self._load()
+
+    # --- persistence ---------------------------------------------------------
+
+    def _json(self, job_id: str) -> Path:
+        return self.root / f"{job_id}.json"
+
+    def src_path(self, job_id: str) -> Path:
+        return self.root / f"{job_id}.src"
+
+    def _part(self, job_id: str) -> Path:
+        return self.root / f"{job_id}.part"
+
+    def _save(self, job: Job) -> None:
+        tmp = self.root / f"{job.id}.json.tmp"
+        tmp.write_text(json.dumps(asdict(job)), encoding="utf-8")
+        os.replace(tmp, self._json(job.id))
+
+    def _forget_files(self, job: Job) -> None:
+        for p in (self._json(job.id), self.src_path(job.id), self._part(job.id)):
+            p.unlink(missing_ok=True)
+
+    def _load(self) -> None:
+        for p in self.root.glob("*.tmp"):
+            p.unlink(missing_ok=True)
+        jobs = []
+        for p in self.root.glob("*.json"):
+            try:
+                job = Job(**json.loads(p.read_text(encoding="utf-8")))
+            except (ValueError, TypeError) as exc:
+                log.warning("Skipping unreadable transfer %s: %s", p.name, exc)
+                continue
+            job.cancelling = False
+            if job.state in ("running", "retrying"):
+                job.state, job.retry_at = "queued", None
+            if job.kind == "upload" and not self.src_path(job.id).exists() and job.state != "failed":
+                job.state, job.error = "failed", "The local copy of this upload is gone. Upload the file again."
+            jobs.append(job)
+        known = {j.id for j in jobs}
+        for p in self.root.iterdir():  # leftovers of jobs that no longer exist
+            if p.suffix in (".src", ".part", ".recv") and p.stem not in known:
+                p.unlink(missing_ok=True)
+        for job in sorted(jobs, key=lambda j: j.created_at):
+            self._jobs[job.id] = job
+            if job.state == "queued":
+                self._queue.append(job.id)
+
+    def held_refs(self) -> set[str]:
+        """Pieces stored by unfinished uploads (startup cleanup must keep them)."""
+        with self._lock:
+            return {e["storage_ref"] for j in self._jobs.values() if j.kind == "upload" for e in j.entries}
+
+    # --- public API ----------------------------------------------------------
+
+    def list(self) -> list[dict]:
+        with self._lock:
+            return [j.public() for j in sorted(self._jobs.values(), key=lambda j: j.created_at, reverse=True)]
+
+    def get(self, job_id: str) -> dict:
+        with self._lock:
+            return self._get(job_id).public()
+
+    def _get(self, job_id: str) -> Job:
+        try:
+            return self._jobs[job_id]
+        except KeyError:
+            raise TransferNotFound(job_id) from None
+
+    def new_upload_path(self) -> tuple[str, Path]:
+        """Where the API writes received bytes (renamed to ``.src`` when queued)."""
+        job_id = uuid.uuid4().hex
+        return job_id, self.root / f"{job_id}.recv"
+
+    def upload(self, job_id: str, received: Path, name: str, size: int, folder_id: str = "") -> dict:
+        engine = self.library.engine
+        file_id = new_file_id()
+        job = Job(id=job_id, kind="upload", name=name, size=size, file_id=file_id,
+                  provider=engine.adapter.capabilities.name, chunk_size=engine.chunk_size,
+                  total_chunks=expected_chunk_count(size, engine.chunk_size), folder_id=folder_id)
+        if engine.encrypt:
+            master = engine.keyring.primary
+            _, job.wrapped_key = FileCipher.create(master, file_id)
+            job.key_ref = master.key_ref
+        os.replace(received, self.src_path(job_id))
+        return self._enqueue(job)
+
+    def download(self, file_id: str, dest: Path | str) -> dict:
+        manifest = self.library.engine.store.load(file_id)
+        job = Job(id=uuid.uuid4().hex, kind="download", name=manifest.original_filename,
+                  size=manifest.size_bytes, file_id=file_id, total_chunks=len(manifest.chunks),
+                  dest=str(dest))
+        return self._enqueue(job)
+
+    def _enqueue(self, job: Job) -> dict:
+        self._save(job)
+        with self._lock:
+            self._jobs[job.id] = job
+            self._queue.append(job.id)
+            self._kick.notify_all()
+        self._autostart()
+        return job.public()
+
+    def cancel(self, job_id: str) -> dict:
+        with self._lock:
+            job = self._get(job_id)
+            if job.state in FINISHED:
+                return job.public()
+            if self._current == job_id:  # the worker stops after this piece
+                self._cancel.add(job_id)
+                job.cancelling = True
+                self._kick.notify_all()
+                return job.public()
+            if job_id in self._queue:
+                self._queue.remove(job_id)
+        self._discard(job)  # queued or failed: clean up here
+        return job.public()
+
+    def retry_job(self, job_id: str) -> dict:
+        with self._lock:
+            job = self._get(job_id)
+            if job.state != "failed":
+                return job.public()
+            if job.kind == "upload" and not self.src_path(job_id).exists():
+                raise StorageError("The local copy of this upload is gone. Upload the file again.")
+            job.state, job.error, job.attempt, job.retry_at = "queued", None, 0, None
+            self._save(job)
+            self._queue.append(job_id)
+            self._kick.notify_all()
+        self._autostart()
+        return job.public()
+
+    def clear_finished(self) -> None:
+        with self._lock:
+            for jid in [j.id for j in self._jobs.values() if j.state in FINISHED]:
+                del self._jobs[jid]
+
+    def _autostart(self) -> None:
+        if not self._closed:
+            self.start()
+
+    def start(self) -> None:
+        with self._lock:
+            self._stop = self._closed = False
+            if self._worker is not None and self._worker.is_alive():
+                return
+            self._worker = threading.Thread(target=self._loop, name="shard-transfers", daemon=True)
+            self._worker.start()
+
+    def close(self, timeout: float | None = None) -> None:
+        """Stop after the current piece; unfinished jobs resume on next open."""
+        with self._lock:
+            self._stop = self._closed = True
+            self._kick.notify_all()
+            worker = self._worker
+        if worker is not None and timeout:
+            worker.join(timeout)
+
+    def wait_idle(self, timeout: float = 10.0) -> bool:
+        """For tests: wait until nothing is queued or running."""
+        end = time.time() + timeout
+        while time.time() < end:
+            with self._lock:
+                if self._current is None and (not self._queue or self._closed):
+                    return True
+            time.sleep(0.01)
+        return False
+
+    # --- worker --------------------------------------------------------------
+
+    def _loop(self) -> None:
+        while True:
+            with self._lock:
+                while not self._queue and not self._stop:
+                    self._kick.wait()
+                if self._stop:
+                    return
+                job = self._jobs.get(self._queue.popleft())
+                if job is None or job.state != "queued":
+                    continue
+                self._current = job.id
+            try:
+                self._run(job)
+            except Exception:  # never let the worker die
+                log.exception("Transfer %s crashed", job.id)
+            finally:
+                with self._lock:
+                    self._current = None
+                    self._cancel.discard(job.id)
+
+    def _check(self, job: Job) -> None:
+        if job.id in self._cancel:
+            raise TransferCancelled()
+        if self._stop:
+            raise _Stopping()
+
+    def _run(self, job: Job) -> None:
+        while True:
+            try:
+                self._check(job)
+                job.state, job.retry_at = "running", None
+                self._save(job)
+                if job.kind == "upload":
+                    self._do_upload(job)
+                else:
+                    self._do_download(job)
+                job.state, job.error, job.done_bytes, job.done_chunks = "done", None, job.size, job.total_chunks
+                self._forget_files(job)
+                return
+            except TransferCancelled:
+                self._discard(job)
+                return
+            except _Stopping:
+                job.state = "queued"
+                self._save(job)
+                with self._lock:
+                    self._queue.appendleft(job.id)
+                return
+            except TransientStorageError as exc:
+                job.attempt += 1
+                if job.attempt >= self.retry.attempts:
+                    self._fail(job, f"{exc} (gave up after {job.attempt} tries; press Retry to continue)")
+                    return
+                delay = self.retry.delay_for(job.attempt)
+                job.state, job.error, job.retry_at = "retrying", str(exc), time.time() + delay
+                self._save(job)
+                log.info("Transfer %s: %s; retrying in %.0fs", job.id, exc, delay)
+                with self._lock:  # woken early by cancel or close
+                    self._kick.wait_for(lambda: self._stop or job.id in self._cancel, timeout=delay)
+            except UnknownFileError:
+                self._fail(job, "This file was deleted from SharD.")
+                return
+            except Exception as exc:
+                self._fail(job, str(exc) or type(exc).__name__)
+                return
+
+    def _fail(self, job: Job, message: str) -> None:
+        log.warning("Transfer %s (%s) failed: %s", job.id, job.name, message)
+        job.state, job.error, job.retry_at = "failed", message, None
+        self._save(job)
+
+    def _discard(self, job: Job) -> None:
+        """Cancel: delete pieces an unfinished upload stored, and local copies."""
+        if job.kind == "upload" and job.entries and not self.library.engine.store.exists(job.file_id):
+            adapter = self.library.engine.adapters.get(job.provider)
+            if adapter is not None:
+                delete_refs(adapter, [e["storage_ref"] for e in job.entries])
+        self._forget_files(job)
+        with self._lock:
+            job.state, job.cancelling, job.retry_at, job.entries = "cancelled", False, None, []
+
+    def _do_upload(self, job: Job) -> None:
+        engine = self.library.engine
+        src = self.src_path(job.id)
+        if not engine.store.exists(job.file_id):
+            adapter = engine.adapters.get(job.provider)
+            if adapter is None:
+                raise StorageError(f"This upload was going to '{job.provider}', which is no longer set up")
+            master = engine.keyring.get(job.key_ref) if job.key_ref else None
+
+            def on_chunk(entries: list[ChunkEntry]) -> None:
+                job.entries = [asdict(e) for e in entries]
+                job.done_chunks = len(entries)
+                job.done_bytes = entries[-1].offset + entries[-1].length
+                self._save(job)
+
+            done = [ChunkEntry(**e) for e in job.entries]
+            job.done_chunks = len(done)
+            job.done_bytes = sum(e.length for e in done)
+            manifest = split_file(
+                src, adapter, job.chunk_size, original_filename=job.name, retry=engine.retry,
+                master=master, file_uid=job.file_id, done=done, wrapped_key=job.wrapped_key,
+                on_chunk=on_chunk, check=lambda: self._check(job), cleanup_on_error=False,
+            )
+            self._check(job)  # last chance to cancel before the file appears
+            folders = self.library.folders
+            if job.folder_id and folders.exists(job.folder_id) and not folders.in_trash(job.folder_id):
+                manifest.folder_id = job.folder_id  # else the top level: its folder went away
+            engine.store.save(job.file_id, manifest)
+        self.library.finish_add(job.file_id, src)
+
+    def _do_download(self, job: Job) -> None:
+        engine = self.library.engine
+        manifest = engine.store.load(job.file_id)
+
+        def on_chunk(done_chunks: int, done_bytes: int) -> None:
+            job.done_chunks, job.done_bytes = done_chunks, done_bytes
+            self._check(job)
+
+        part = restore_resumable(manifest, engine.adapter_for(manifest), self._part(job.id),
+                                 retry=engine.retry, keyring=engine.keyring, on_chunk=on_chunk)
+        dest = Path(job.dest)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        move_into_place(part, dest)

@@ -1,0 +1,48 @@
+import { Download, Eye, Link2, FolderInput, FolderOpen, PencilLine, RotateCcw, ShieldCheck, Trash2, X } from 'lucide-react'
+import type { FolderInfo } from './api'
+
+export type MenuAction = 'open' | 'save' | 'share' | 'rename' | 'move' | 'check' | 'trash' | 'restore' | 'delete'
+
+export interface MenuItem {
+  action: MenuAction
+  label: string
+  Icon: typeof Eye
+  danger?: boolean
+}
+
+export const FILE_MENU: MenuItem[] = [
+  { action: 'open', label: 'Open', Icon: Eye },
+  { action: 'save', label: 'Download', Icon: Download },
+  { action: 'share', label: 'Share link', Icon: Link2 },
+  { action: 'rename', label: 'Rename', Icon: PencilLine },
+  { action: 'move', label: 'Move to…', Icon: FolderInput },
+  { action: 'check', label: 'Check integrity', Icon: ShieldCheck },
+  { action: 'trash', label: 'Move to trash', Icon: Trash2, danger: true },
+]
+
+export const FOLDER_MENU: MenuItem[] = [
+  { action: 'open', label: 'Open', Icon: FolderOpen },
+  { action: 'rename', label: 'Rename', Icon: PencilLine },
+  { action: 'move', label: 'Move to…', Icon: FolderInput },
+  { action: 'trash', label: 'Move to trash', Icon: Trash2, danger: true },
+]
+
+export const TRASH_MENU: MenuItem[] = [
+  { action: 'restore', label: 'Restore', Icon: RotateCcw },
+  { action: 'delete', label: 'Delete forever', Icon: X, danger: true },
+]
+
+/** Folders in tree order (each folder followed by its subfolders), with depth. */
+export function treeOrder(folders: FolderInfo[]): { folder: FolderInfo; depth: number }[] {
+  const kids = new Map<string, FolderInfo[]>()
+  for (const f of folders) kids.set(f.parent, [...(kids.get(f.parent) ?? []), f])
+  const out: { folder: FolderInfo; depth: number }[] = []
+  const walk = (parent: string, depth: number) => {
+    for (const f of (kids.get(parent) ?? []).sort((a, b) => a.name.localeCompare(b.name))) {
+      out.push({ folder: f, depth })
+      walk(f.id, depth + 1)
+    }
+  }
+  walk('', 1)
+  return out
+}
