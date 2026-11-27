@@ -791,3 +791,9 @@ encrypted file-list backup in #shard-index follows all of it.
 - A decrypted copy opened in another player sits unencrypted on this PC for
   up to a day.
 - Links still carry the webhook token (the trade-off in SHARING_PLAN section 9).
+
+## 2026-11-28: release v0.2.0
+
+- Version 0.2.0 with the whole feature round (Drive extras, version history,
+  Photos, sharing extras, open in video player). Root `SharD.exe` updated and
+  published as GitHub release v0.2.0, so 0.1.2+ installs offer the update.
