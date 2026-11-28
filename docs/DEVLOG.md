@@ -1111,3 +1111,10 @@ speed).
 - Result: 305 passed, 1 skipped (the 1 GB test).
 - `dist\SharD.exe` rebuilt (31.4 MB) and measured above with a scratch data
   folder; not released, root `SharD.exe` unchanged.
+
+## 2026-11-28: release v0.3.1
+
+- Root `SharD.exe` replaced with the 0.3.1 build (the running 0.3.0 copy was
+  renamed aside to `.SharD-0.3.0-old.exe`); `main` pushed and published as
+  GitHub release v0.3.1 (asset `SharD.exe`, SHA-256
+  `fc54b3f3b1e3c05f3c081747a6f69e51ce39a00d1a90a5396767b8424d71b726`).
