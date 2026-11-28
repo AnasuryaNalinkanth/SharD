@@ -176,6 +176,9 @@ interface DesktopBridge {
   pick_folder(): Promise<string | null>
   open_in_app(id: string): Promise<{ ok: boolean; path?: string; error?: string }>
   open_discord_link(url: string): Promise<boolean>
+  /** null when SharD runs from source (there is no .exe to start) */
+  get_autostart?(): Promise<boolean | null>
+  set_autostart?(on: boolean): Promise<boolean | null>
 }
 
 declare global {
@@ -282,6 +285,8 @@ export const api = {
   syncAdd: (path: string) => post<SyncedFolder>('/api/sync', { path }),
   syncPause: (id: string, paused: boolean) => send<SyncedFolder>('PATCH', `/api/sync/${id}`, { paused }),
   syncRemove: (id: string) => send<void>('DELETE', `/api/sync/${id}`),
+  syncState: () => request<{ paused: boolean }>('/api/sync/state'),
+  syncPauseAll: (paused: boolean) => send<{ paused: boolean }>('PUT', '/api/sync/state', { paused }),
   syncNow: (id: string) => post<{ uploaded: number; trashed: number; folder: SyncedFolder }>(`/api/sync/${id}/run`),
   /** native folder picker in the app; null when cancelled or in a browser */
   pickFolder: async (): Promise<string | null> => (window.pywebview?.api?.pick_folder ? window.pywebview.api.pick_folder() : null),

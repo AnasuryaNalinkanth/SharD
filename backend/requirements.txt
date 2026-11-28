@@ -8,6 +8,7 @@ uvicorn==0.54.0
 pillow==13.0.0
 httpx==0.29.0  # Discord adapter
 cryptography==50.0.2  # AES-GCM
+watchdog==7.1.1  # folder sync file watcher (ReadDirectoryChangesW)
 # transitive
 annotated-doc==0.0.7
 annotated-types==0.8.0

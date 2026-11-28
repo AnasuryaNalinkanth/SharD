@@ -143,3 +143,63 @@ def test_sync_routes(client, lib, tmp_path, pc):
     assert client.delete(f"/api/sync/{sid}", headers=H).status_code == 204
     assert client.delete(f"/api/sync/{sid}", headers=H).status_code == 404
     assert lib.transfers.wait_idle(10)
+
+
+def test_debounce_waits_for_quiet_but_not_forever(lib):
+    sync, D, M = lib.sync, folder_sync.DEBOUNCE, folder_sync.MAX_DELAY
+    sync.changed("a", at=100.0)
+    sync.changed("a", at=101.0)
+    assert sync.due(101.0 + D - 0.1) == ([], 101.0 + D)
+    assert sync.due(101.0 + D)[0] == ["a"]
+    assert sync.due(1000.0) == ([], None)  # taken once
+    # a folder that never goes quiet is still scanned MAX_DELAY after its first change
+    for t in range(0, int(M) + 1):
+        sync.changed("busy", at=float(t))
+    assert sync.due(M)[0] == ["busy"]
+
+
+def test_pause_all(lib, pc):
+    src = pc / "All"
+    write(src / "x.txt", b"x")
+    s = lib.sync.add(str(src))
+    lib.sync.set_paused_all(True)
+    assert lib.sync.paused_all and lib.sync.scan_all() == {"uploaded": 0, "trashed": 0}
+    again = folder_sync.FolderSync(lib, lib.sync.path.parent)  # remembered across restarts
+    assert again.paused_all
+    lib.sync.set_paused_all(False)
+    assert lib.sync.scan_all()["uploaded"] == 1
+    assert lib.transfers.wait_idle(10)
+    assert lib.sync.get(s["id"])["files"] == 1
+
+
+def test_watcher_syncs_changes_without_waiting_for_the_periodic_scan(lib, pc, monkeypatch):
+    pytest.importorskip("watchdog")
+    monkeypatch.setattr(folder_sync, "DEBOUNCE", 0.3)
+    src = pc / "Live"
+    src.mkdir()
+    s = lib.sync.add(str(src))
+    lib.sync.interval = 3600  # only the watcher can trigger the second scan
+    lib.sync.start()
+    try:
+        deadline = time.time() + 10
+        while lib.sync.get(s["id"])["last_scan_at"] is None and time.time() < deadline:
+            time.sleep(0.05)  # first full scan done
+        assert s["id"] in lib.sync._watches
+        write(src / "new.txt", b"hello")
+        while lib.sync.get(s["id"])["files"] == 0 and time.time() < deadline:
+            time.sleep(0.05)
+        assert lib.sync.get(s["id"])["files"] == 1
+        assert lib.transfers.wait_idle(10)
+        assert [f.name for f in lib.search()] == ["new.txt"]
+        lib.sync.set_paused(s["id"], True)
+        while s["id"] in lib.sync._watches and time.time() < deadline:
+            time.sleep(0.05)
+        assert s["id"] not in lib.sync._watches  # paused folders are not watched
+    finally:
+        lib.sync.stop()
+
+
+def test_pause_all_route(client, lib):
+    assert client.get("/api/sync/state", headers=H).json() == {"paused": False}
+    assert client.put("/api/sync/state", json={"paused": True}, headers=H).json() == {"paused": True}
+    assert lib.sync.paused_all

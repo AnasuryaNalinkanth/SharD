@@ -1,5 +1,6 @@
 """Folder sync routes: ``GET/POST /api/sync``, ``PATCH/DELETE /api/sync/{id}``,
-``POST /api/sync/{id}/run`` (Sync now). See services/folder_sync.py."""
+``POST /api/sync/{id}/run`` (Sync now), ``GET/PUT /api/sync/state`` (pause
+all). See services/folder_sync.py."""
 
 from __future__ import annotations
 
@@ -32,6 +33,16 @@ def build_sync_router(library) -> APIRouter:
     @router.get("/sync")
     def list_synced():
         return library.sync.list()
+
+    @router.get("/sync/state")
+    def state():
+        """Whether all of sync is paused (from the tray or the Sync page)."""
+        return {"paused": library.sync.paused_all}
+
+    @router.put("/sync/state")
+    def set_state(body: SyncPatch):
+        library.sync.set_paused_all(body.paused)
+        return {"paused": library.sync.paused_all}
 
     @router.post("/sync", status_code=201)
     def add(body: SyncIn):

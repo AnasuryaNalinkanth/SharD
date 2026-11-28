@@ -3,8 +3,7 @@ like a desktop sync client, one way (PC to SharD).
 
 - Each synced folder gets a SharD folder of the same name at the top of
   Drive; subfolders are mirrored as SharD folders.
-- A scan walks the folder (standard library only, no watcher service) and
-  compares every file's size and modification time with what was synced
+- A scan walks the folder and compares every file's size and modification time with what was synced
   last time (``sync.json`` holds the index, so a scan after the app was
   closed catches up on everything that changed meanwhile).
 - New file: uploaded. Changed file: uploaded again, and the old copy goes
@@ -13,8 +12,14 @@ like a desktop sync client, one way (PC to SharD).
 - Uploads are normal durable transfer jobs (resume, retry, cancel; one at a
   time). A file still being written (changed in the last few seconds) waits
   for the next scan.
-- Scans run on start and then every ``interval`` seconds while the app is
-  open; each folder can be paused, and **Sync now** scans at once.
+- A file watcher (``watchdog``, ReadDirectoryChangesW on Windows) notices
+  changes as they happen and scans that folder once it has been quiet for
+  ``DEBOUNCE`` seconds (at most ``MAX_DELAY`` after the first change, so a
+  folder that never stops changing still syncs). A full scan of every folder
+  still runs on start and every ``interval`` seconds as a fallback (network
+  drives, a drive plugged back in, anything the watcher missed). Each folder
+  can be paused, all of sync can be paused at once, and **Sync now** scans
+  at once.
 
 Renaming or moving a file on the PC shows up as a delete plus a new file, so
 it is uploaded again. Changes made in SharD are not copied back to the PC.
@@ -42,6 +47,8 @@ log = logging.getLogger("shard.sync")
 
 SETTLE_SECONDS = 5  # a file changed more recently than this is probably still being written
 SCAN_INTERVAL = 60.0
+DEBOUNCE = SETTLE_SECONDS + 1.0  # quiet time after a change before scanning (lets the file settle)
+MAX_DELAY = 30.0  # scan a busy folder at least this soon after its first change
 MAX_EVENTS = 60
 SKIP_NAMES = {"desktop.ini", "thumbs.db", ".ds_store"}
 SKIP_PREFIXES = ("~$", ".~", "~lock.")
@@ -68,6 +75,10 @@ class FolderSync:
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
+        self._full_now = True  # next loop pass scans every folder
+        self._dirty: dict[str, tuple[float, float]] = {}  # sid -> (first, last) change the watcher saw
+        self._observer = None  # watchdog Observer, made in start()
+        self._watches: dict[str, tuple[str, object]] = {}  # sid -> (path, ObservedWatch)
         self._data = self._read()
 
     # --- persistence ------------------------------------------------------------
@@ -103,6 +114,20 @@ class FolderSync:
             "last_scan_at": f.get("last_scan_at"), "error": f.get("error"),
             "events": f.get("events", [])[:20],
         }
+
+    @property
+    def paused_all(self) -> bool:
+        return bool(self._data.get("paused_all"))
+
+    def set_paused_all(self, paused: bool) -> None:
+        """Pause or resume every synced folder at once (the tray's Pause sync)."""
+        with self._lock:
+            self._data["paused_all"] = bool(paused)
+            self._write()
+        if not paused:
+            self.kick()
+        else:
+            self._wake.set()  # the loop drops its watchers
 
     def list(self) -> list[dict]:
         with self._lock:
@@ -147,6 +172,8 @@ class FolderSync:
             self._write()
         if not paused:
             self.kick()
+        else:
+            self._wake.set()  # the loop drops its watcher
         return self.get(sid)
 
     def remove(self, sid: str) -> None:
@@ -154,7 +181,9 @@ class FolderSync:
         with self._lock:
             self._folder(sid)
             del self._data["folders"][sid]
+            self._dirty.pop(sid, None)
             self._write()
+        self._wake.set()  # the loop drops its watcher
 
     # --- background loop ------------------------------------------------------------
 
@@ -162,28 +191,110 @@ class FolderSync:
         if self._thread and self._thread.is_alive():
             return
         self._stop.clear()
+        self._start_watcher()
         self._thread = threading.Thread(target=self._loop, name="shard-sync", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
         self._stop.set()
         self._wake.set()
+        obs, self._observer = self._observer, None
+        self._watches.clear()
+        if obs is not None:
+            try:
+                obs.stop()
+            except Exception:
+                pass
 
     def kick(self) -> None:
-        """Scan soon (Sync now, a folder added or resumed)."""
+        """Scan every folder soon (Sync now, a folder added or resumed)."""
+        self._full_now = True
         self._wake.set()
 
+    def changed(self, sid: str, at: float | None = None) -> None:
+        """The watcher saw something change in this folder: scan it once it goes quiet."""
+        t = time.monotonic() if at is None else at
+        with self._lock:
+            first = self._dirty.get(sid, (t, t))[0]
+            self._dirty[sid] = (first, t)
+        self._wake.set()
+
+    def due(self, now: float) -> tuple[list[str], float | None]:
+        """Take the folders whose changes have settled; also say when the next one will."""
+        with self._lock:
+            ready = [s for s, (first, last) in self._dirty.items()
+                     if now - last >= DEBOUNCE or now - first >= MAX_DELAY]
+            for s in ready:
+                del self._dirty[s]
+            later = [min(last + DEBOUNCE, first + MAX_DELAY) for first, last in self._dirty.values()]
+        return ready, (min(later) if later else None)
+
     def _loop(self) -> None:
+        next_full = 0.0
         while not self._stop.is_set():
             try:
-                self.scan_all()
+                if self._full_now or time.monotonic() >= next_full:
+                    self._full_now = False
+                    with self._lock:
+                        self._dirty.clear()
+                    self.scan_all()
+                    next_full = time.monotonic() + self.interval
+                else:
+                    for sid in self.due(time.monotonic())[0]:
+                        with self._lock:
+                            f = self._data["folders"].get(sid)
+                            skip = f is None or f["paused"] or self.paused_all
+                        if not skip and not self._stop.is_set():
+                            self.scan(sid)
+                self._refresh_watches()
             except Exception:  # never let the loop die
                 log.exception("Folder sync scan failed")
-            self._wake.wait(self.interval)
+            soon = self.due(float("-inf"))[1]  # peek only: nothing is due at -inf
+            wake_at = next_full if soon is None else min(next_full, soon)
+            self._wake.wait(max(0.05, wake_at - time.monotonic()))
             self._wake.clear()
+
+    # --- file watcher ----------------------------------------------------------------
+
+    def _start_watcher(self) -> None:
+        try:
+            from watchdog.observers import Observer
+        except ImportError:  # no watcher: periodic scans only
+            log.warning("watchdog is not installed; folder sync rescans every %ss", self.interval)
+            return
+        self._observer = Observer()
+        self._observer.daemon = True
+        self._observer.start()
+
+    def _refresh_watches(self) -> None:
+        """Watch every synced, unpaused folder that exists; drop the rest."""
+        obs = self._observer
+        if obs is None:
+            return
+        with self._lock:
+            want = {} if self.paused_all else {
+                s: f["path"] for s, f in self._data["folders"].items() if not f["paused"]}
+        for sid, (path, watch) in list(self._watches.items()):
+            if want.get(sid) != path or not os.path.isdir(path):
+                del self._watches[sid]
+                try:
+                    obs.unschedule(watch)
+                except Exception:
+                    pass
+        for sid, path in want.items():
+            if sid in self._watches or not os.path.isdir(path):
+                continue
+            try:
+                watch = obs.schedule(_Handler(self, sid), path, recursive=True)
+            except Exception as exc:  # the periodic scan still covers this folder
+                log.warning("Can't watch %s for changes: %s", path, exc)
+                continue
+            self._watches[sid] = (path, watch)
 
     def scan_all(self) -> dict:
         totals = {"uploaded": 0, "trashed": 0}
+        if self.paused_all:
+            return totals
         with self._lock:
             ids = [s for s, f in self._data["folders"].items() if not f["paused"]]
         for sid in ids:
@@ -316,3 +427,18 @@ class FolderSync:
                 f["last_scan_at"] = self.now()
                 self._write()
         return report
+
+
+class _Handler:
+    """watchdog handler for one synced folder: any real change marks it dirty."""
+
+    def __init__(self, sync: FolderSync, sid: str) -> None:
+        self.sync, self.sid = sync, sid
+
+    def dispatch(self, event) -> None:
+        if getattr(event, "event_type", "") in ("opened", "closed_no_write"):
+            return  # reads (SharD's own copy included) are not changes
+        paths = [p for p in (getattr(event, "src_path", ""), getattr(event, "dest_path", "")) if p]
+        if paths and all(_skip(os.path.basename(os.fsdecode(p))) for p in paths):
+            return  # temp and lock files
+        self.sync.changed(self.sid)

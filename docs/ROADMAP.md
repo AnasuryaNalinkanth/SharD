@@ -97,6 +97,10 @@ In priority order. Details and test results in DEVLOG.
 6. **Folder sync (done 2026-11-28):** back up chosen PC folders into SharD
    automatically, one way, with catch-up after the app was closed, pause and
    activity. Possible follow-ups: two-way sync, detecting renames.
+7. **Tray and live sync (done 2026-11-28):** closing the window keeps SharD
+   in the system tray (Open, Sync now, Pause sync, Start with Windows, Quit);
+   folder sync reacts to file changes through a watcher (debounced), with the
+   periodic scan kept as a fallback; a second launch shows the running copy.
 
 Not in this round: database, Android, iOS.
 

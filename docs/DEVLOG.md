@@ -844,3 +844,54 @@ encrypted file-list backup in #shard-index follows all of it.
 
 - Version 0.2.1 adds Folder sync. Root `SharD.exe` updated and published as
   GitHub release v0.2.1.
+
+## 2026-11-28: tray mode and live folder sync (0.2.2)
+
+### What changed
+- **Close to tray.** Closing the window hides it; the local server,
+  transfers and folder sync keep running. A tray icon (`pystray`, new file
+  `backend/desktop_tray.py`) offers Open SharD (also a double-click), Sync
+  now, Pause sync (checkmark), Start with Windows (checkmark, .exe only) and
+  Quit SharD. The first hide of each run shows a one-time notification
+  saying SharD is still running. If the tray can't start, closing quits as
+  before.
+- **Single instance.** Launching SharD while it runs (for example in the
+  tray) signals a named Windows event (`Local\SharD-show-window`) and the
+  running copy shows its window; the new launch exits. No port or HTTP
+  route involved, so the old "Port 53134 is in use" message no longer
+  appears for a second launch.
+- **Start with Windows.** An `HKCU\...\CurrentVersion\Run` value `SharD`
+  = `"<path to SharD.exe>" --tray` (no admin rights). `--tray` starts with
+  the window hidden. Toggle from the tray menu or the checkbox on the Folder
+  sync page (bridge: `get_autostart` / `set_autostart`). Off by default.
+  Hidden when running from source.
+- **Live folder sync.** `FolderSync` runs a `watchdog` observer
+  (ReadDirectoryChangesW) with one recursive watch per unpaused synced
+  folder. A change marks that folder dirty; it is scanned once quiet for
+  `DEBOUNCE` = 6 s (just over the 5 s "still being written" window), or at
+  most `MAX_DELAY` = 30 s after its first change if it never goes quiet.
+  Temp/lock file names are ignored. The full scan every 60 s stays as the
+  fallback (network drives, a drive plugged back in, missed events), and
+  watches are re-checked after every pass (added, removed, paused, folder
+  gone or back). Without `watchdog` installed it falls back to polling only.
+- **Pause all.** `paused_all` in `sync.json` (survives restarts); the tray's
+  Pause sync and a Resume banner on the Folder sync page.
+  Routes: `GET/PUT /api/sync/state`.
+- New pinned deps: `watchdog==7.1.1` (runtime, no transitive deps),
+  `pystray==0.19.5` + `six==1.17.0` (build). `build.ps1` collects the
+  watchdog observers and pystray's Win32 backend.
+
+### Tests
+- `tests/test_folder_sync.py` (+4): debounce waits for quiet but not past
+  `MAX_DELAY`; pause all (also across a restart); a real watcher picks up a
+  new file with the periodic scan set to an hour, and a paused folder's
+  watch is dropped; `/api/sync/state` routes. 267 passed, 1 skipped.
+- Smoke test from source: `--tray` starts hidden with the tray icon; a second
+  launch prints "already running; showed its window" and exits while the
+  first keeps running.
+
+### Known limitations
+- Quitting from the tray is the only way to stop SharD fully; Windows locks
+  `SharD.exe` while it runs (the in-app updater already handles this).
+- A watcher can't see changes on some network shares; those rely on the
+  60 s scan.

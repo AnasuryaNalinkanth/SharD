@@ -30,6 +30,8 @@ try {
         --icon $icon `
         --add-data "$(Join-Path $root 'frontend\dist');frontend_dist" `
         --collect-submodules uvicorn `
+        --collect-submodules watchdog `
+        --hidden-import pystray._win32 `
         --paths (Join-Path $root 'backend') `
         --distpath (Join-Path $root 'dist') `
         --workpath (Join-Path $work 'pyinstaller') `

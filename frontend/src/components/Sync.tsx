@@ -28,12 +28,19 @@ export function SyncView({
   const [list, setList] = useState<SyncedFolder[] | null>(null)
   const [path, setPath] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
+  const [allPaused, setAllPaused] = useState(false)
+  const [autostart, setAutostart] = useState<boolean | null>(null)
   const desktop = !!window.pywebview?.api?.pick_folder
+
+  useEffect(() => {
+    void window.pywebview?.api?.get_autostart?.().then(setAutostart)
+  }, [])
 
   const load = useCallback(async () => {
     try {
-      const l = await api.syncList()
+      const [l, s] = await Promise.all([api.syncList(), api.syncState()])
       setList(l)
+      setAllPaused(s.paused)
       if (l.some((f) => f.pending > 0)) onActivity()
     } catch (e) {
       notify((e as Error).message, true)
@@ -73,10 +80,29 @@ export function SyncView({
       <section className="space-y-2">
         <h2 className="font-semibold">Back up a folder from this PC</h2>
         <p className="text-sm text-fg-2">
-          SharD keeps a copy of the folder in Drive and checks it every minute while SharD is open (and catches up when you
-          open it). New files are uploaded, changed files become a new version, and files you delete on the PC go to the
-          SharD trash. It only copies one way: changes made in SharD don't touch the folder on your PC.
+          SharD keeps a copy of the folder in Drive and backs up changes a few seconds after you make them, as long as SharD
+          is running (closing the window keeps it running in the tray, and it catches up after a restart). New files are
+          uploaded, changed files become a new version, and files you delete on the PC go to the SharD trash. It only
+          copies one way: changes made in SharD don't touch the folder on your PC.
         </p>
+        {autostart !== null && (
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={autostart}
+              onChange={(e) => void window.pywebview?.api?.set_autostart?.(e.target.checked).then(setAutostart)}
+            />
+            Start SharD with Windows (in the tray), so folders stay backed up
+          </label>
+        )}
+        {allPaused && (
+          <p role="status" className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2 text-sm">
+            <Pause size={14} aria-hidden /> All folder sync is paused.
+            <button className={btn} disabled={busy !== null} onClick={() => void act('resume-all', () => api.syncPauseAll(false), 'Folder sync resumed')}>
+              <Play size={14} aria-hidden /> Resume
+            </button>
+          </p>
+        )}
         {desktop ? (
           <button
             className="inline-flex items-center gap-2 rounded-lg bg-accent px-3.5 py-1.5 text-sm font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50"
@@ -146,7 +172,7 @@ export function SyncView({
                 </button>
               </div>
               <div className="mt-2 text-xs text-fg-2">
-                {f.paused ? 'Paused' : f.pending ? `Uploading ${f.pending} ${f.pending === 1 ? 'file' : 'files'} (see Transfers)` : 'Up to date'} ·{' '}
+                {f.paused || allPaused ? 'Paused' : f.pending ? `Uploading ${f.pending} ${f.pending === 1 ? 'file' : 'files'} (see Transfers)` : 'Up to date'} ·{' '}
                 {f.files} {f.files === 1 ? 'file' : 'files'} · last checked {ago(f.last_scan_at)}
               </div>
               {f.error && (

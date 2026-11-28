@@ -2,7 +2,8 @@
 
 Starts the FastAPI app on a random 127.0.0.1 port with a fresh access token,
 then opens it in a native window (Edge WebView2 via pywebview). Closing the
-window stops the server. Data lives in %LOCALAPPDATA%\\SharD, outside OneDrive.
+window hides it to the tray (desktop_tray.py): the server, transfers and
+folder sync keep running until Quit SharD in the tray menu. Data lives in %LOCALAPPDATA%\\SharD, outside OneDrive.
 
 First launch shows "Sign in with Discord" (official OAuth2, see
 app/core/discord_oauth.py). Discord sends the browser back to
@@ -13,6 +14,7 @@ application.
 Run from source:  python shard_desktop.py
 Browser mode:     python shard_desktop.py --browser
 Server only:      python shard_desktop.py --headless   (prints the URL)
+Tray only:        SharD.exe --tray   (start hidden; what "Start with Windows" runs)
 """
 
 from __future__ import annotations
@@ -198,6 +200,17 @@ class DesktopApi:
             return {"ok": False, "error": str(exc)}
         return {"ok": True, "path": str(path)}
 
+    def get_autostart(self) -> bool | None:
+        """Is "Start with Windows" on? None when running from source."""
+        from desktop_tray import get_autostart
+
+        return get_autostart()
+
+    def set_autostart(self, on: bool) -> bool | None:
+        from desktop_tray import set_autostart
+
+        return set_autostart(bool(on))
+
     def open_discord_link(self, url: str) -> bool:
         """Open a discord.com link (bot invite, developer portal) or SharD's
         GitHub releases page in the browser."""
@@ -228,6 +241,13 @@ def attach_log_file() -> None:
 
 def main() -> None:
     attach_log_file()
+    windowed = "--browser" not in sys.argv and "--headless" not in sys.argv
+    if windowed:
+        from desktop_tray import show_running_copy
+
+        if show_running_copy():  # already running (maybe in the tray): show that window instead
+            print(f"{APP_NAME} is already running; showed its window", flush=True)
+            return
     from app.services.updates import remove_old_exe
 
     remove_old_exe()  # left behind by the last update
@@ -261,7 +281,7 @@ def main() -> None:
     url = f"{base}/?t={token}"
     print(f"{APP_NAME} running at {base} (data: {data_dir()}, signed in: {state.user is not None})", flush=True)
 
-    if "--browser" in sys.argv or "--headless" in sys.argv:
+    if not windowed:
         if "--headless" in sys.argv:
             print(f"Open: {url}", flush=True)
         else:
@@ -275,13 +295,45 @@ def main() -> None:
     else:
         import webview
 
+        from desktop_tray import Tray, listen_for_show
+
         _desktop["state"] = state
-        _desktop["window"] = webview.create_window(
+        window = _desktop["window"] = webview.create_window(
             APP_NAME, url, js_api=DesktopApi(), width=1200, height=800, min_size=(720, 480),
-            background_color="#0D0D12",
+            background_color="#0D0D12", hidden="--tray" in sys.argv,
         )
+        quitting = threading.Event()
+
+        def show() -> None:
+            window.show()
+            window.restore()
+
+        def quit_app() -> None:
+            quitting.set()
+            tray.stop()
+            window.destroy()
+
+        def current_sync():
+            library = state.library
+            return library.sync if library is not None else None
+
+        tray = Tray(on_open=show, on_quit=quit_app, sync=current_sync)
+        in_tray = tray.start()
+
+        def on_closing():
+            if quitting.is_set() or not in_tray:
+                return True
+            # hide from another thread: this runs on the UI thread mid-close
+            threading.Thread(target=lambda: (window.hide(), tray.hidden_to_tray()), daemon=True).start()
+            return False  # keep running in the tray
+
+        window.events.closing += on_closing
+        listen_for_show(show)
         # non-private so the theme preference persists between launches
         webview.start(private_mode=False, storage_path=str(data_dir() / "webview"))
+        tray.stop()
+        if state.library is not None:
+            state.library.sync.stop()
 
     server.should_exit = True
     thread.join(timeout=5)
