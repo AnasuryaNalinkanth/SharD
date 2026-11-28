@@ -35,3 +35,4 @@ build/
 
 # Browser test output
 .playwright-mcp/
+.SharD-*-old.exe

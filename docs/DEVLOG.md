@@ -1033,3 +1033,9 @@ in the read-back check (message lookup + CDN fetch each). Encryption was
   test: started headless on a spare port with a temporary data folder; the
   app page answered 200. Not tagged or published; the root `SharD.exe` is
   still 0.2.2.
+
+## 2026-11-28: release v0.3.0
+
+- Root `SharD.exe` replaced with the 0.3.0 build; `main` pushed and
+  published as GitHub release v0.3.0 (asset `SharD.exe`, SHA-256
+  `7a01642e932287551f8caf6fc872f303138e7348368949109194cc96cc57a670`).
