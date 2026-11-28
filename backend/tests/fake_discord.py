@@ -126,9 +126,15 @@ class FakeDiscord:
                 return self._post_message(cid, req)
             msgs = sorted(self.channels[cid], key=lambda x: -int(x["id"]))
             before = req.url.params.get("before")
+            after = req.url.params.get("after")
+            limit = int(req.url.params.get("limit", 50))
             if before:
                 msgs = [x for x in msgs if int(x["id"]) < int(before)]
-            return httpx.Response(200, json=msgs[: int(req.url.params.get("limit", 50))])
+            if after:  # like Discord: the messages right after it, newest first
+                msgs = sorted([x for x in msgs if int(x["id"]) > int(after)], key=lambda x: int(x["id"]))[:limit]
+                msgs.reverse()
+            self.list_calls = getattr(self, "list_calls", 0) + 1
+            return httpx.Response(200, json=msgs[:limit])
 
         if m := re.fullmatch(r"/channels/(\d+)/messages/(\d+)", path):
             cid, mid = m.groups()

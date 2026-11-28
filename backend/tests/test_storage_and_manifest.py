@@ -139,13 +139,14 @@ def test_settings_defaults(monkeypatch):
     for name in ("STORAGE_PROVIDER", "LOCAL_OBJECT_LIMIT_BYTES", "CHUNK_SIZE_BYTES"):
         monkeypatch.delenv(name, raising=False)
     s = Settings.from_env()
-    assert (s.local_object_limit_bytes, s.chunk_size_bytes) == (20_000_000, 10_000_000)
+    assert (s.local_object_limit_bytes, s.chunk_size_bytes) == (32 * 1024 * 1024, 20 * 1024 * 1024 - 28)
+    assert s.chunk_size_bytes + 28 == s.discord_max_upload_bytes  # one piece = one full attachment
 
 
 @pytest.mark.parametrize(
     "env",
     [
-        {"CHUNK_SIZE_BYTES": "30000000"},
+        {"CHUNK_SIZE_BYTES": "40000000"},  # above the 32 MiB local piece limit
         {"CHUNK_SIZE_BYTES": "0"},
         {"CHUNK_SIZE_BYTES": "ten"},
         {"STORAGE_PROVIDER": "discord"},

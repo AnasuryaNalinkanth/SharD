@@ -18,7 +18,10 @@ the engine and then for the whole transfer here, with growing waits, before a
 job is marked failed. A failed job keeps its progress and can be retried.
 Cancelling stops after the current piece and deletes what the job stored.
 
-One worker thread runs one job at a time, which keeps memory and disk use flat.
+One worker thread runs one job at a time; inside a job, pieces move several
+at once on Discord (see chunking.split_file and reconstruction.fetch_pieces),
+with memory bounded to a few pieces. Each job reports its speed (averaged
+over the last 20 seconds) and time left.
 """
 
 from __future__ import annotations
@@ -131,6 +134,7 @@ class TransferManager:
         self._stop = False
         self._closed = False  # close() pauses until start() is called again
         self._worker: threading.Thread | None = None
+        self._rates: dict[str, deque] = {}  # job id -> recent (time, done bytes), for speed and ETA
         self._load()
 
     # --- persistence ---------------------------------------------------------
@@ -218,13 +222,35 @@ class TransferManager:
 
     # --- public API ----------------------------------------------------------
 
+    RATE_WINDOW = 20.0  # seconds of progress the speed is averaged over
+
+    def _sample(self, job: Job) -> None:
+        now = time.monotonic()
+        q = self._rates.setdefault(job.id, deque())
+        q.append((now, job.done_bytes))
+        while len(q) > 2 and now - q[1][0] > self.RATE_WINDOW:
+            q.popleft()
+
+    def _public(self, job: Job) -> dict:
+        out = job.public()
+        speed = eta = None
+        q = self._rates.get(job.id)
+        if job.state == "running" and q and len(q) >= 2:
+            (t0, b0), (t1, b1) = q[0], q[-1]
+            now = time.monotonic()
+            if b1 > b0 and now > t0:
+                speed = (b1 - b0) / max(now - t0, t1 - t0)
+                eta = max(0.0, (job.size - job.done_bytes) / speed) if speed else None
+        out["speed"], out["eta"] = speed, eta  # bytes per second, seconds left
+        return out
+
     def list(self) -> list[dict]:
         with self._lock:
-            return [j.public() for j in sorted(self._jobs.values(), key=lambda j: j.created_at, reverse=True)]
+            return [self._public(j) for j in sorted(self._jobs.values(), key=lambda j: j.created_at, reverse=True)]
 
     def get(self, job_id: str) -> dict:
         with self._lock:
-            return self._get(job_id).public()
+            return self._public(self._get(job_id))
 
     def _get(self, job_id: str) -> Job:
         try:
@@ -376,6 +402,7 @@ class TransferManager:
             try:
                 self._check(job)
                 job.state, job.retry_at = "running", None
+                self._rates.pop(job.id, None)
                 self._save(job)
                 if job.kind == "upload":
                     self._do_upload(job)
@@ -385,6 +412,7 @@ class TransferManager:
                     self._do_download(job)
                 job.state, job.error, job.done_bytes, job.done_chunks = "done", None, job.size, job.total_chunks
                 self._forget_files(job)
+                self._rates.pop(job.id, None)
                 self._record_done(job)
                 return
             except TransferCancelled:
@@ -460,10 +488,12 @@ class TransferManager:
                 job.done_chunks = len(entries)
                 job.done_bytes = entries[-1].offset + entries[-1].length
                 self._save(job)
+                self._sample(job)
 
             done = [ChunkEntry(**e) for e in job.entries]
             job.done_chunks = len(done)
             job.done_bytes = sum(e.length for e in done)
+            self._sample(job)
             manifest = split_file(
                 src, adapter, job.chunk_size, original_filename=job.name, retry=engine.retry,
                 master=master, file_uid=job.file_id, done=done, wrapped_key=job.wrapped_key,
@@ -491,6 +521,7 @@ class TransferManager:
 
                 def on_chunk(done_chunks: int, done_bytes: int) -> None:
                     job.done_chunks, job.done_bytes = base_chunks + done_chunks, base_bytes + done_bytes
+                    self._sample(job)
                     self._check(job)
 
                 item.unlink(missing_ok=True)
@@ -513,6 +544,7 @@ class TransferManager:
 
         def on_chunk(done_chunks: int, done_bytes: int) -> None:
             job.done_chunks, job.done_bytes = done_chunks, done_bytes
+            self._sample(job)
             self._check(job)
 
         part = restore_resumable(manifest, engine.adapter_for(manifest), self._part(job.id),

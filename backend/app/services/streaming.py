@@ -74,7 +74,7 @@ class ChunkCache:
     never change (a new upload is a new file id), so entries never go stale.
     """
 
-    def __init__(self, max_bytes: int = 64 * 1024 * 1024, prefetch_workers: int = 2) -> None:
+    def __init__(self, max_bytes: int = 160 * 1024 * 1024, prefetch_workers: int = 3) -> None:
         self.max_bytes = max_bytes
         self._items: OrderedDict[tuple[str, int], bytes] = OrderedDict()
         self._size = 0
@@ -184,6 +184,17 @@ class RangeReader:
             chunk = self.manifest.chunks[seq]
             self.cache.prefetch((self.file_id, seq), self._fetcher(chunk))
 
+    def warm(self, start: int = 0) -> None:
+        """Before playback: fetch the piece at ``start``, the one after it
+        and the last piece (MP4s often keep their index at the end) in the
+        background, so the player's first requests are answered from memory."""
+        n = len(self.manifest.chunks)
+        if not n:
+            return
+        first = self.first_piece_index(start)
+        for seq in dict.fromkeys((first, first + 1, n - 1)):
+            self._prefetch(seq)
+
     def first_piece_index(self, start: int) -> int:
         return start // self.manifest.chunk_size
 
@@ -198,6 +209,8 @@ class RangeReader:
         while pos <= end:
             data = first if (first is not None and seq == start // cs) else self.piece(seq)
             self._prefetch(seq + 1)
+            if self.manifest.chunk_size >= 4_000_000:  # big pieces (up to 20 MB): two ahead
+                self._prefetch(seq + 2)
             lo = pos - seq * cs
             hi = min(len(data), end - seq * cs + 1)
             for i in range(lo, hi, YIELD_BYTES):

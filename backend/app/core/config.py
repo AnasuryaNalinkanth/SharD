@@ -12,9 +12,12 @@ from pathlib import Path
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
-DEFAULT_LOCAL_OBJECT_LIMIT_BYTES = 20_000_000
-DEFAULT_CHUNK_SIZE_BYTES = 10_000_000
 DEFAULT_DISCORD_MAX_UPLOAD_BYTES = 20 * 1024 * 1024  # verified 2026-11-27
+ENCRYPTION_OVERHEAD_BYTES = 28  # nonce + tag per piece (encryption.OVERHEAD)
+# Pieces as large as one Discord attachment can be (fewer uploads, fewer
+# rate-limited requests). Older files keep the size they were stored with.
+DEFAULT_CHUNK_SIZE_BYTES = DEFAULT_DISCORD_MAX_UPLOAD_BYTES - ENCRYPTION_OVERHEAD_BYTES
+DEFAULT_LOCAL_OBJECT_LIMIT_BYTES = 32 * 1024 * 1024
 PROVIDERS = ("local", "discord")
 
 

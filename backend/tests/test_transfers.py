@@ -191,7 +191,8 @@ def test_restore_resumes_from_partial_file(tmp_path):
 
     with pytest.raises(KeyboardInterrupt):
         restore_resumable(manifest, adapter, part, keyring=lib.engine.keyring, on_chunk=stop_after_two)
-    assert part.stat().st_size == 2000
+    # pieces are written at their offsets in a file of the full size
+    assert part.stat().st_size == len(DATA) and part.read_bytes()[:2000] == DATA[:2000]
     with open(part, "r+b") as f:  # damage piece 2 and add junk past the end
         f.seek(1500)
         f.write(b"\x00")

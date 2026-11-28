@@ -87,7 +87,8 @@ def test_range_fetches_only_covering_pieces(client, lib):
     assert r.headers["accept-ranges"] == "bytes"
     assert r.headers["content-type"] == "video/mp4"
     lib.chunk_cache._pool.shutdown(wait=True)  # let the read-ahead of piece 3 finish
-    assert adapter.gets == 2  # piece 2, plus piece 3 read ahead; never 0, 1 or 4
+    # piece 2, piece 3 read ahead, and the last piece (4) warmed for the player; never 0 or 1
+    assert adapter.gets == 3
 
 
 def test_range_across_pieces_and_cache(client, lib):

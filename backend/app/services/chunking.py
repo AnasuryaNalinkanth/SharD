@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from pathlib import Path
 
 from app.services.encryption import OVERHEAD, FileCipher, MasterKey
@@ -15,6 +16,17 @@ from app.services.integrity import ChunkCorruptError, sha256_bytes
 from app.services.manifest import ENCRYPTION_AES_GCM, ChunkEntry, Manifest
 from app.services.retry import NO_RETRY, RetryPolicy, call_with_retries
 from app.storage.base import ObjectTooLargeError, StorageAdapter, StorageError
+from app.storage.ratelimit import slot_of, workers_for
+
+
+def _done(fn, *args) -> Future:
+    """Run ``fn`` now and wrap the outcome like a pool's Future (one worker)."""
+    fut: Future = Future()
+    try:
+        fut.set_result(fn(*args))
+    except BaseException as exc:
+        fut.set_exception(exc)
+    return fut
 
 
 def split_file(
@@ -69,6 +81,48 @@ def split_file(
     entries: list[ChunkEntry] = list(done or [])
     kept = len(entries)  # entries a failure leaves in place (cleanup_on_error=False)
     offset = 0
+    workers = workers_for(adapter)
+    # Pieces in flight: read/hash/encrypt of the next piece happens here while
+    # earlier ones are being sent, so memory stays at about (workers + 1) pieces.
+    window = workers + 1
+    pending: dict[int, Future] = {}
+    stored: dict[int, ChunkEntry] = {}  # finished but not yet in order
+
+    def store(seq: int, at: int, length: int, digest: str, blob: bytes) -> ChunkEntry:
+        blob_digest = sha256_bytes(blob) if cipher else digest
+        with slot_of(adapter):
+            ref = call_with_retries(lambda: adapter.put(blob), retry)
+        try:
+            if verify_after_store:
+                with slot_of(adapter):
+                    back = call_with_retries(lambda: adapter.get(ref), retry)
+                if sha256_bytes(back) != blob_digest:
+                    raise ChunkCorruptError(f"Chunk {seq} failed read-back check")
+        except BaseException:
+            delete_refs(adapter, [ref])
+            raise
+        return ChunkEntry(seq, at, length, digest, ref)
+
+    def commit(block: bool) -> None:
+        """Move finished pieces into ``entries`` in order; checkpoint each."""
+        nonlocal kept
+        while pending:
+            seq = len(entries)
+            fut = pending.get(seq)
+            if fut is None:
+                return
+            if not block and not fut.done():
+                return
+            stored[seq] = fut.result()  # raises the piece's error
+            del pending[seq]
+            entries.append(stored.pop(seq))
+            if on_chunk:
+                on_chunk(entries)
+            kept = len(entries)
+            if check:
+                check()
+
+    pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="shard-up") if workers > 1 else None
     try:
         with open(source, "rb") as f:
             for entry in entries:  # already stored: only rebuild the hash
@@ -77,27 +131,39 @@ def split_file(
                     raise ChunkCorruptError(f"Source changed since chunk {entry.sequence} was stored")
                 full_hash.update(data)
                 offset += len(data)
+            seq = len(entries)
             while data := f.read(chunk_size):
                 digest = sha256_bytes(data)
-                blob = cipher.encrypt(len(entries), data) if cipher else data
-                blob_digest = sha256_bytes(blob) if cipher else digest
-                ref = call_with_retries(lambda: adapter.put(blob), retry)
-                entries.append(ChunkEntry(len(entries), offset, len(data), digest, ref))
-                if verify_after_store:
-                    stored = call_with_retries(lambda: adapter.get(ref), retry)
-                    if sha256_bytes(stored) != blob_digest:
-                        raise ChunkCorruptError(f"Chunk {len(entries) - 1} failed read-back check")
                 full_hash.update(data)
+                blob = cipher.encrypt(seq, data) if cipher else data
+                if pool is None:
+                    pending[seq] = _done(store, seq, offset, len(data), digest, blob)
+                else:
+                    pending[seq] = pool.submit(store, seq, offset, len(data), digest, blob)
                 offset += len(data)
-                if on_chunk:
-                    on_chunk(entries)
-                kept = len(entries)
-                if check:
-                    check()
+                del data, blob
+                seq += 1
+                commit(block=len(pending) >= window)
+                while len(pending) >= window:
+                    wait([pending[min(pending)]], return_when=FIRST_COMPLETED)
+                    commit(block=False)
+            commit(block=True)
     except BaseException:
-        # a chunk that was stored but not checkpointed is never resumed from
-        delete_refs(adapter, [e.storage_ref for e in entries[0 if cleanup_on_error else kept :]])
+        # stop sending, then delete every piece not checkpointed (never resumed from)
+        for fut in pending.values():
+            fut.cancel()
+        refs = [e.storage_ref for e in entries[0 if cleanup_on_error else kept:]]
+        for fut in pending.values():
+            try:
+                refs.append(fut.result().storage_ref)
+            except BaseException:
+                pass
+        refs += [e.storage_ref for e in stored.values()]
+        delete_refs(adapter, refs)
         raise
+    finally:
+        if pool is not None:
+            pool.shutdown(wait=True, cancel_futures=True)
 
     manifest = Manifest(
         original_filename=original_filename or source.name,

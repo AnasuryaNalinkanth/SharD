@@ -16,9 +16,11 @@ per second globally, plus per-route limits signalled with 429 responses.
 from __future__ import annotations
 
 import re
+import threading
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 
@@ -30,6 +32,7 @@ from app.storage.base import (
     StorageError,
     TransientStorageError,
 )
+from app.storage.ratelimit import AdaptiveConcurrency, RateLimiter
 
 API_BASE = "https://discord.com/api/v10"
 DEFAULT_MAX_UPLOAD_BYTES = 20 * 1024 * 1024  # 20 MiB
@@ -38,6 +41,9 @@ FILENAME_RE = re.compile(r"^shard-[0-9a-f]{32}\.bin$")
 _REF_RE = re.compile(r"^(\d{1,20}):(\d{1,20})$")
 _SNOWFLAKE_RE = re.compile(r"^\d{1,20}$")
 MAX_429_WAITS = 5
+URL_MARGIN = 120  # seconds: a cached CDN link this close to expiring is fetched again
+URL_DEFAULT_LIFE = 600  # when a link doesn't say when it expires
+PAGE = 100  # messages per page (Discord's maximum)
 
 
 class DiscordAuthError(StorageError):
@@ -60,10 +66,16 @@ class DiscordStorageAdapter(StorageAdapter):
             raise ValueError("channel_id must be a Discord channel ID (digits)")
         self.channel_id = str(channel_id)
         self._caps = ProviderCapabilities("discord", max_object_bytes, can_list=True)
-        self._client = client or httpx.Client(timeout=timeout)
+        # one keep-alive connection pool per client, shared by every transfer thread
+        limits = httpx.Limits(max_connections=16, max_keepalive_connections=16, keepalive_expiry=60)
+        self._client = client or httpx.Client(timeout=timeout, limits=limits)
         self._client.headers.update({"Authorization": f"Bot {bot_token}", "User-Agent": USER_AGENT})
         # separate client so the bot token is never sent to the CDN
-        self._cdn = cdn_client or httpx.Client(timeout=120, headers={"User-Agent": USER_AGENT})
+        self._cdn = cdn_client or httpx.Client(timeout=120, headers={"User-Agent": USER_AGENT}, limits=limits)
+        self.limiter = RateLimiter()
+        self.parallel = AdaptiveConcurrency(start=4, low=1, high=8)  # pieces moving at once
+        self._urls: dict[str, tuple[str, float]] = {}  # ref -> (signed CDN link, expires at)
+        self._urls_lock = threading.Lock()
 
     def __repr__(self) -> str:  # never show the token
         return f"DiscordStorageAdapter(channel_id={self.channel_id!r})"
@@ -74,16 +86,34 @@ class DiscordStorageAdapter(StorageAdapter):
 
     # --- HTTP ---------------------------------------------------------------
 
+    @staticmethod
+    def _route(method: str, url: str) -> str:
+        """Rate-limit bucket key: the route with its channel id (Discord's
+        major parameter) but not the message id."""
+        path = url.removeprefix(API_BASE).split("?", 1)[0]
+        return f"{method} " + re.sub(r"/messages/\d+", "/messages/:id", path)
+
     def _request(self, method: str, url: str, **kw) -> httpx.Response:
-        """One API call, waiting out 429 rate limits. Network and 5xx errors
-        raise TransientStorageError so the engine's retry policy applies."""
+        """One API call. Waits for the route's rate-limit bucket before sending
+        (from Discord's X-RateLimit headers) and waits out 429s for as long as
+        Discord says. Network and 5xx errors raise TransientStorageError so the
+        engine's retry policy applies."""
+        route = self._route(method, url)
         for _ in range(MAX_429_WAITS + 1):
+            self.limiter.acquire(route)
             try:
                 resp = self._client.request(method, url, **kw)
             except httpx.TransportError as exc:
                 raise TransientStorageError(f"Discord request failed: {type(exc).__name__}") from exc
+            self.limiter.update(route, resp.headers)
             if resp.status_code == 429:
-                time.sleep(_retry_after(resp))
+                is_global = False
+                try:
+                    is_global = bool(resp.json().get("global"))
+                except Exception:
+                    pass
+                self.limiter.limited(route, _retry_after(resp), is_global)
+                self.parallel.on_limited()
                 continue
             if resp.status_code >= 500:
                 raise TransientStorageError(f"Discord returned {resp.status_code}")
@@ -94,9 +124,7 @@ class DiscordStorageAdapter(StorageAdapter):
                 )
             if resp.status_code == 413:
                 raise ObjectTooLargeError("Discord rejected the upload as too large")
-            # pace ourselves when the bucket is empty
-            if resp.headers.get("X-RateLimit-Remaining") == "0":
-                time.sleep(min(float(resp.headers.get("X-RateLimit-Reset-After", "0") or 0), 60))
+            self.parallel.on_success()
             return resp
         raise TransientStorageError("Discord kept rate limiting the request")
 
@@ -126,7 +154,10 @@ class DiscordStorageAdapter(StorageAdapter):
         atts = msg.get("attachments") or []
         if len(atts) != 1 or atts[0].get("size") != len(data):
             raise TransientStorageError("Discord did not confirm the attachment")
-        return f"{self.channel_id}:{msg['id']}"
+        ref = f"{self.channel_id}:{msg['id']}"
+        if atts[0].get("url"):  # the read-back check can use it without another lookup
+            self._remember_url(ref, atts[0]["url"])
+        return ref
 
     def _message(self, ref: str) -> dict:
         channel, message = self._ref_parts(ref)
@@ -137,15 +168,85 @@ class DiscordStorageAdapter(StorageAdapter):
             raise StorageError(f"Discord returned {resp.status_code} for message lookup")
         return resp.json()
 
+    # --- signed CDN links ------------------------------------------------------
+
+    def _remember_url(self, ref: str, url: str) -> None:
+        with self._urls_lock:
+            self._urls[ref] = (url, _url_expiry(url))
+            if len(self._urls) > 20_000:  # keep it bounded
+                for k in list(self._urls)[:5_000]:
+                    del self._urls[k]
+
+    def _cached_url(self, ref: str) -> str | None:
+        with self._urls_lock:
+            hit = self._urls.get(ref)
+        if hit and hit[1] - URL_MARGIN > time.time():
+            return hit[0]
+        return None
+
+    def _forget_url(self, ref: str) -> None:
+        with self._urls_lock:
+            self._urls.pop(ref, None)
+
+    def prefetch_urls(self, refs: Iterable[str]) -> int:
+        """Fresh download links for many pieces with a few list calls (100
+        messages a page) instead of one lookup per piece. Pieces of one file
+        are close together in the channel. Returns how many links were found;
+        pieces not found here are looked up one by one by ``get``."""
+        wanted: dict[str, set[int]] = {}
+        for ref in refs:
+            if self._cached_url(ref):
+                continue
+            try:
+                channel, message = self._ref_parts(ref)
+            except StorageError:
+                continue
+            wanted.setdefault(channel, set()).add(int(message))
+        found = 0
+        for channel, ids in wanted.items():
+            after, top = min(ids) - 1, max(ids)
+            pages = 0
+            budget = 3 * (-(-len(ids) // PAGE)) + 2  # give up if the pieces are spread too thin
+            while after < top and pages < budget:
+                pages += 1
+                try:
+                    resp = self._request("GET", f"{API_BASE}/channels/{channel}/messages",
+                                         params={"limit": PAGE, "after": str(after)})
+                except StorageError:
+                    break
+                if resp.status_code != 200:
+                    break
+                page = resp.json()
+                if not page:
+                    break
+                for msg in page:
+                    mid = int(msg["id"])
+                    atts = msg.get("attachments") or []
+                    if mid in ids and atts:
+                        self._remember_url(f"{channel}:{mid}", atts[0]["url"])
+                        found += 1
+                after = max(after, max(int(m["id"]) for m in page))
+                if len(page) < PAGE:
+                    break
+        return found
+
     def get(self, ref: str) -> bytes:
-        atts = self._message(ref).get("attachments") or []
-        if not atts:
-            raise ObjectNotFoundError(ref)
-        # The CDN URL is signed and short-lived; fetched fresh, sent without auth.
+        # The CDN link is signed and short-lived: used while it is valid
+        # (from prefetch_urls or a lookup), sent without the bot token.
+        url = self._cached_url(ref)
+        cached = url is not None
+        if url is None:
+            atts = self._message(ref).get("attachments") or []
+            if not atts:
+                raise ObjectNotFoundError(ref)
+            url = atts[0]["url"]
         try:
-            resp = self._cdn.get(atts[0]["url"])
+            resp = self._cdn.get(url)
         except httpx.TransportError as exc:
             raise TransientStorageError(f"Download failed: {type(exc).__name__}") from exc
+        if cached and resp.status_code in (403, 404, 410):  # the link went stale: ask again
+            self._forget_url(ref)
+            return self.get(ref)
         if resp.status_code == 404:
             raise ObjectNotFoundError(ref)
         if resp.status_code != 200:
@@ -154,6 +255,7 @@ class DiscordStorageAdapter(StorageAdapter):
 
     def delete(self, ref: str) -> None:
         channel, message = self._ref_parts(ref)
+        self._forget_url(ref)
         resp = self._request("DELETE", f"{API_BASE}/channels/{channel}/messages/{message}")
         if resp.status_code not in (200, 204, 404):
             raise StorageError(f"Discord delete failed with {resp.status_code}")
@@ -189,6 +291,20 @@ class DiscordStorageAdapter(StorageAdapter):
     def close(self) -> None:
         self._client.close()
         self._cdn.close()
+
+
+def _url_expiry(url: str) -> float:
+    """Discord CDN links carry ``ex=<hex unix time>``; unknown formats get a
+    short default life."""
+    now = time.time()
+    try:
+        ex = parse_qs(urlparse(url).query).get("ex", [""])[0]
+        when = float(int(ex, 16))
+        if now - 86_400 < when < now + 30 * 86_400:
+            return when
+    except ValueError:
+        pass
+    return now + URL_DEFAULT_LIFE
 
 
 def _retry_after(resp: httpx.Response) -> float:

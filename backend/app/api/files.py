@@ -477,6 +477,12 @@ def build_router(library: Library, max_upload_bytes: int) -> APIRouter:
             return JSONResponse({"detail": f"File failed verification: {exc}"}, status_code=500)
         except StorageError as exc:
             raise HTTPException(502, str(exc)) from None
+        if info.kind in ("video", "audio"):
+            try:
+                rng = parse_range(request.headers.get("range"), reader.size)
+            except RangeNotSatisfiable:
+                rng = None
+            reader.warm(rng[0] if rng else 0)
         return await range_response(reader, info.mime, request)
 
     @router.get("/files/{file_id}/check")
