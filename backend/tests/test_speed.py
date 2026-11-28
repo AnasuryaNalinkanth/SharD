@@ -115,6 +115,17 @@ def test_stale_cached_link_is_refreshed(tmp_path):
     assert adapter.get(ref) == b"hello" * 100  # 404 on the stale link, then a fresh lookup
 
 
+def test_streamed_read_back_hash(tmp_path):
+    import hashlib
+
+    fake, net, adapter = _setup(tmp_path)
+    ref = adapter.put(b"hello" * 100)
+    want = hashlib.sha256(b"hello" * 100).hexdigest()
+    assert adapter.sha256_of(ref) == want
+    adapter._remember_url(ref, "https://cdn.discordapp.com/attachments/1/2/gone.bin")
+    assert adapter.sha256_of(ref) == want  # stale link: looked up again
+
+
 def test_url_expiry_reads_discord_ex_param():
     when = int(time.time()) + 3600
     assert abs(_url_expiry(f"https://cdn.discordapp.com/a/b/c.bin?ex={when:x}&is=1&hm=2") - when) < 1

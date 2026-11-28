@@ -39,6 +39,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from app.core import power
 from app.services.activity import human_size, quoted
 from app.services.chunking import delete_refs, split_file
 from app.services.encryption import FileCipher
@@ -372,24 +373,44 @@ class TransferManager:
     # --- worker --------------------------------------------------------------
 
     def _loop(self) -> None:
-        while True:
-            with self._lock:
-                while not self._queue and not self._stop:
-                    self._kick.wait()
-                if self._stop:
-                    return
-                job = self._jobs.get(self._queue.popleft())
-                if job is None or job.state != "queued":
-                    continue
-                self._current = job.id
-            try:
-                self._run(job)
-            except Exception:  # never let the worker die
-                log.exception("Transfer %s crashed", job.id)
-            finally:
+        moving = False  # told the power module a transfer is running
+        try:
+            while True:
                 with self._lock:
-                    self._current = None
-                    self._cancel.discard(job.id)
+                    idle = not self._queue and not self._stop
+                if idle and moving:  # queue drained: efficiency mode, give memory back
+                    moving = False
+                    power.busy(False)
+                with self._lock:
+                    while not self._queue and not self._stop:
+                        self._kick.wait()
+                    if self._stop:
+                        return
+                if not moving:
+                    moving = True
+                    power.busy(True)
+                self._next_job()
+        finally:
+            if moving:
+                power.busy(False)
+
+    def _next_job(self) -> None:
+        """Run the job at the front of the queue (skipped if it is no longer queued)."""
+        with self._lock:
+            if self._stop or not self._queue:
+                return
+            job = self._jobs.get(self._queue.popleft())
+            if job is None or job.state != "queued":
+                return
+            self._current = job.id
+        try:
+            self._run(job)
+        except Exception:  # never let the worker die
+            log.exception("Transfer %s crashed", job.id)
+        finally:
+            with self._lock:
+                self._current = None
+                self._cancel.discard(job.id)
 
     def _check(self, job: Job) -> None:
         if job.id in self._cancel:

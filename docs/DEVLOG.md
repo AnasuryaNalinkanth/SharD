@@ -1039,3 +1039,75 @@ in the read-back check (message lookup + CDN fetch each). Encryption was
 - Root `SharD.exe` replaced with the 0.3.0 build; `main` pushed and
   published as GitHub release v0.3.0 (asset `SharD.exe`, SHA-256
   `7a01642e932287551f8caf6fc872f303138e7348368949109194cc96cc57a670`).
+
+## 2026-11-28 · Low CPU and RAM in the background
+
+Goal: SharD lives in the tray and starts with Windows, so it should barely
+register. Measured first, then changed what the numbers pointed at.
+
+### Measured (before)
+- 0.3.0 `SharD.exe --tray` (the person's own copy, idle): 245 MB committed,
+  73 MB working set, 7 processes, 0.18% of one core. Same build from source
+  with no window shown: 222 MB, of which the hidden WebView2 browser
+  processes were about 127 MB and pywebview's .NET runtime about 48 MB. The
+  server alone (`--headless`): 46 MB.
+- Backend idle was already event-driven (the sync loop sleeps until the
+  watcher fires or the fallback scan is due, the transfer worker waits on a
+  condition), so CPU was low; memory was the problem. The one recurring cost
+  was the fallback full scan of every synced folder each minute.
+- Transfers (200 MB file, pieces kept on disk so only SharD's own buffers
+  count, 0.25 s per request, Discord's adaptive 4 to 8 parallel): upload peak
+  220 MB, download peak 220 MB.
+
+### Changed
+- **The window is its own process.** `SharD.exe --window` runs only while the
+  window is open; closing it ends the process, so WebView2 and .NET hand back
+  everything. Started with Windows (`--tray`), no window process exists until
+  Open. The onefile child reuses the running copy's unpacked files (no second
+  unpack), gets the URL and token on stdin (not the command line), and closes
+  itself if the main process goes away (update restart, crash). Open while it
+  is open brings it forward; Quit asks it to close (named events, no polling).
+  Its save/zip/open buttons do the dialog in the window and the library work
+  through new token-protected `/api/desktop/*` routes (desktop app only).
+- **Background power mode** (`app/core/power.py`): with the window closed
+  SharD runs at below-normal priority, and in Windows efficiency mode
+  (EcoQoS) whenever no transfer is moving. A transfer turns efficiency mode
+  off so speed is unchanged; when the last one ends, garbage is collected and
+  unused memory is returned to Windows.
+- **Transfer buffers:** the upload window follows the adaptive limit (pieces
+  no longer wait in memory for a slot), the read-back check hashes the piece
+  as it streams from Discord's CDN instead of holding a second copy, and
+  decryption reads the ciphertext through a memoryview instead of copying it.
+- **Folder sync fallback scan** every 15 minutes instead of every minute
+  while the watcher covers every synced folder; back to every minute as
+  soon as some folder can't be watched (network drive, drive unplugged).
+- A non-default `SHARD_DATA_DIR` is its own instance (own show-window event)
+  and leaves the real Start with Windows entry alone.
+
+### Measured (after)
+| | before | after |
+|---|---|---|
+| Tray idle, exe, committed memory | 245 MB (7 processes) | 64 MB (2 processes) |
+| Tray idle, exe, working set | 73 MB | 14 to 34 MB |
+| Tray idle CPU (one core) | 0.18% | 0.05 to 0.13% |
+| Window open, committed | about 250 MB | about 290 MB (same WebView2) |
+| Open from tray to window shown | instant (was preloaded) | about 1.8 s exe, 1.0 s source |
+| Upload peak buffers, 200 MB | 220 MB | 140 MB, same time (2.3 s sim) |
+| Download peak buffers, 200 MB | 220 MB | 162 MB, same time (1.3 s sim) |
+
+Window-open memory is about the same as before; the saving is all the time
+the window is closed, which for a tray app is most of the time. The cost is
+that opening the window now starts WebView2 fresh (about 1 to 2 s).
+
+Not done: lazy imports (the server's 46 MB is FastAPI, pydantic and httpx,
+all needed at start); a memory cap that lowers parallelism (would cost
+speed).
+
+### Tests
+- New `test_low_footprint.py` (9): desktop routes (token, download and zip
+  jobs, errors), window front/close signals, power is a no-op unless the
+  desktop app enables it, transfers report busy/idle, streamed read-back and
+  the adaptive window, and the fallback scan interval. Plus a streamed read-back case in `test_speed.py`.
+- Result: 305 passed, 1 skipped (the 1 GB test).
+- `dist\SharD.exe` rebuilt (31.4 MB) and measured above with a scratch data
+  folder; not released, root `SharD.exe` unchanged.

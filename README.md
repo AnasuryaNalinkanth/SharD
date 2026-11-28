@@ -56,7 +56,8 @@ rebuilds them byte for byte on download. The full build specification is
 - **Folder sync:** pick folders on your PC under **Folder sync** and SharD
   backs them up by itself (new and changed files uploaded, deletions moved to
   the trash) a few seconds after files change, with a full check every
-  minute as a fallback and a catch-up when it opens.
+  15 minutes as a fallback (every minute for folders the watcher can't
+  follow, such as some network drives) and a catch-up when it opens.
 - **Runs in the tray:** closing the window keeps SharD running in the system
   tray (uploads and folder sync carry on). The tray icon has **Open SharD**,
   **Sync now**, **Pause sync**, **Start with Windows** and **Quit SharD**.
@@ -65,6 +66,11 @@ rebuilds them byte for byte on download. The full build specification is
   screen, the Storage settings page or Folder sync, or under Task Manager >
   Startup apps. Opening SharD again shows the running copy. To close it completely (for
   example before replacing `SharD.exe`), use **Quit SharD** in the tray.
+- **Light in the background:** in the tray SharD uses about 65 MB of memory
+  and close to no CPU. Closing the window ends the browser view completely
+  (opening it again takes a second or two), SharD drops to low priority and
+  Windows efficiency mode while nothing is transferring, and memory used by a
+  transfer is handed back when it ends.
 - **Share links:** right-click a file, **Share link**. Anyone with SharD can
   open it under **Sharing**, preview it and add it to their own SharD. Links
   can be revoked any time and end automatically after the days you pick

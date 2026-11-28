@@ -1,8 +1,8 @@
 """SharD's Windows tray icon, "start with Windows" and single-instance helpers.
 
-Closing the window only hides it: the local server, transfers and folder
-sync keep running, and the tray icon (pystray) offers Open, Sync now,
-Pause sync, Start with Windows and Quit. Starting SharD again while it runs
+Closing the window ends the window process (shard_desktop.py): the local
+server, transfers and folder sync keep running, and the tray icon (pystray)
+offers Open, Sync now, Pause sync, Start with Windows and Quit. Starting SharD again while it runs
 in the tray just shows the window of the running copy (a named Windows
 event, no network port involved).
 """
@@ -10,7 +10,9 @@ event, no network port involved).
 from __future__ import annotations
 
 import ctypes
+import hashlib
 import logging
+import os
 import sys
 import threading
 from typing import Callable
@@ -21,6 +23,8 @@ RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_NAME = "SharD"
 APPROVED_KEY = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
 SHOW_EVENT = "Local\\SharD-show-window"
+if os.environ.get("SHARD_DATA_DIR"):  # another data folder is another SharD (tests, a second profile)
+    SHOW_EVENT += "-" + hashlib.sha256(os.path.normcase(os.environ["SHARD_DATA_DIR"]).encode()).hexdigest()[:16]
 ACCENT = (10, 108, 100, 255)
 
 
@@ -90,8 +94,8 @@ def autostart_first_run(data_dir) -> None:
     runs, then never again, so turning it off (in SharD or Task Manager) sticks."""
     from pathlib import Path
 
-    if autostart_command() is None:
-        return
+    if autostart_command() is None or os.environ.get("SHARD_DATA_DIR"):
+        return  # from source, or a second data folder: leave the real entry alone
     marker = Path(data_dir) / "autostart-default-applied"
     if marker.exists():
         return
@@ -117,6 +121,10 @@ def show_running_copy() -> bool:
     h = _k32.OpenEventW(0x0002, False, SHOW_EVENT)  # EVENT_MODIFY_STATE
     if not h:
         return False
+    try:  # this launch is in the foreground: let the running copy's window come forward
+        ctypes.windll.user32.AllowSetForegroundWindow(-1)  # ASFW_ANY
+    except Exception:
+        pass
     _k32.SetEvent(ctypes.c_void_p(h))
     _k32.CloseHandle(ctypes.c_void_p(h))
     return True
@@ -142,6 +150,71 @@ def listen_for_show(on_show: Callable[[], None]) -> None:
                 log.exception("Could not show the window")
 
     threading.Thread(target=wait, name="shard-show", daemon=True).start()
+
+
+# --- the window process --------------------------------------------------------------------
+
+class WindowSignals:
+    """Two named events the main process uses to tell its window process to
+    come to the front or to close. Made here, opened by name in the window."""
+
+    def __init__(self) -> None:
+        tag = f"{os.getpid()}-{id(self):x}"
+        self.front_name = f"Local\\SharD-window-front-{tag}"
+        self.close_name = f"Local\\SharD-window-close-{tag}"
+        self._front = self._close = None
+        if _k32 is not None:
+            _k32.CreateEventW.restype = ctypes.c_void_p
+            self._front = _k32.CreateEventW(None, False, False, self.front_name)  # auto-reset
+            self._close = _k32.CreateEventW(None, True, False, self.close_name)  # stays set
+
+    def front(self, pid: int) -> None:
+        if self._front:
+            try:  # pass on the right to take the foreground (tray click or a second launch)
+                ctypes.windll.user32.AllowSetForegroundWindow(int(pid))
+            except Exception:
+                pass
+            _k32.SetEvent(ctypes.c_void_p(self._front))
+
+    def close(self) -> None:
+        if self._close:
+            _k32.SetEvent(ctypes.c_void_p(self._close))
+
+
+def watch_window_signals(front_name: str, close_name: str, parent_pid: int,
+                         on_front: Callable[[], None], on_gone: Callable[[], None]) -> None:
+    """In the window process: call ``on_front`` when asked to come forward and
+    ``on_gone`` when asked to close or when the main process has ended. One
+    thread, asleep in WaitForMultipleObjects until something happens."""
+    if _k32 is None:
+        return
+    SYNCHRONIZE, EVENT_MODIFY_STATE = 0x00100000, 0x0002
+    _k32.OpenEventW.restype = ctypes.c_void_p
+    _k32.OpenProcess.restype = ctypes.c_void_p
+    front = _k32.OpenEventW(SYNCHRONIZE | EVENT_MODIFY_STATE, False, front_name)
+    close = _k32.OpenEventW(SYNCHRONIZE | EVENT_MODIFY_STATE, False, close_name)
+    parent = _k32.OpenProcess(SYNCHRONIZE, False, int(parent_pid))
+    handles = [h for h in (front, close, parent) if h]
+    if not handles:
+        return
+    arr = (ctypes.c_void_p * len(handles))(*handles)
+
+    def wait() -> None:
+        while True:
+            r = _k32.WaitForMultipleObjects(len(handles), arr, False, 0xFFFFFFFF)
+            if not 0 <= r < len(handles):
+                return
+            which = handles[r]
+            try:
+                if which == front:
+                    on_front()
+                    continue
+                on_gone()  # close asked, or the main process is gone
+            except Exception:
+                log.exception("Window signal failed")
+            return
+
+    threading.Thread(target=wait, name="shard-window-signals", daemon=True).start()
 
 
 # --- tray icon ------------------------------------------------------------------------------

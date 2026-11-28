@@ -1,9 +1,13 @@
 """SharD for Windows: local backend plus an app window.
 
 Starts the FastAPI app on a random 127.0.0.1 port with a fresh access token,
-then opens it in a native window (Edge WebView2 via pywebview). Closing the
-window hides it to the tray (desktop_tray.py): the server, transfers and
-folder sync keep running until Quit SharD in the tray menu. Data lives in %LOCALAPPDATA%\\SharD, outside OneDrive.
+then opens it in a native window (Edge WebView2 via pywebview). The window
+runs in its own small process (``--window``) that exists only while it is
+open: closing it ends that process, so WebView2 and the .NET runtime give
+all their memory back, while the tray (desktop_tray.py) keeps the server,
+transfers and folder sync running until Quit SharD. With the window closed
+SharD runs at low priority and, when idle, in Windows efficiency mode
+(app/core/power.py). Data lives in %LOCALAPPDATA%\\SharD, outside OneDrive.
 
 First launch shows "Sign in with Discord" (official OAuth2, see
 app/core/discord_oauth.py). Discord sends the browser back to
@@ -19,12 +23,16 @@ Tray only:        SharD.exe --tray   (start hidden; what "Start with Windows" ru
 
 from __future__ import annotations
 
+import json
 import os
 import secrets
 import socket
+import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -125,60 +133,62 @@ def build_state(port: int, problem: str = ""):
 
 
 # Kept outside DesktopApi on purpose: pywebview walks every attribute of the
-# js_api object to build its JS bridge, and walking the library object graph
-# hogs the interpreter and stalls the local server.
+# js_api object to build its JS bridge.
 _desktop: dict = {}
 
 
+def _server(method: str, path: str, body: dict | None = None) -> dict:
+    """Call SharD's local server from the window process."""
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(f"{_desktop['base']}{path}", data=data, method=method, headers={
+        "X-SharD-Token": _desktop["token"], "Content-Type": "application/json"})
+    try:  # no timeout: opening a big file in its app first rebuilds a copy of it
+        with urllib.request.urlopen(req) as r:
+            return json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as exc:
+        try:
+            detail = json.loads(exc.read()).get("detail")
+        except Exception:
+            detail = None
+        return {"ok": False, "error": str(detail or f"SharD answered {exc.code}")}
+    except OSError as exc:
+        return {"ok": False, "error": f"SharD isn't answering ({exc})"}
+
+
+def _save_dialog(filename: str) -> Path | None:
+    import webview
+
+    dialog = getattr(getattr(webview, "FileDialog", None), "SAVE", None) or webview.SAVE_DIALOG
+    chosen = _desktop["window"].create_file_dialog(dialog, save_filename=filename)
+    if not chosen:
+        return None
+    return Path(chosen if isinstance(chosen, str) else chosen[0])
+
+
 class DesktopApi:
-    """Methods the page can call through window.pywebview.api. Methods only."""
+    """Methods the page can call through window.pywebview.api. Methods only.
+    Runs in the window process: dialogs here, library work on the server."""
 
     def save_file(self, file_id: str) -> dict:
-        import webview
-
-        library, window = _desktop["state"].library, _desktop["window"]
-        if library is None:
-            return {"ok": False, "error": "Sign in first"}
-        info = library.get(file_id)
-        dialog = getattr(getattr(webview, "FileDialog", None), "SAVE", None) or webview.SAVE_DIALOG
-        chosen = window.create_file_dialog(dialog, save_filename=info.name)
-        if not chosen:
+        info = _server("GET", f"/api/desktop/files/{urllib.parse.quote(str(file_id), safe='')}/name")
+        if not info.get("ok"):
+            return info
+        dest = _save_dialog(info["name"])
+        if dest is None:
             return {"ok": False, "cancelled": True}
-        dest = Path(chosen if isinstance(chosen, str) else chosen[0])
-        try:  # a durable download job: progress, cancel and resume in Transfers
-            job = library.transfers.download(file_id, dest)
-        except Exception as exc:  # report to the UI instead of crashing the bridge
-            return {"ok": False, "error": str(exc)}
-        return {"ok": True, "path": str(dest), "job": job}
+        return _server("POST", "/api/desktop/download", {"file_id": str(file_id), "dest": str(dest)})
 
     def save_zip(self, file_ids: list, folder_ids: list, name: str) -> dict:
         """Save several files and/or folders as one .zip (a durable job)."""
-        import webview
-
-        from app.services.library import clean_filename
-
-        library, window = _desktop["state"].library, _desktop["window"]
-        if library is None:
-            return {"ok": False, "error": "Sign in first"}
-        try:
-            items = library.zip_items([str(f) for f in file_ids], [str(f) for f in folder_ids])
-        except Exception as exc:
-            return {"ok": False, "error": str(exc)}
-        if not items:
-            return {"ok": False, "error": "There is nothing to download in that selection"}
-        filename = clean_filename(str(name or "SharD"))
-        if not filename.lower().endswith(".zip"):
-            filename += ".zip"
-        dialog = getattr(getattr(webview, "FileDialog", None), "SAVE", None) or webview.SAVE_DIALOG
-        chosen = window.create_file_dialog(dialog, save_filename=filename)
-        if not chosen:
+        body = {"file_ids": [str(f) for f in file_ids], "folder_ids": [str(f) for f in folder_ids],
+                "name": str(name or "SharD")}
+        check = _server("POST", "/api/desktop/zip", body)
+        if not check.get("ok"):
+            return check
+        dest = _save_dialog(check["filename"])
+        if dest is None:
             return {"ok": False, "cancelled": True}
-        dest = Path(chosen if isinstance(chosen, str) else chosen[0])
-        try:
-            job = library.transfers.zip(items, dest, dest.name)
-        except Exception as exc:
-            return {"ok": False, "error": str(exc)}
-        return {"ok": True, "path": str(dest), "job": job}
+        return _server("POST", "/api/desktop/zip", {**body, "dest": str(dest)})
 
     def pick_folder(self) -> str | None:
         """Native folder picker (for Folder sync)."""
@@ -191,18 +201,9 @@ class DesktopApi:
         return str(chosen if isinstance(chosen, str) else chosen[0])
 
     def open_in_app(self, file_id: str) -> dict:
-        """Formats the viewer can't play: rebuild a verified copy in the
-        "open" folder of SharD's data folder (deleted after a day) and hand it
-        to the PC's default app for that type. Videos, music and pictures only."""
-        library = _desktop["state"].library
-        if library is None:
-            return {"ok": False, "error": "Sign in first"}
-        try:
-            path = library.copy_for_player(str(file_id), data_dir() / "open")
-            os.startfile(str(path))  # type: ignore[attr-defined]  # Windows only
-        except Exception as exc:
-            return {"ok": False, "error": str(exc)}
-        return {"ok": True, "path": str(path)}
+        """Formats the viewer can't play: the server rebuilds a verified copy
+        and hands it to the PC's default app. Videos, music and pictures only."""
+        return _server("POST", "/api/desktop/open", {"file_id": str(file_id)})
 
     def get_autostart(self) -> bool | None:
         """Is "Start with Windows" on? None when running from source."""
@@ -231,19 +232,113 @@ class DesktopApi:
         return True
 
 
-def attach_log_file() -> None:
+def run_window() -> None:
+    """The ``--window`` process: one SharD window, gone once it is closed.
+    Settings come on stdin, so the access token stays off the command line."""
+    import webview
+
+    from desktop_tray import watch_window_signals
+
+    cfg = json.loads(sys.stdin.readline())
+    _desktop["base"], _desktop["token"] = cfg["base"], cfg["token"]
+    window = _desktop["window"] = webview.create_window(
+        APP_NAME, f"{cfg['base']}/?t={cfg['token']}", js_api=DesktopApi(), width=1200, height=800,
+        min_size=(720, 480), background_color="#11171B",
+    )
+
+    def front() -> None:
+        window.show()
+        window.restore()
+
+    def gone() -> None:  # Quit SharD, or the main process ended (update, crash)
+        threading.Timer(5, lambda: os._exit(0)).start()
+        window.destroy()
+
+    watch_window_signals(cfg["front_event"], cfg["close_event"], int(cfg["parent"]), front, gone)
+    # non-private so the theme preference persists between launches
+    webview.start(private_mode=False, storage_path=cfg["storage"])
+
+
+class WindowHost:
+    """Starts the window process on Open, brings it to the front when it is
+    already open, and closes it on Quit. ``on_closed`` runs when the person
+    closes the window."""
+
+    def __init__(self, base: str, token: str, on_closed) -> None:
+        from desktop_tray import WindowSignals
+
+        self.base, self.token, self.on_closed = base, token, on_closed
+        self.signals = WindowSignals()
+        self._proc: subprocess.Popen | None = None
+        self._lock = threading.Lock()
+        self._closing = False
+
+    @staticmethod
+    def command() -> list[str]:
+        if getattr(sys, "frozen", False):  # a onefile child reuses this run's unpacked files
+            return [sys.executable, "--window"]
+        return [sys.executable, str(Path(__file__).resolve()), "--window"]
+
+    def open(self) -> None:
+        from app.core import power
+
+        with self._lock:
+            if self._closing:
+                return
+            if self._proc is not None and self._proc.poll() is None:
+                self.signals.front(self._proc.pid)
+                return
+            proc = self._proc = subprocess.Popen(self.command(), stdin=subprocess.PIPE, close_fds=True)
+            cfg = {"base": self.base, "token": self.token, "parent": os.getpid(),
+                   "storage": str(data_dir() / "webview"),
+                   "front_event": self.signals.front_name, "close_event": self.signals.close_name}
+            try:
+                proc.stdin.write((json.dumps(cfg) + "\n").encode())
+                proc.stdin.close()
+            except OSError:
+                pass
+        power.set_background(False)
+        threading.Thread(target=self._wait, args=(proc,), name="shard-window", daemon=True).start()
+
+    def _wait(self, proc: subprocess.Popen) -> None:
+        proc.wait()
+        with self._lock:
+            if self._proc is not proc or self._closing:
+                return
+            self._proc = None
+        self.on_closed()
+
+    def close(self, timeout: float = 5.0) -> None:
+        with self._lock:
+            self._closing = True
+            proc = self._proc
+        if proc is None or proc.poll() is not None:
+            return
+        self.signals.close()
+        try:
+            proc.wait(timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
+def attach_log_file(name: str = "shard.log") -> None:
     """A windowed .exe has no console (stdout/stderr are None), which breaks
-    uvicorn's logging. Send output to %LOCALAPPDATA%\\SharD\\logs\\shard.log."""
+    uvicorn's logging. Send output to %LOCALAPPDATA%\\SharD\\logs\\shard.log
+    (window.log for the window process)."""
     if sys.stdout is not None and sys.stderr is not None:
         return
     log_dir = data_dir() / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
-    log = open(log_dir / "shard.log", "a", encoding="utf-8", buffering=1)
+    log = open(log_dir / name, "a", encoding="utf-8", buffering=1)
     sys.stdout = sys.stdout or log
     sys.stderr = sys.stderr or log
 
 
 def main() -> None:
+    if "--window" in sys.argv:
+        attach_log_file("window.log")
+        run_window()
+        return
     attach_log_file()
     windowed = "--browser" not in sys.argv and "--headless" not in sys.argv
     if windowed:
@@ -270,7 +365,8 @@ def main() -> None:
                    "restart SharD to sign in.")
         port = free_port()
     state = build_state(port if not problem else app_port(), problem)
-    app = create_app(None, token, max_upload, frontend_dir(), state=state)
+    app = create_app(None, token, max_upload, frontend_dir(), state=state,
+                     desktop_open_dir=data_dir() / "open" if windowed else None)
 
     config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", access_log=False)
     server = uvicorn.Server(config)
@@ -300,44 +396,34 @@ def main() -> None:
         except KeyboardInterrupt:
             pass
     else:
-        import webview
-
+        from app.core import power
         from desktop_tray import Tray, listen_for_show
 
-        _desktop["state"] = state
-        window = _desktop["window"] = webview.create_window(
-            APP_NAME, url, js_api=DesktopApi(), width=1200, height=800, min_size=(720, 480),
-            background_color="#11171B", hidden="--tray" in sys.argv,
-        )
+        power.enable()
         quitting = threading.Event()
 
-        def show() -> None:
-            window.show()
-            window.restore()
+        def closed() -> None:  # the person closed the window: keep running in the tray
+            if not in_tray:
+                quitting.set()
+                return
+            power.set_background(True)
+            tray.hidden_to_tray()
 
-        def quit_app() -> None:
-            quitting.set()
-            tray.stop()
-            window.destroy()
+        host = WindowHost(base, token, closed)
 
         def current_sync():
             library = state.library
             return library.sync if library is not None else None
 
-        tray = Tray(on_open=show, on_quit=quit_app, sync=current_sync)
+        tray = Tray(on_open=host.open, on_quit=quitting.set, sync=current_sync)
         in_tray = tray.start()
-
-        def on_closing():
-            if quitting.is_set() or not in_tray:
-                return True
-            # hide from another thread: this runs on the UI thread mid-close
-            threading.Thread(target=lambda: (window.hide(), tray.hidden_to_tray()), daemon=True).start()
-            return False  # keep running in the tray
-
-        window.events.closing += on_closing
-        listen_for_show(show)
-        # non-private so the theme preference persists between launches
-        webview.start(private_mode=False, storage_path=str(data_dir() / "webview"))
+        listen_for_show(host.open)
+        if "--tray" in sys.argv and in_tray:
+            power.set_background(True)  # started with Windows: no window until Open
+        else:
+            host.open()
+        quitting.wait()
+        host.close()
         tray.stop()
         if state.library is not None:
             state.library.sync.stop()

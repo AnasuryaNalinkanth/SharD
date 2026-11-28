@@ -16,8 +16,11 @@ like a desktop sync client, one way (PC to SharD).
   changes as they happen and scans that folder once it has been quiet for
   ``DEBOUNCE`` seconds (at most ``MAX_DELAY`` after the first change, so a
   folder that never stops changing still syncs). A full scan of every folder
-  still runs on start and every ``interval`` seconds as a fallback (network
-  drives, a drive plugged back in, anything the watcher missed). Each folder
+  still runs on start and as a fallback (a drive plugged back in, anything
+  the watcher missed): every ``interval`` seconds while some folder can't be
+  watched (some network drives), every ``watched_interval`` (15 minutes) while
+  the watcher covers them all, so an idle SharD doesn't walk big folders
+  every minute. Each folder
   can be paused, all of sync can be paused at once, and **Sync now** scans
   at once.
 
@@ -46,7 +49,8 @@ if TYPE_CHECKING:
 log = logging.getLogger("shard.sync")
 
 SETTLE_SECONDS = 5  # a file changed more recently than this is probably still being written
-SCAN_INTERVAL = 60.0
+SCAN_INTERVAL = 60.0  # fallback full scan while some folder can't be watched
+WATCHED_SCAN_INTERVAL = 900.0  # ... and while the watcher covers every folder
 DEBOUNCE = SETTLE_SECONDS + 1.0  # quiet time after a change before scanning (lets the file settle)
 MAX_DELAY = 30.0  # scan a busy folder at least this soon after its first change
 MAX_EVENTS = 60
@@ -69,6 +73,7 @@ class FolderSync:
         self.library = library
         self.path = Path(root) / "sync.json"
         self.interval = interval
+        self.watched_interval = WATCHED_SCAN_INTERVAL
         self.now = time.time
         self._lock = threading.RLock()
         self._scan_lock = threading.Lock()
@@ -246,15 +251,15 @@ class FolderSync:
         return ready, (min(later) if later else None)
 
     def _loop(self) -> None:
-        next_full = 0.0
+        next_full = last_full = 0.0
         while not self._stop.is_set():
             try:
                 if self._full_now or time.monotonic() >= next_full:
                     self._full_now = False
                     with self._lock:
                         self._dirty.clear()
+                    last_full = time.monotonic()
                     self.scan_all()
-                    next_full = time.monotonic() + self.interval
                 else:
                     for sid in self.due(time.monotonic())[0]:
                         with self._lock:
@@ -265,10 +270,20 @@ class FolderSync:
                 self._refresh_watches()
             except Exception:  # never let the loop die
                 log.exception("Folder sync scan failed")
+            # a folder the watcher lost (drive unplugged) brings the next full scan closer
+            next_full = last_full + self._full_scan_every()
             soon = self.due(float("-inf"))[1]  # peek only: nothing is due at -inf
             wake_at = next_full if soon is None else min(next_full, soon)
             self._wake.wait(max(0.05, wake_at - time.monotonic()))
             self._wake.clear()
+
+    def _full_scan_every(self) -> float:
+        """Seconds to the next fallback scan: rarely while every active folder is watched."""
+        with self._lock:
+            active = [] if self.paused_all else [s for s, f in self._data["folders"].items() if not f["paused"]]
+        if self._observer is not None and all(s in self._watches for s in active):
+            return max(self.interval, self.watched_interval)
+        return self.interval
 
     # --- file watcher ----------------------------------------------------------------
 

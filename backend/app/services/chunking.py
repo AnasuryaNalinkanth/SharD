@@ -1,6 +1,6 @@
 """Split a file into bounded binary chunks and store them via an adapter.
 
-Only one chunk is held in memory at a time. Bytes are split as-is, with no
+Only a few chunks are held in memory at a time (one more than are being sent). Bytes are split as-is, with no
 knowledge of the file format.
 """
 
@@ -16,7 +16,7 @@ from app.services.integrity import ChunkCorruptError, sha256_bytes
 from app.services.manifest import ENCRYPTION_AES_GCM, ChunkEntry, Manifest
 from app.services.retry import NO_RETRY, RetryPolicy, call_with_retries
 from app.storage.base import ObjectTooLargeError, StorageAdapter, StorageError
-from app.storage.ratelimit import slot_of, workers_for
+from app.storage.ratelimit import limit_of, slot_of, workers_for
 
 
 def _done(fn, *args) -> Future:
@@ -83,8 +83,13 @@ def split_file(
     offset = 0
     workers = workers_for(adapter)
     # Pieces in flight: read/hash/encrypt of the next piece happens here while
-    # earlier ones are being sent, so memory stays at about (workers + 1) pieces.
-    window = workers + 1
+    # earlier ones are being sent. The window follows the adapter's current
+    # limit (not its maximum), so pieces don't sit in memory waiting for a
+    # slot: memory stays at about (pieces moving now + 1) pieces.
+    window = lambda: limit_of(adapter) + 1  # noqa: E731
+    # Read-back check without holding a second copy of the piece, when the
+    # adapter can hash a stored object as it streams in.
+    stream_digest = getattr(adapter, "sha256_of", None)
     pending: dict[int, Future] = {}
     stored: dict[int, ChunkEntry] = {}  # finished but not yet in order
 
@@ -95,8 +100,11 @@ def split_file(
         try:
             if verify_after_store:
                 with slot_of(adapter):
-                    back = call_with_retries(lambda: adapter.get(ref), retry)
-                if sha256_bytes(back) != blob_digest:
+                    if callable(stream_digest):
+                        back_digest = call_with_retries(lambda: stream_digest(ref), retry)
+                    else:
+                        back_digest = sha256_bytes(call_with_retries(lambda: adapter.get(ref), retry))
+                if back_digest != blob_digest:
                     raise ChunkCorruptError(f"Chunk {seq} failed read-back check")
         except BaseException:
             delete_refs(adapter, [ref])
@@ -143,8 +151,8 @@ def split_file(
                 offset += len(data)
                 del data, blob
                 seq += 1
-                commit(block=len(pending) >= window)
-                while len(pending) >= window:
+                commit(block=len(pending) >= window())
+                while len(pending) >= window():
                     wait([pending[min(pending)]], return_when=FIRST_COMPLETED)
                     commit(block=False)
             commit(block=True)

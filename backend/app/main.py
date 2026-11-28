@@ -44,6 +44,7 @@ def create_app(
     config_path: Path | None = None,
     state: AppState | None = None,
     updater=None,
+    desktop_open_dir: Path | None = None,
 ) -> FastAPI:
     """With ``state`` (the desktop app), routes act on whoever is signed in
     with Discord; without it (tests), on the given ``library``."""
@@ -91,6 +92,11 @@ def create_app(
         app.include_router(build_settings_router(library, state.config_path))
     elif config_path is not None:
         app.include_router(build_settings_router(library, config_path))
+
+    if desktop_open_dir is not None:  # the desktop window's save/open buttons
+        from app.api.desktop import build_desktop_router
+
+        app.include_router(build_desktop_router(library, desktop_open_dir))
 
     if frontend_dir is not None and (frontend_dir / "index.html").is_file():
         app.mount("/assets", StaticFiles(directory=frontend_dir / "assets"), name="assets")

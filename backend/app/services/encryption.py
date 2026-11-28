@@ -176,7 +176,8 @@ class FileCipher:
         if len(blob) < OVERHEAD:
             raise ChunkCorruptError(f"Chunk {sequence} is too short to be valid")
         try:
-            return self._aead.decrypt(blob[:NONCE_BYTES], blob[NONCE_BYTES:], self._aad(sequence))
+            view = memoryview(blob)  # no copy of the (up to 20 MB) ciphertext
+            return self._aead.decrypt(view[:NONCE_BYTES], view[NONCE_BYTES:], self._aad(sequence))
         except InvalidTag:
             raise ChunkCorruptError(
                 f"Chunk {sequence} failed authentication (corrupted, swapped or tampered)"

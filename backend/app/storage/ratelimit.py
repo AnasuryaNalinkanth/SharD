@@ -121,3 +121,9 @@ def slot_of(adapter):
 def workers_for(adapter) -> int:
     par = getattr(adapter, "parallel", None)
     return par.high if par is not None else 1
+
+
+def limit_of(adapter) -> int:
+    """How many pieces may move at once right now (the adaptive limit)."""
+    par = getattr(adapter, "parallel", None)
+    return max(1, par.limit) if par is not None else 1

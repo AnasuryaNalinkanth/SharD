@@ -15,6 +15,7 @@ per second globally, plus per-route limits signalled with 429 responses.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import threading
 import time
@@ -252,6 +253,36 @@ class DiscordStorageAdapter(StorageAdapter):
         if resp.status_code != 200:
             raise TransientStorageError(f"Discord CDN returned {resp.status_code}")
         return resp.content
+
+    def sha256_of(self, ref: str) -> str:
+        """SHA-256 of a stored piece, hashed as it streams in (the upload
+        read-back check), so the piece is never held in memory twice."""
+        url = self._cached_url(ref)
+        cached = url is not None
+        if url is None:
+            atts = self._message(ref).get("attachments") or []
+            if not atts:
+                raise ObjectNotFoundError(ref)
+            url = atts[0]["url"]
+        h = hashlib.sha256()
+        try:
+            with self._cdn.stream("GET", url) as resp:
+                if cached and resp.status_code in (403, 404, 410):  # the link went stale: ask again
+                    stale = True
+                else:
+                    stale = False
+                    if resp.status_code == 404:
+                        raise ObjectNotFoundError(ref)
+                    if resp.status_code != 200:
+                        raise TransientStorageError(f"Discord CDN returned {resp.status_code}")
+                    for block in resp.iter_bytes(1024 * 1024):
+                        h.update(block)
+        except httpx.TransportError as exc:
+            raise TransientStorageError(f"Download failed: {type(exc).__name__}") from exc
+        if stale:
+            self._forget_url(ref)
+            return self.sha256_of(ref)
+        return h.hexdigest()
 
     def delete(self, ref: str) -> None:
         channel, message = self._ref_parts(ref)
