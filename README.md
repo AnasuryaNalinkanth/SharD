@@ -66,7 +66,7 @@ rebuilds them byte for byte on download. The full build specification is
   screen, the Storage settings page or Folder sync, or under Task Manager >
   Startup apps. Opening SharD again shows the running copy. To close it completely (for
   example before replacing `SharD.exe`), use **Quit SharD** in the tray.
-- **Light in the background:** in the tray SharD uses about 65 MB of memory
+- **Light in the background (0.3.1):** in the tray SharD uses about 65 MB of memory
   and close to no CPU. Closing the window ends the browser view completely
   (opening it again takes a second or two), SharD drops to low priority and
   Windows efficiency mode while nothing is transferring, and memory used by a

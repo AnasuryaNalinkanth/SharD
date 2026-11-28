@@ -107,6 +107,11 @@ In priority order. Details and test results in DEVLOG.
    transfers (parallel pieces, rate-limit pacing, batched download links,
    speed and time left), and a UI refresh.
 
+9. **0.3.1 (2026-11-28):** light in the background: the window is its own
+   process that only exists while open (tray idle 245 MB to 64 MB), low
+   priority and Windows efficiency mode while closed, smaller transfer
+   buffers, folder sync fallback scan every 15 minutes while watched.
+
 Not in this round: database, Android, iOS.
 
 ## Later
