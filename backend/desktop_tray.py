@@ -19,6 +19,7 @@ log = logging.getLogger("shard.tray")
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_NAME = "SharD"
+APPROVED_KEY = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
 SHOW_EVENT = "Local\\SharD-show-window"
 ACCENT = (63, 74, 232, 255)
 
@@ -32,6 +33,19 @@ def autostart_command() -> str | None:
     return f'"{sys.executable}" --tray'
 
 
+def _disabled_in_task_manager() -> bool:
+    """Task Manager's Startup apps tab (and Settings > Apps > Startup) keep the
+    Run value but mark it off here: first byte even = enabled, odd = disabled."""
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, APPROVED_KEY) as k:
+            value, _ = winreg.QueryValueEx(k, RUN_NAME)
+    except OSError:
+        return False
+    return bool(value) and bool(value[0] & 1)
+
+
 def get_autostart() -> bool | None:
     cmd = autostart_command()
     if cmd is None:
@@ -43,7 +57,7 @@ def get_autostart() -> bool | None:
             value, _ = winreg.QueryValueEx(k, RUN_NAME)
     except OSError:
         return False
-    return str(value).strip().lower() == cmd.lower()
+    return str(value).strip().lower() == cmd.lower() and not _disabled_in_task_manager()
 
 
 def set_autostart(on: bool) -> bool | None:
@@ -60,7 +74,33 @@ def set_autostart(on: bool) -> bool | None:
                 winreg.DeleteValue(k, RUN_NAME)
             except FileNotFoundError:
                 pass
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, APPROVED_KEY) as k:
+        if on:  # also clear a "Disabled" set earlier in Task Manager
+            winreg.SetValueEx(k, RUN_NAME, 0, winreg.REG_BINARY, b"\x02" + b"\x00" * 11)
+        else:
+            try:
+                winreg.DeleteValue(k, RUN_NAME)
+            except FileNotFoundError:
+                pass
     return get_autostart()
+
+
+def autostart_first_run(data_dir) -> None:
+    """Start with Windows is on by default: turn it on the first time the .exe
+    runs, then never again, so turning it off (in SharD or Task Manager) sticks."""
+    from pathlib import Path
+
+    if autostart_command() is None:
+        return
+    marker = Path(data_dir) / "autostart-default-applied"
+    if marker.exists():
+        return
+    try:
+        set_autostart(True)
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text("1", encoding="utf-8")
+    except OSError as exc:
+        log.warning("Could not turn on Start with Windows: %s", exc)
 
 
 # --- single instance ----------------------------------------------------------------------
@@ -149,7 +189,10 @@ class Tray:
                 s.kick()
 
         def toggle_autostart(*_):
-            set_autostart(not get_autostart())
+            try:
+                set_autostart(not get_autostart())
+            except OSError as exc:
+                log.warning("Could not change Start with Windows: %s", exc)
 
         items = [
             item("Open SharD", lambda *_: self.on_open(), default=True),

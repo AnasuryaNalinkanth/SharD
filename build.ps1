@@ -22,12 +22,15 @@ try {
 $work = Join-Path $root 'build'
 $icon = Join-Path $work 'shard.ico'
 & $py (Join-Path $root 'backend\packaging\make_icon.py') $icon
+$version = Join-Path $work 'version.txt'
+& $py (Join-Path $root 'backend\packaging\make_version.py') $version
 
 Push-Location (Join-Path $root 'backend')
 try {
     & $py -m PyInstaller --noconfirm --clean --onefile --windowed `
         --name SharD `
         --icon $icon `
+        --version-file $version `
         --add-data "$(Join-Path $root 'frontend\dist');frontend_dist" `
         --collect-submodules uvicorn `
         --collect-submodules watchdog `

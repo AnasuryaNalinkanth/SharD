@@ -895,3 +895,21 @@ encrypted file-list backup in #shard-index follows all of it.
   `SharD.exe` while it runs (the in-app updater already handles this).
 - A watcher can't see changes on some network shares; those rely on the
   60 s scan.
+
+### Follow-up: Start with Windows on by default
+- The first time the .exe runs (no `autostart-default-applied` marker in the
+  data folder) it turns Start with Windows on; after that SharD never turns
+  it back on by itself, so switching it off sticks.
+- New shared checkbox (`frontend/src/components/Autostart.tsx`) on the
+  sign-in screen, the Storage settings page and Folder sync. It waits for
+  the `pywebviewready` event, since the bridge can arrive after the sign-in
+  screen renders.
+- Task Manager: disabling SharD under Startup apps writes an odd first byte
+  to `HKCU\...\Explorer\StartupApproved\Run\SharD`; SharD reads that,
+  so its checkbox shows off. Turning it on in SharD writes the enabled flag
+  back. The exe now carries version info (`packaging/make_version.py`,
+  `--version-file`), so Task Manager lists it as "SharD" with publisher
+  "SharD".
+- `tests/test_desktop_tray.py` (3, using a test value name so the real entry
+  is untouched): from source has no autostart; on/off and Task Manager
+  disable; default on only once. 270 passed, 1 skipped.

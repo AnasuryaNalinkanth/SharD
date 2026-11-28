@@ -248,6 +248,9 @@ def main() -> None:
         if show_running_copy():  # already running (maybe in the tray): show that window instead
             print(f"{APP_NAME} is already running; showed its window", flush=True)
             return
+        from desktop_tray import autostart_first_run
+
+        autostart_first_run(data_dir())  # Start with Windows is on unless turned off
     from app.services.updates import remove_old_exe
 
     remove_old_exe()  # left behind by the last update

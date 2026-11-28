@@ -1,6 +1,7 @@
 import { CircleAlert, FolderPlus, FolderSync, LoaderCircle, Pause, Play, RefreshCw, X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { api, type SyncedFolder } from '../api'
+import { AutostartToggle } from './Autostart'
 
 const btn = 'inline-flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1 text-sm hover:bg-surface-2 disabled:opacity-50'
 
@@ -29,12 +30,7 @@ export function SyncView({
   const [path, setPath] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
   const [allPaused, setAllPaused] = useState(false)
-  const [autostart, setAutostart] = useState<boolean | null>(null)
   const desktop = !!window.pywebview?.api?.pick_folder
-
-  useEffect(() => {
-    void window.pywebview?.api?.get_autostart?.().then(setAutostart)
-  }, [])
 
   const load = useCallback(async () => {
     try {
@@ -85,16 +81,7 @@ export function SyncView({
           uploaded, changed files become a new version, and files you delete on the PC go to the SharD trash. It only
           copies one way: changes made in SharD don't touch the folder on your PC.
         </p>
-        {autostart !== null && (
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={autostart}
-              onChange={(e) => void window.pywebview?.api?.set_autostart?.(e.target.checked).then(setAutostart)}
-            />
-            Start SharD with Windows (in the tray), so folders stay backed up
-          </label>
-        )}
+        <AutostartToggle />
         {allPaused && (
           <p role="status" className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2 text-sm">
             <Pause size={14} aria-hidden /> All folder sync is paused.

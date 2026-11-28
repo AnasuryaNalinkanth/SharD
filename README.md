@@ -49,7 +49,10 @@ rebuilds them byte for byte on download. The full build specification is
 - **Runs in the tray:** closing the window keeps SharD running in the system
   tray (uploads and folder sync carry on). The tray icon has **Open SharD**,
   **Sync now**, **Pause sync**, **Start with Windows** and **Quit SharD**.
-  Opening SharD again shows the running copy. To close it completely (for
+  **Start with Windows** is on by default (SharD opens quietly in the tray
+  when you sign in to Windows); turn it off with the checkbox on the sign-in
+  screen, the Storage settings page or Folder sync, or under Task Manager >
+  Startup apps. Opening SharD again shows the running copy. To close it completely (for
   example before replacing `SharD.exe`), use **Quit SharD** in the tray.
 - **Share links:** right-click a file, **Share link**. Anyone with SharD can
   open it under **Sharing**, preview it and add it to their own SharD. Links

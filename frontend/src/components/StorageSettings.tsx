@@ -1,6 +1,7 @@
 import { CircleCheck, Copy, ExternalLink, HardDrive, KeyRound, LoaderCircle, Lock, RefreshCw } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { api, type BotInfo, type StorageSettings as Current } from '../api'
+import { AutostartToggle } from './Autostart'
 
 const PORTAL = 'https://discord.com/developers/applications'
 
@@ -131,6 +132,8 @@ export function StorageSettings({
           Switching only affects new uploads. Files you already stored keep working where they are.
         </p>
       </section>
+
+      <AutostartToggle className={card} />
 
       <section className={card}>
         <p className="flex items-center gap-2 text-sm">

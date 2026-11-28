@@ -1,6 +1,7 @@
 import { Copy, ExternalLink, LoaderCircle, ShieldCheck } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, type AuthState, type DiscordUser } from '../api'
+import { AutostartToggle } from './Autostart'
 
 const PORTAL = 'https://discord.com/developers/applications'
 const primary =
@@ -172,6 +173,8 @@ function SignInScreen({ auth, onAuth }: { auth: AuthState; onAuth: (a: AuthState
             </button>
           )}
         </div>
+
+        {!setup && !auth.problem && <AutostartToggle className="mt-5" />}
 
         {error && (
           <p role="alert" className="mt-4 text-sm text-danger">
