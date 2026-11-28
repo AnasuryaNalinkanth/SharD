@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-ACCENT = (63, 74, 232, 255)
+ACCENT = (10, 108, 100, 255)  # lagoon, as in the app
 
 
 def draw(size: int) -> Image.Image:

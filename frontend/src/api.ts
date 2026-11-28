@@ -160,6 +160,58 @@ export interface Job {
   cancelling: boolean
   created_at: number
   dest: string | null
+  /** bytes per second over the last 20 s, while running */
+  speed?: number | null
+  /** seconds left at that speed */
+  eta?: number | null
+}
+
+export type ActivityCategory = 'account' | 'files' | 'sharing' | 'sync' | 'security' | 'app'
+
+export interface ActivityEntry {
+  id: string
+  /** unix seconds */
+  at: number
+  type: string
+  category: ActivityCategory
+  text: string
+  details: Record<string, unknown>
+}
+
+export interface ActivityPage {
+  entries: ActivityEntry[]
+  total: number
+  more: boolean
+  unreadable: number
+  categories: ActivityCategory[]
+}
+
+export interface KeyStatus {
+  available: boolean
+  state: 'unavailable' | 'idle' | 'pending' | 'running' | 'failed' | 'interrupted'
+  phase?: string | null
+  label?: string
+  full?: boolean
+  done?: number
+  total?: number
+  error?: string | null
+  key_id?: string
+  new_key_id?: string | null
+  last?: { finished_at: number; key_id: string; full: boolean } | null
+  backup_connected?: boolean
+}
+
+export const security = {
+  activity: (p: { category?: string; since?: string; until?: string; q?: string; before?: number; limit?: number }) => {
+    const u = new URLSearchParams()
+    for (const [k, v] of Object.entries(p)) if (v !== undefined && v !== '') u.set(k, String(v))
+    return request<ActivityPage>(`/api/activity?${u}`)
+  },
+  keyStatus: () => request<KeyStatus>('/api/security/key'),
+  newKey: () => post<{ recovery_key: string; key_id: string }>('/api/security/key/new'),
+  discardKey: () => send<void>('DELETE', '/api/security/key/new'),
+  changeKey: (confirm: string, full: boolean) => post<KeyStatus>('/api/security/key/change', { confirm, full }),
+  resumeKeyChange: () => post<KeyStatus>('/api/security/key/resume'),
 }
 
 export interface CheckResult {

@@ -8,9 +8,9 @@
     <title>SharD</title>
     <script>
       try {
+        // "light" or "dark" if chosen in SharD; otherwise follow Windows
         var t = localStorage.getItem('shard-theme');
-        if (!t) t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
-        document.documentElement.dataset.theme = t;
+        if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
       } catch (e) {}
     </script>
   </head>

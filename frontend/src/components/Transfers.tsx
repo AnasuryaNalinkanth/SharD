@@ -1,4 +1,4 @@
-import { CircleAlert, CircleCheck, CircleSlash, LoaderCircle, RotateCw, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, CircleAlert, CircleCheck, CircleSlash, LoaderCircle, RotateCw, X } from 'lucide-react'
 import { formatBytes, type Job } from '../api'
 
 /** A file still being handed from the window to SharD (before it becomes a Job). */
@@ -22,8 +22,18 @@ interface Row {
   kind: 'upload' | 'download' | 'zip'
   state: RowState
   label: string
+  speed?: number | null
+  eta?: number | null
   onCancel?: () => void
   onRetry?: () => void
+}
+
+/** "45 s left", "12 min left", "1 h 20 min left" */
+function timeLeft(secs: number): string {
+  if (secs < 60) return `${Math.max(1, Math.round(secs))} s left`
+  const m = Math.round(secs / 60)
+  if (m < 60) return `${m} min left`
+  return `${Math.floor(m / 60)} h ${m % 60} min left`
 }
 
 const ACTIVE: RowState[] = ['queued', 'receiving', 'running', 'retrying']
@@ -34,13 +44,13 @@ function jobLabel(j: Job): string {
     case 'queued':
       return j.done_chunks ? `Waiting to continue (${j.done_chunks} of ${j.total_chunks} pieces done)` : 'Waiting'
     case 'running':
-      return `${j.kind === 'upload' ? 'Storing' : j.kind === 'zip' ? 'Zipping' : 'Downloading'} · piece ${Math.min(j.done_chunks + 1, j.total_chunks)} of ${j.total_chunks}`
+      return `${j.kind === 'upload' ? 'Uploading to Discord' : j.kind === 'zip' ? 'Zipping' : 'Downloading'} · ${j.done_chunks} of ${j.total_chunks} pieces`
     case 'retrying': {
       const secs = j.retry_at ? Math.max(0, Math.ceil(j.retry_at - Date.now() / 1000)) : 0
       return `Connection problem, retrying in ${secs}s (try ${j.attempt + 1}) · ${j.error ?? ''}`
     }
     case 'done':
-      return j.kind === 'upload' ? 'Available' : `Saved to ${j.dest ?? 'disk'}`
+      return j.kind === 'upload' ? 'Uploaded and checked' : `Saved to ${j.dest ?? 'disk'}`
     case 'failed':
       return j.error ?? 'Failed'
     case 'cancelled':
@@ -80,6 +90,8 @@ export function TransferList({
       kind: j.kind,
       state: j.state,
       label: jobLabel(j),
+      speed: j.speed,
+      eta: j.eta,
       onCancel: ACTIVE.includes(j.state) && !j.cancelling ? () => onCancelJob(j.id) : undefined,
       onRetry: j.state === 'failed' ? () => onRetryJob(j.id) : undefined,
     })),
@@ -88,7 +100,7 @@ export function TransferList({
   for (const r of rows) if (r.state === 'failed' && !r.onCancel && jobs.some((j) => j.id === r.key)) r.onCancel = () => onCancelJob(r.key)
 
   if (rows.length === 0) {
-    return <p className="py-16 text-center text-sm text-fg-2">No transfers yet. Uploads and saved copies appear here.</p>
+    return <p className="py-16 text-center text-fg-2">No transfers yet. Uploads and downloads appear here while they run.</p>
   }
   const finished =
     rows.some((r) => r.state === 'done' || r.state === 'cancelled') || uploads.some((u) => u.state === 'failed')
@@ -101,31 +113,36 @@ export function TransferList({
           </button>
         </div>
       )}
-      <ul className="divide-y divide-line rounded-xl border border-line bg-surface">
+      <ul className="divide-y divide-line border-y border-line">
         {rows.map((r) => {
           const pct = r.size ? Math.min(100, Math.round((r.done / r.size) * 100)) : 100
           const active = ACTIVE.includes(r.state)
           const showBar = r.state === 'receiving' || r.state === 'running' || r.state === 'retrying' || (r.state === 'queued' && r.done > 0)
           return (
-            <li key={r.key} className="flex items-center gap-3 px-4 py-3">
+            <li key={r.key} className="flex items-center gap-3 px-1 py-3">
               <span className="shrink-0">
                 {r.state === 'done' && <CircleCheck size={18} className="text-success" aria-hidden />}
                 {(r.state === 'failed' || r.state === 'retrying') && (
                   <CircleAlert size={18} className={r.state === 'failed' ? 'text-danger' : 'text-warning'} aria-hidden />
                 )}
                 {r.state === 'cancelled' && <CircleSlash size={18} className="text-fg-2" aria-hidden />}
-                {(r.state === 'queued' || r.state === 'receiving' || r.state === 'running') && (
-                  <LoaderCircle size={18} className="animate-spin text-accent" aria-hidden />
-                )}
+                {(r.state === 'receiving' || r.state === 'running') &&
+                  (r.kind === 'upload' ? <ArrowUp size={18} className="text-accent" aria-hidden /> : <ArrowDown size={18} className="text-accent" aria-hidden />)}
+                {r.state === 'queued' && <LoaderCircle size={18} className="text-fg-2" aria-hidden />}
               </span>
               <div className="min-w-0 flex-1">
                 <div className="flex items-baseline gap-2">
-                  <span className="truncate text-sm">{r.name}</span>
-                  <span className="shrink-0 text-xs text-fg-2">
-                    {r.kind !== 'upload' ? 'Save · ' : ''}
+                  <span className="truncate font-medium">{r.name}</span>
+                  <span className="num shrink-0 text-xs text-fg-2">
                     {active && r.done > 0 ? `${formatBytes(r.done)} of ` : ''}
                     {formatBytes(r.size)}
                   </span>
+                  {r.state === 'running' && r.speed ? (
+                    <span className="num ml-auto shrink-0 text-xs" aria-label={`${formatBytes(r.speed)} per second, ${timeLeft(r.eta ?? 0)}`}>
+                      {formatBytes(r.speed)}/s
+                      {r.eta != null && <span className="text-fg-2"> · {timeLeft(r.eta)}</span>}
+                    </span>
+                  ) : null}
                 </div>
                 <div className={`truncate text-xs ${r.state === 'failed' ? 'text-danger' : 'text-fg-2'}`} title={r.label}>
                   {r.label}

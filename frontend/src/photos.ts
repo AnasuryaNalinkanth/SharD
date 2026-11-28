@@ -11,6 +11,8 @@ function monthId(iso: string) {
 export interface Month {
   id: string
   label: string
+  /** the month alone, e.g. "November" */
+  name: string
   year: number
   files: FileInfo[]
 }
@@ -24,7 +26,13 @@ export function byMonth(files: FileInfo[]): Month[] {
     let m = out[out.length - 1]
     if (!m || m.id !== id) {
       const d = new Date(photoDate(f))
-      m = { id, label: d.toLocaleDateString(undefined, { year: 'numeric', month: 'long' }), year: d.getFullYear(), files: [] }
+      m = {
+        id,
+        label: d.toLocaleDateString(undefined, { year: 'numeric', month: 'long' }),
+        name: d.toLocaleDateString(undefined, { month: 'long' }),
+        year: d.getFullYear(),
+        files: [],
+      }
       out.push(m)
     }
     m.files.push(f)

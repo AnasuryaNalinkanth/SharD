@@ -19,16 +19,16 @@ from app.core.discord_oauth import OAuthError
 
 PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><title>SharD</title>
 <meta name="referrer" content="no-referrer">
-<style>body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#0D0D12;color:#F4F4F5;
-font-family:'Segoe UI',system-ui,sans-serif}}div{{background:#18181F;padding:32px 40px;border-radius:12px;
-max-width:420px;text-align:center}}h1{{font-size:20px;margin:0 0 8px}}p{{color:#9494A3;margin:0}}
+<style>body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#11171B;color:#E7EDEF;
+font-family:'Segoe UI',system-ui,sans-serif}}div{{background:#172025;padding:32px 40px;border-radius:12px;
+max-width:420px;text-align:center}}h1{{font-size:20px;margin:0 0 8px}}p{{color:#93A4AC;margin:0}}
 b{{color:{color}}}</style></head><body><div><h1><b>{title}</b></h1><p>{body}</p></div></body></html>"""
 
 
 def _page(title: str, body: str, ok: bool) -> HTMLResponse:
     return HTMLResponse(
         PAGE.format(title=html.escape(title), body=html.escape(body),
-                    color="#3CCF91" if ok else "#F2626B"),
+                    color="#6FCABD" if ok else "#F08378"),
         status_code=200 if ok else 400,
         headers={"Cache-Control": "no-store"},
     )

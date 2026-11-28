@@ -1,42 +1,90 @@
 @import 'tailwindcss';
-@import '@fontsource-variable/inter';
+/* Bundled with the app (no CDN): SharD works offline. Plex Sans for the
+   interface, Plex Mono for what people compare character by character:
+   sizes, speeds, dates in the timeline, recovery keys. */
+@import '@fontsource-variable/ibm-plex-sans/wght.css';
+@import '@fontsource/ibm-plex-mono/400.css';
+@import '@fontsource/ibm-plex-mono/500.css';
 
-/* SharD design tokens (spec section 14). Components use these, never raw hex. */
-:root,
-[data-theme='dark'] {
-  --accent: #3f4ae8;
-  --accent-hover: #5560f0;
-  --accent-soft: rgb(63 74 232 / 0.18);
-  --on-accent: #ffffff;
-  --bg: #0d0d12;
-  --surface: #18181f;
-  --surface-2: #22222b;
-  --border: #2c2c37;
-  --text: #f4f4f5;
-  --text-2: #9494a3;
-  --danger: #f2626b;
-  --success: #3ccf91;
-  --warning: #e8b04a;
-  --overlay: rgb(5 5 8 / 0.82);
+/*
+ * SharD tokens. Six named colours, each with a light and a dark value:
+ *   paper   the page and quiet surfaces (cool grey, never cream)
+ *   ink     text and the strongest lines
+ *   stone   secondary text, hairlines, raised surfaces
+ *   lagoon  the one accent: selection, progress, primary actions, "done"
+ *   brick   destructive and failed
+ *   amber   waiting, retrying, stars
+ * Components use the semantic names below (bg, surface, line, fg, accent...),
+ * never raw hex.
+ */
+:root {
+  --paper: #f2f4f5;
+  --paper-raised: #ffffff;
+  --stone: #e6eaec;
+  --stone-line: #d3dadd;
+  --stone-text: #52616a;
+  --ink: #10181c;
+  --lagoon: #0a6c64;
+  --lagoon-deep: #075750;
+  --lagoon-wash: rgb(10 108 100 / 0.1);
+  --on-lagoon: #ffffff;
+  --brick: #b2362e;
+  --amber: #8a5800;
+  --scrim: rgb(16 24 28 / 0.72);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --paper: #11171b;
+    --paper-raised: #172025;
+    --stone: #1f2a30;
+    --stone-line: #2b3840;
+    --stone-text: #93a4ac;
+    --ink: #e7edef;
+    --lagoon: #6fcabd;
+    --lagoon-deep: #8fd8cd;
+    --lagoon-wash: rgb(111 202 189 / 0.14);
+    --on-lagoon: #06221f;
+    --brick: #f08378;
+    --amber: #e3b45a;
+    --scrim: rgb(5 8 10 / 0.84);
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme='dark'] {
+  --paper: #11171b;
+  --paper-raised: #172025;
+  --stone: #1f2a30;
+  --stone-line: #2b3840;
+  --stone-text: #93a4ac;
+  --ink: #e7edef;
+  --lagoon: #6fcabd;
+  --lagoon-deep: #8fd8cd;
+  --lagoon-wash: rgb(111 202 189 / 0.14);
+  --on-lagoon: #06221f;
+  --brick: #f08378;
+  --amber: #e3b45a;
+  --scrim: rgb(5 8 10 / 0.84);
   color-scheme: dark;
 }
 
-[data-theme='light'] {
-  --accent: #3f4ae8;
-  --accent-hover: #3039c9;
-  --accent-soft: rgb(63 74 232 / 0.1);
-  --on-accent: #ffffff;
-  --bg: #f7f8fc;
-  --surface: #ffffff;
-  --surface-2: #eef0f7;
-  --border: #dfe2ec;
-  --text: #0d0d12;
-  --text-2: #656575;
-  --danger: #c9303b;
-  --success: #12804f;
-  --warning: #9a6200;
-  --overlay: rgb(13 13 18 / 0.72);
-  color-scheme: light;
+:root {
+  /* semantic names used by components (and the Tailwind classes below) */
+  --accent: var(--lagoon);
+  --accent-hover: var(--lagoon-deep);
+  --accent-soft: var(--lagoon-wash);
+  --on-accent: var(--on-lagoon);
+  --bg: var(--paper);
+  --surface: var(--paper-raised);
+  --surface-2: var(--stone);
+  --border: var(--stone-line);
+  --text: var(--ink);
+  --text-2: var(--stone-text);
+  --danger: var(--brick);
+  --success: var(--lagoon);
+  --warning: var(--amber);
+  --overlay: var(--scrim);
 }
 
 @theme inline {
@@ -54,7 +102,26 @@
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-overlay: var(--overlay);
-  --font-sans: 'Inter Variable', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+  --font-sans: 'IBM Plex Sans Variable', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
+
+  /* type scale (1.2 steps from 14px), plus one display size for the Photos timeline */
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1.1rem;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.3rem;
+  --text-base: 1rem;
+  --text-base--line-height: 1.5rem;
+  --text-lg: 1.2rem;
+  --text-lg--line-height: 1.6rem;
+  --text-xl: 1.44rem;
+  --text-xl--line-height: 1.9rem;
+  --text-display: 2.75rem;
+  --text-display--line-height: 1;
+
+  --radius-lg: 0.4rem;
+  --radius-xl: 0.55rem;
+  --radius-2xl: 0.8rem;
 }
 
 html,
@@ -68,7 +135,9 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-sans);
+  font-size: 0.875rem;
   -webkit-font-smoothing: antialiased;
+  font-feature-settings: 'ss02'; /* Plex: the simpler 'g' */
 }
 
 :focus-visible {
@@ -76,11 +145,36 @@ body {
   outline-offset: 2px;
 }
 
+/* a numbers-only column (sizes, speeds) lines up */
+.num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+/* the browser skips laying out what is off screen (long Photos timelines) */
+.offscreen-skip {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 900px;
+}
+
+@keyframes shard-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+.skeleton {
+  background: var(--surface-2);
+  animation: shard-pulse 1.4s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

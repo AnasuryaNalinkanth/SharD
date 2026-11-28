@@ -21,7 +21,7 @@ RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_NAME = "SharD"
 APPROVED_KEY = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
 SHOW_EVENT = "Local\\SharD-show-window"
-ACCENT = (63, 74, 232, 255)
+ACCENT = (10, 108, 100, 255)
 
 
 # --- start with Windows (HKCU Run key; no admin rights needed) ------------------------

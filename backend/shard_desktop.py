@@ -307,7 +307,7 @@ def main() -> None:
         _desktop["state"] = state
         window = _desktop["window"] = webview.create_window(
             APP_NAME, url, js_api=DesktopApi(), width=1200, height=800, min_size=(720, 480),
-            background_color="#0D0D12", hidden="--tray" in sys.argv,
+            background_color="#11171B", hidden="--tray" in sys.argv,
         )
         quitting = threading.Event()
 

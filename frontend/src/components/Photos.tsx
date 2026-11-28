@@ -63,9 +63,9 @@ export function Scrubber({ months, scrollRef }: { months: Month[]; scrollRef: Re
       onPointerLeave={() => !dragging.current && setHover(null)}
       className="absolute bottom-4 right-4 top-4 z-10 w-10 cursor-ns-resize select-none touch-none"
     >
-      <div className="absolute bottom-0 right-3 top-0 w-px bg-line" aria-hidden />
+      <div className="absolute bottom-0 right-3 top-0 w-0.5 rounded-full bg-line" aria-hidden />
       {years.map((y) => (
-        <span key={y.year} className="absolute right-4 -translate-y-1/2 text-[10px] text-fg-2" style={{ top: `${y.start * 100}%` }}>
+        <span key={y.year} className="num absolute right-4 -translate-y-1/2 text-[11px] text-fg-2" style={{ top: `${y.start * 100}%` }}>
           {y.year}
         </span>
       ))}
@@ -74,7 +74,7 @@ export function Scrubber({ months, scrollRef }: { months: Month[]; scrollRef: Re
       ))}
       {hover && (
         <span
-          className="pointer-events-none absolute right-8 -translate-y-1/2 whitespace-nowrap rounded-md bg-surface px-2 py-1 text-xs shadow-lg ring-1 ring-line"
+          className="pointer-events-none absolute right-8 -translate-y-1/2 whitespace-nowrap rounded-md bg-fg px-2 py-1 text-xs font-medium text-bg"
           style={{ top: hover.y }}
         >
           {hover.label}
@@ -84,15 +84,26 @@ export function Scrubber({ months, scrollRef }: { months: Month[]; scrollRef: Re
   )
 }
 
-/** Photos grouped by month, with the scrubber. */
+/**
+ * Photos grouped by month: the one loud place in SharD. Big month names
+ * that stay pinned while their pictures scroll by, the year in mono beside
+ * them, pictures edge to edge. Months off screen aren't laid out.
+ */
 export function Timeline({ months, grid }: { months: Month[]; grid: (files: FileInfo[]) => ReactNode }) {
+  const thisYear = new Date().getFullYear()
   return (
-    <div className={months.length > 1 ? 'pr-10' : ''}>
-      {months.map((m) => (
-        <div key={m.id} id={`month-${m.id}`} className="mb-8">
-          <h2 className="mb-3 text-sm font-medium text-fg-2">{m.label}</h2>
+    <div className={months.length > 1 ? 'pr-12' : ''}>
+      {months.map((m, i) => (
+        <section key={m.id} id={`month-${m.id}`} aria-label={m.label} className={i > 2 ? 'offscreen-skip mb-12' : 'mb-12'}>
+          <h2 className="sticky -top-6 z-[2] -mx-6 mb-4 flex items-baseline gap-3 bg-bg px-6 pb-3 pt-6">
+            <span className="text-display font-semibold tracking-[-0.03em]">{m.name}</span>
+            <span className={`num text-xl ${m.year === thisYear ? 'text-fg-2' : 'text-accent'}`}>{m.year}</span>
+            <span className="num ml-auto self-end text-xs text-fg-2">
+              {m.files.length} {m.files.length === 1 ? 'item' : 'items'}
+            </span>
+          </h2>
           {grid(m.files)}
-        </div>
+        </section>
       ))}
     </div>
   )

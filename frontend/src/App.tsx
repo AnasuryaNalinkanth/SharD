@@ -20,9 +20,11 @@ import {
   List,
   LogOut,
   RefreshCw,
+  Monitor,
   Moon,
   Search,
   Settings,
+  ShieldCheck,
   Sun,
   Trash2,
   Upload,
@@ -43,10 +45,14 @@ import { StorageSettings } from './components/StorageSettings'
 import { TransferList, type LocalUpload } from './components/Transfers'
 import { BotBanner, UpdateBanner, checkBot } from './components/Updates'
 import { Viewer } from './components/Viewer'
+import { ActivityView } from './components/Activity'
+import { SecurityView } from './components/Security'
 import { FOLDER_MENU, TRASH_MENU, fileMenu, type MenuAction } from './menus'
 import { makeThumbnail, thumbSourceFor } from './previews'
 
-type View = 'drive' | 'recent' | 'starred' | 'photos' | 'sharing' | 'sync' | 'trash' | 'transfers' | 'settings'
+type View = 'drive' | 'recent' | 'starred' | 'photos' | 'sharing' | 'sync' | 'trash' | 'transfers' | 'security' | 'settings'
+type SecurityTab = 'activity' | 'key'
+type Theme = 'system' | 'light' | 'dark'
 
 /** Something a menu or dialog acts on. */
 type Target = { file: FileInfo; folder?: undefined } | { folder: FolderInfo; file?: undefined }
@@ -97,14 +103,27 @@ function sinceDays(days: string): string | undefined {
 const selectCls =
   'rounded-lg border border-line bg-surface px-2 py-1.5 text-sm text-fg outline-none focus:border-accent'
 
+/** Follows Windows (light or dark) unless the person picks one; the choice is remembered. */
 function useTheme() {
-  const [theme, setTheme] = useState(() => document.documentElement.dataset.theme ?? 'dark')
+  const [theme, setTheme] = useState<Theme>(() => {
+    const t = localStorage.getItem('shard-theme')
+    return t === 'light' || t === 'dark' ? t : 'system'
+  })
   useEffect(() => {
-    document.documentElement.dataset.theme = theme
-    localStorage.setItem('shard-theme', theme)
+    const root = document.documentElement
+    if (theme === 'system') {
+      delete root.dataset.theme
+      localStorage.removeItem('shard-theme')
+    } else {
+      root.dataset.theme = theme
+      localStorage.setItem('shard-theme', theme)
+    }
   }, [theme])
-  return [theme, () => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))] as const
+  const next: Record<Theme, Theme> = { system: 'light', light: 'dark', dark: 'system' }
+  return [theme, () => setTheme((t) => next[t])] as const
 }
+
+const THEME_LABEL: Record<Theme, string> = { system: 'Windows theme', light: 'Light theme', dark: 'Dark theme' }
 
 /** A place items can be dropped on to move them there (breadcrumb, Drive). */
 function DropButton({
@@ -124,6 +143,7 @@ function DropButton({
 export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut: () => void }) {
   const [theme, toggleTheme] = useTheme()
   const [view, setView] = useState<View>('drive')
+  const [securityTab, setSecurityTab] = useState<SecurityTab>('activity')
   const [files, setFiles] = useState<FileInfo[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [query, setQuery] = useState('')
@@ -388,6 +408,29 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     [notify, trackJob],
   )
 
+  /** Change files on screen at once (star, rename, move), then ask SharD; put them back if it says no. */
+  const optimistic = useCallback(
+    async (ids: string[], change: (f: FileInfo) => FileInfo, request: () => Promise<unknown>, done?: string) => {
+      const hit = new Set(ids)
+      const apply = <T extends FileInfo>(list: T[]) => list.map((f) => (hit.has(f.id) ? (change(f) as T) : f))
+      const before = { files, results, recents }
+      setFiles((cur) => cur && apply(cur))
+      setResults((cur) => cur && apply(cur))
+      setRecents((cur) => apply(cur))
+      try {
+        await request()
+        if (done) notify(done)
+      } catch (e) {
+        setFiles(before.files)
+        setResults(before.results)
+        setRecents(before.recents)
+        notify((e as Error).message, true)
+      }
+      void refresh()
+    },
+    [files, results, recents, notify, refresh],
+  )
+
   const run = useCallback(
     async (fn: () => Promise<unknown>, done?: string) => {
       try {
@@ -414,7 +457,8 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     }
     if (action === 'save' && f) await save(f)
     if (action === 'save' && d) await saveZip([], [d.id], d.name)
-    if (action === 'star' && f) await run(() => api.star(f.id, !f.starred), f.starred ? 'Star removed' : `Starred "${name}"`)
+    if (action === 'star' && f)
+      await optimistic([f.id], (x) => ({ ...x, starred: !f.starred }), () => api.star(f.id, !f.starred), f.starred ? 'Star removed' : `Starred ${name}`)
     if (action === 'versions' && f) setVersionsFor(f)
     if (action === 'share') shareItems(name, f ? [f.id] : [], d ? [d.id] : [])
     if (action === 'rename' || action === 'move') setDialog({ kind: action, target: t })
@@ -486,6 +530,17 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
   const bulk = useCallback(
     async (action: BulkAction, keys: Iterable<string>, folderId = '', done?: string) => {
       const { fileIds, folderIds } = split(keys)
+      // star, unstar and move show at once; the list is reloaded after
+      const change =
+        action === 'star' || action === 'unstar'
+          ? (f: FileInfo) => ({ ...f, starred: action === 'star' })
+          : action === 'move'
+            ? (f: FileInfo) => ({ ...f, folder_id: folderId })
+            : null
+      if (change) {
+        const hit = new Set(fileIds)
+        setFiles((cur) => cur && cur.map((f) => (hit.has(f.id) ? change(f) : f)))
+      }
       try {
         const r = await api.bulk(action, fileIds, folderIds, folderId)
         if (r.failed.length) notify(`${r.done} done, ${r.failed.length} failed: ${r.failed[0].error}`, true)
@@ -632,12 +687,13 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     if (d.kind === 'move-many') return moveItems(d.keys, dest)
     const { file, folder } = d.target
     if (d.kind === 'rename')
-      return run(() => (file ? api.updateFile(file.id, { name: value }) : api.updateFolder(folder!.id, { name: value })))
+      return file
+        ? optimistic([file.id], (x) => ({ ...x, name: value }), () => api.updateFile(file.id, { name: value }))
+        : run(() => api.updateFolder(folder!.id, { name: value }))
     const destName = dest ? byId.get(dest)?.name : 'Drive'
-    return run(
-      () => (file ? api.updateFile(file.id, { folder_id: dest }) : api.updateFolder(folder!.id, { parent: dest })),
-      `Moved to ${destName}`,
-    )
+    return file
+      ? optimistic([file.id], (x) => ({ ...x, folder_id: dest }), () => api.updateFile(file.id, { folder_id: dest }), `Moved to ${destName}`)
+      : run(() => api.updateFolder(folder!.id, { parent: dest }), `Moved to ${destName}`)
   }
 
   // a folder can't move into itself or anything inside it
@@ -693,10 +749,11 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     { id: 'sync', label: 'Folder sync', Icon: FolderSync },
     { id: 'trash', label: 'Trash', Icon: Trash2 },
     { id: 'transfers', label: 'Transfers', Icon: ArrowUpDown, badge: activeTransfers },
+    { id: 'security', label: 'Security', Icon: ShieldCheck },
     { id: 'settings', label: 'Storage', Icon: Settings },
   ]
 
-  const title = { drive: 'Drive', recent: 'Recent', starred: 'Starred', photos: 'Photos', sharing: 'Sharing', sync: 'Folder sync', trash: 'Trash', transfers: 'Transfers', settings: 'Storage' }[view]
+  const title = { drive: 'Drive', recent: 'Recent', starred: 'Starred', photos: 'Photos', sharing: 'Sharing', sync: 'Folder sync', trash: 'Trash', transfers: 'Transfers', security: 'Security', settings: 'Storage' }[view]
 
   const barBtn = 'flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm hover:bg-surface-2'
   const layoutToggle = (
@@ -730,10 +787,10 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
         addUploads(e.dataTransfer.files)
       }}
     >
-      <aside className="flex w-56 shrink-0 flex-col border-r border-line bg-surface p-3 max-md:w-16">
+      <aside className="flex w-56 shrink-0 flex-col border-r border-line p-3 max-md:w-16">
         <div className="mb-6 flex items-center gap-2.5 px-2 pt-1">
-          <img src="/favicon.svg" alt="" className="size-7" />
-          <span className="text-lg font-semibold tracking-tight max-md:hidden">SharD</span>
+          <img src="/favicon.svg" alt="" className="size-6" />
+          <span className="text-lg font-semibold tracking-[-0.02em] max-md:hidden">SharD</span>
         </div>
         <nav aria-label="Main" className="space-y-0.5">
           {nav.map(({ id, label, Icon, badge }) => (
@@ -745,14 +802,16 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
                 setView(id)
               }}
               aria-current={view === id ? 'page' : undefined}
-              className={`flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-sm ${
-                view === id ? 'bg-accent-soft font-medium text-accent' : 'text-fg-2 hover:bg-surface-2 hover:text-fg'
+              className={`relative flex w-full items-center gap-3 rounded-md px-2.5 py-[7px] ${
+                view === id
+                  ? 'font-medium text-fg before:absolute before:inset-y-1.5 before:-left-3 before:w-[3px] before:rounded-r before:bg-accent'
+                  : 'text-fg-2 hover:bg-surface-2 hover:text-fg'
               }`}
             >
-              <Icon size={18} strokeWidth={1.8} aria-hidden />
+              <Icon size={18} strokeWidth={1.7} aria-hidden className={view === id ? 'text-accent' : ''} />
               <span className="flex-1 text-left max-md:hidden">{label}</span>
               {!!badge && (
-                <span className="rounded-full bg-accent px-1.5 text-xs text-on-accent max-md:hidden">{badge}</span>
+                <span className="num rounded-full bg-accent px-1.5 text-xs text-on-accent max-md:hidden">{badge}</span>
               )}
             </DropButton>
           ))}
@@ -768,9 +827,9 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
           </div>
           <div className="flex items-center gap-2 border-t border-line pt-3">
             {user.avatar_url ? (
-              <img src={user.avatar_url} alt="" className="size-7 rounded-full" referrerPolicy="no-referrer" />
+              <img src={user.avatar_url} alt="" className="size-7 shrink-0 rounded-full" referrerPolicy="no-referrer" />
             ) : (
-              <span className="flex size-7 items-center justify-center rounded-full bg-accent-soft text-xs font-medium text-accent">
+              <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-accent-soft text-xs font-medium text-accent">
                 {user.display_name.slice(0, 1).toUpperCase()}
               </span>
             )}
@@ -789,17 +848,18 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
           </div>
           <button
             onClick={toggleTheme}
-            aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
-            className="flex items-center gap-2 rounded-lg p-1.5 text-sm text-fg-2 hover:bg-surface-2 hover:text-fg"
+            aria-label={`${THEME_LABEL[theme]}. Change theme`}
+            title="Change theme"
+            className="flex items-center gap-2 rounded-lg p-1.5 text-fg-2 hover:bg-surface-2 hover:text-fg"
           >
-            {theme === 'dark' ? <Sun size={18} aria-hidden /> : <Moon size={18} aria-hidden />}
-            <span className="max-md:hidden">{theme === 'dark' ? 'Light' : 'Dark'} theme</span>
+            {theme === 'system' ? <Monitor size={18} aria-hidden /> : theme === 'light' ? <Sun size={18} aria-hidden /> : <Moon size={18} aria-hidden />}
+            <span className="text-left max-md:hidden">{THEME_LABEL[theme]}</span>
           </button>
           <button
             onClick={() => void checkForUpdates()}
             disabled={checkingUpdate}
             aria-label="Check for updates"
-            className="flex items-center gap-2 rounded-lg p-1.5 text-sm text-fg-2 hover:bg-surface-2 hover:text-fg disabled:opacity-60"
+            className="flex items-center gap-2 rounded-lg p-1.5 text-fg-2 hover:bg-surface-2 hover:text-fg disabled:opacity-60"
           >
             <RefreshCw size={18} className={checkingUpdate ? 'animate-spin' : ''} aria-hidden />
             <span className="max-md:hidden">Check for updates</span>
@@ -873,10 +933,30 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
                   )}
                 </>
               )}
-              {layoutToggle}
+              {view === 'drive' ? layoutToggle : <span className="ml-auto" />}
             </>
           )}
           {(view === 'recent' || view === 'starred') && layoutToggle}
+          {view === 'security' && (
+            <div role="tablist" aria-label="Security" className="flex gap-1">
+              {(
+                [
+                  ['activity', 'Activity'],
+                  ['key', 'Encryption key'],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  role="tab"
+                  aria-selected={securityTab === id}
+                  onClick={() => setSecurityTab(id)}
+                  className={`rounded-full px-3 py-1 ${securityTab === id ? 'bg-accent-soft font-medium text-accent' : 'text-fg-2 hover:bg-surface-2 hover:text-fg'}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
           {view === 'photos' && (
             <div role="tablist" aria-label="Photos" className="order-last flex w-full gap-1">
               {PHOTO_TABS.map((t) => (
@@ -914,7 +994,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
           )}
           <button
             onClick={() => inputRef.current?.click()}
-            className={`flex items-center gap-2 rounded-lg bg-accent px-3.5 py-1.5 text-sm font-medium text-on-accent hover:bg-accent-hover ${view === 'transfers' || view === 'settings' || view === 'sharing' || view === 'sync' ? 'ml-auto' : ''}`}
+            className={`flex items-center gap-2 rounded-lg bg-accent px-3.5 py-1.5 text-sm font-medium text-on-accent hover:bg-accent-hover ${view === 'transfers' || view === 'settings' || view === 'sharing' || view === 'sync' || view === 'security' ? 'ml-auto' : ''}`}
           >
             <Upload size={16} aria-hidden /> Upload
           </button>
@@ -1014,7 +1094,9 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
 
         <div className="relative flex min-h-0 flex-1 flex-col">
         <section ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto p-6">
-          {view === 'sharing' ? (
+          {view === 'security' ? (
+            securityTab === 'activity' ? <ActivityView /> : <SecurityView notify={notify} />
+          ) : view === 'sharing' ? (
             <SharingView notify={notify} onSaved={trackJob} />
           ) : view === 'sync' ? (
             <SyncView
@@ -1051,7 +1133,14 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
               </button>
             </div>
           ) : files === null ? (
-            <p role="status" className="py-16 text-center text-sm text-fg-2">Loading…</p>
+            <div role="status" aria-label="Loading your files" className="grid grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-3">
+              {Array.from({ length: 12 }, (_, i) => (
+                <div key={i} aria-hidden>
+                  <div className="skeleton aspect-square rounded-lg" />
+                  <div className="skeleton mt-2 h-3 w-2/3 rounded" />
+                </div>
+              ))}
+            </div>
           ) : view === 'photos' && photoTab === 'albums' && !openAlbum ? (
             albums === null ? (
               <p role="status" className="py-16 text-center text-sm text-fg-2">Loading…</p>
@@ -1095,7 +1184,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
                   This album is empty. In Library, select photos and choose Add to album.
                 </p>
               ) : (
-                <FileGrid files={visible} layout="grid" onOpen={openFile} onMenu={(file, x, y) => setMenu({ target: { file }, x, y })} selected={selected} onSelect={onSelect} />
+                <FileGrid files={visible} layout="grid" mosaic onOpen={openFile} onMenu={(file, x, y) => setMenu({ target: { file }, x, y })} selected={selected} onSelect={onSelect} />
               )}
             </>
           ) : view === 'photos' && photoTab === 'duplicates' ? (
@@ -1152,7 +1241,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
             <Timeline
               months={months}
               grid={(group) => (
-                <FileGrid files={group} layout="grid" onOpen={openFile} onMenu={(file, x, y) => setMenu({ target: { file }, x, y })} selected={selected} onSelect={onSelect} />
+                <FileGrid files={group} layout="grid" mosaic onOpen={openFile} onMenu={(file, x, y) => setMenu({ target: { file }, x, y })} selected={selected} onSelect={onSelect} />
               )}
             />
           ) : (
