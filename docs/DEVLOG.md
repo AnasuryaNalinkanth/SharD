@@ -913,3 +913,9 @@ encrypted file-list backup in #shard-index follows all of it.
 - `tests/test_desktop_tray.py` (3, using a test value name so the real entry
   is untouched): from source has no autostart; on/off and Task Manager
   disable; default on only once. 270 passed, 1 skipped.
+
+## 2026-11-28: release v0.2.2
+
+- Version 0.2.2 adds tray mode, live folder sync and Start with Windows.
+  `main` fast-forwarded to the work branch; root `SharD.exe` published as
+  GitHub release v0.2.2.
