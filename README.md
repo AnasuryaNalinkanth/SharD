@@ -36,6 +36,17 @@ rebuilds them byte for byte on download. The full build specification is
   bulk download, move, star and trash; drag items onto a folder to move them;
   download a folder or a selection as a .zip; **Starred** and **Recent**
   views; a storage meter (sidebar and Storage page).
+- **Activity log (0.3.0):** Security > Activity shows sign-ins, uploads,
+  downloads, deletions, share links, folder sync and key changes by day,
+  encrypted on the PC and backed up with the file list.
+- **Change encryption key (0.3.0):** Security > Encryption key re-locks
+  every file's key under a new master key and retires the old recovery key;
+  an optional full re-encrypt uploads everything again. See
+  `docs/RECOVERY.md`.
+- **Faster transfers (0.3.0):** several pieces at once, Discord rate limits
+  followed from its headers, full-size pieces, batched download links; live
+  speed and time left in Transfers. `python -m tools.bench_transfers` in
+  `backend` times it over a simulated connection.
 - **Version history:** uploading a file with the same name into the same
   folder keeps the old copy (last 10). Right-click, **Version history** to
   open, download, restore or delete older versions.

@@ -256,3 +256,9 @@ Built on top of the webhook links (details in DEVLOG):
   "stricter" property of named shares (a forwarded link is useless) without
   inviting anyone's bot or a separate channel per contact. Live folders
   remain a later step.
+- **Key change (0.3.0):** because the SharD ID comes from the master key,
+  changing the encryption key gives the user a new SharD ID. One-person links
+  sent to the old ID can no longer be opened; contacts need the new ID.
+  Links the user made are unaffected (each has its own link key). Share link
+  create, revoke and expiry, and opening a link someone sent, are written to
+  the activity log; a recipient opening your link is not observable.

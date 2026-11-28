@@ -102,6 +102,11 @@ In priority order. Details and test results in DEVLOG.
    folder sync reacts to file changes through a watcher (debounced), with the
    periodic scan kept as a fallback; a second launch shows the running copy.
 
+8. **0.3.0 (built 2026-11-28):** activity log (Security > Activity),
+   Change encryption key (re-wrap or full re-encrypt, crash-safe), faster
+   transfers (parallel pieces, rate-limit pacing, batched download links,
+   speed and time left), and a UI refresh.
+
 Not in this round: database, Android, iOS.
 
 ## Later

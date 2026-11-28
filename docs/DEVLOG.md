@@ -919,3 +919,117 @@ encrypted file-list backup in #shard-index follows all of it.
 - Version 0.2.2 adds tray mode, live folder sync and Start with Windows.
   `main` fast-forwarded to the work branch; root `SharD.exe` published as
   GitHub release v0.2.2.
+
+## 2026-11-28 · SharD 0.3.0: activity log, key change, faster transfers, UI refresh
+
+Version bumped to 0.3.0 in the code. Not tagged or released.
+
+### Activity log
+- `services/activity.py`: security-relevant events recorded as they happen:
+  sign-in/out, bot connect/reconnect, upload, download (and .zip), trash,
+  restore, delete, empty trash, share link create/revoke/expire, opening a
+  link someone sent, saving from a link, folder sync start/stop/pause,
+  recovery key shown/added, file list restored, key change, app updated
+  (noticed at startup when the version changed). Folder sync's own uploads
+  aren't logged one by one (the Sync page lists them). SharD can't observe a
+  recipient opening one of your links, so that isn't logged.
+- Stored in `users\<id>\activity\` as one line per entry, each sealed with
+  the master key (AES-256-GCM, same scheme as the index backup, own
+  associated data `shard:activity:v1`). Append-only; two files of 2,500
+  entries rotate, so the last 5,000 are kept. Unreadable lines (a key the PC
+  doesn't have) are skipped and counted.
+- Backed up as one more table entry in #shard-index (`"kind": "activity"`),
+  batched 30 s after the last change; restore merges every copy by entry id.
+- `GET /api/activity` with `type`, `category`, `since`/`until`
+  (YYYY-MM-DD, local), `q`, `limit`, `before` (paging).
+- UI: Security > Activity, a timeline grouped by day with filter chips, a
+  date range and search.
+
+### Change encryption key
+- `services/rekey.py` + `api/security.py`. Make a new key (its recovery key
+  is shown once), confirm by typing its last 4 characters, then: re-wrap
+  every file's content key under the new master key (written to a temp
+  file and verified first), swap manifests one by one (only if unchanged
+  meanwhile), switch the primary key, re-seal the activity log, upload every
+  #shard-index entry again under the new key, delete entries still sealed
+  with an old key, then delete the old key files. Unfinished upload jobs are
+  re-wrapped too; transfers pause during the change.
+- Journaled in `keys\change\journal.json`; resumes at startup and after a
+  failure ("Try again"). Old keys and old wrapped keys are kept until the
+  new backup is confirmed uploaded.
+- Optional full re-encrypt: new content key per file, every piece uploaded
+  again (read-back checked), checkpoint per piece, old pieces deleted after
+  the new manifest is saved.
+- The SharD ID is derived from the master key, so it changes; documented in
+  RECOVERY.md and SHARING_PLAN.md.
+
+### Faster transfers
+Profiled first with `tools/bench_transfers.py`: the real adapter, engine and
+encryption over a simulated connection (`tests/sim_network.py`: 120 ms per
+request, 6 MB/s per upload connection, 25 MB/s total up, 12 MB/s per
+download, 60 MB/s total down, Discord-style limit of 5 messages per 5 s per
+channel). These are assumptions about a home connection, not measurements
+of Discord. 100 MB random file:
+
+| | Before | After |
+|---|---|---|
+| Upload | 29.1 s (3.4 MB/s) | 9.9 s (10.1 MB/s) |
+| Download | 11.0 s (9.1 MB/s) | 3.8 s (26.3 MB/s) |
+| API requests | 30 | 6 |
+
+Before, the time was all network, one piece at a time: 18.0 s sending, 10.8 s
+in the read-back check (message lookup + CDN fetch each). Encryption was
+0.07 s. Changes:
+- Pieces are one full attachment (20 MiB minus the 28 encryption bytes,
+  was 10 MB), so half the requests. Older files keep their piece size.
+- Up to 4 pieces move at once (adaptive 1-8: halves on a 429, grows after
+  clean requests), while the next piece is hashed and encrypted; memory
+  stays at about workers + 1 pieces. Checkpoints stay in order, so resume
+  and cancel work as before; pieces sent but not checkpointed are deleted on
+  failure.
+- Rate limits: per-route buckets from `X-RateLimit-Remaining` /
+  `Reset-After`, 429 `retry_after` (and `global`) respected, instead of
+  sleeping after the fact.
+- One keep-alive connection pool shared by all threads.
+- The read-back check uses the link Discord returns with the upload.
+- Downloads: pieces fetched in parallel and written at their offsets; links
+  for many pieces come from one list call per 100 messages and are refreshed
+  when stale (403/404). The partial file is still the checkpoint.
+- Video/audio: the piece played, the next two and the last piece are
+  fetched ahead; the piece cache is 160 MB.
+- Transfers report speed (20 s average) and time left.
+
+### UI refresh
+- Tokens: six named colours (paper, ink, stone, lagoon, brick, amber) with
+  light and dark values; follows Windows unless the person picks a theme.
+- Type: IBM Plex Sans (interface) and IBM Plex Mono (sizes, speeds, years,
+  recovery keys), bundled with fontsource. Inter removed.
+- Photos timeline is the loud part: large pinned month names with the year
+  in mono, pictures edge to edge. The rest is flatter and quieter.
+- Long grids and lists render only the rows near the screen past 150 items;
+  off-screen months skip layout; thumbnails decode lazily; skeletons only
+  while the file list first loads; star, rename and move update at once and
+  roll back on error.
+- Before/after screenshots in `screenshots/ui-refresh/` (from
+  `tools/demo_server.py`, a made-up local library).
+
+### Tests
+- New: `test_activity.py` (8), `test_key_change.py` (8), `test_speed.py` (7),
+  plus activity cases in sharing and folder sync. Existing tests adjusted
+  where behaviour changed (activity entry in #shard-index counts, pieces
+  written at offsets, read-ahead count, default piece size).
+- Result: 295 passed, 1 skipped (the 1 GB test), 0 failed.
+
+### Known limitations
+- Speed numbers are from the simulated network; real Discord numbers depend
+  on the connection and Discord's current limits.
+- Bigger pieces mean the first frame of a video waits for up to 20 MB.
+- Keyboard focus in a windowed list can move past the drawn rows.
+- A key change makes the old SharD ID stop working for "only this person"
+  links sent to it.
+
+### 0.3.0 build
+- `build.ps1` rebuilt `dist\SharD.exe` (31.4 MB, file version 0.3.0). Smoke
+  test: started headless on a spare port with a temporary data folder; the
+  app page answered 200. Not tagged or published; the root `SharD.exe` is
+  still 0.2.2.

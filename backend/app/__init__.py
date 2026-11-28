@@ -1,3 +1,3 @@
 """SharD Core: backend storage and integrity engine."""
 
-__version__ = "0.2.2"  # must match the GitHub release tag (v0.2.2) for update checks
+__version__ = "0.3.0"  # must match the GitHub release tag (v0.3.0) for update checks
