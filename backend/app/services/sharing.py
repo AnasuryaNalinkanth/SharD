@@ -51,6 +51,7 @@ from pathlib import Path
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from app.services.activity import quoted, short_date
 from app.services.chunk_io import cipher_for, read_chunk
 from app.services.encryption import KEY_BYTES, NONCE_BYTES, FileCipher
 from app.services.integrity import is_sha256_hex
@@ -377,7 +378,17 @@ class Sharing:
             shares = self._shares()
             shares[share_id] = rec
             _write_json(self.shares_path, shares)
+        how = {"password": " with a password", "person": f" with {recipient or 'one person'} only",
+               "plain": " as a link"}[protection]
+        self._record("share_created", f"Shared {quoted(title)}{how}, expires {short_date(rec['expires_at'])}",
+                     share_id=share_id, protection=protection, files=rec["file_ids"][:50],
+                     expires_at=rec["expires_at"])
         return self._public_share(share_id, rec)
+
+    def _record(self, type_: str, text: str, **details) -> None:
+        record = getattr(self.library, "record", None)
+        if callable(record):
+            record(type_, text, **details)
 
     # --- SharD ID and contacts ------------------------------------------------
 
@@ -436,7 +447,7 @@ class Sharing:
             shares["_channels_to_delete"] = sorted(left)
             _write_json(self.shares_path, shares)
 
-    def revoke(self, share_id: str) -> None:
+    def revoke(self, share_id: str, expired: bool = False) -> None:
         """Delete the webhook (the link stops working everywhere), then the
         channel with the pieces. If Discord can't be reached, nothing changes
         and the error is shown, so a link never looks revoked when it isn't."""
@@ -455,6 +466,11 @@ class Sharing:
             shares.pop(share_id, None)
             _write_json(self.shares_path, shares)
         self._remember_channel(rec["channel_id"])
+        if expired:
+            self._record("share_expired", f"The link to {quoted(rec['name'])} expired and was turned off",
+                         share_id=share_id)
+        else:
+            self._record("share_revoked", f"Turned off the link to {quoted(rec['name'])}", share_id=share_id)
         self._delete_leftover_channels()
 
     def _delete_leftover_channels(self) -> None:
@@ -487,7 +503,7 @@ class Sharing:
             if sid.startswith("_") or rec.get("expires_at", 0) > now:
                 continue
             try:
-                self.revoke(sid)
+                self.revoke(sid, expired=True)
                 revoked += 1
             except Exception as exc:  # tried again next sweep
                 log.warning("Could not revoke expired link %s: %s", sid, exc)
@@ -573,8 +589,13 @@ class Sharing:
                 "files": files, "protection": protection,
                 "expires_at": float(bundle["expires_at"]), "opened_at": rec.get("opened_at", self.now()),
             })
+            first = "opened_logged" not in rec
+            rec["opened_logged"] = True
             received[rid] = rec
             _write_json(self.received_path, received)
+        if first:
+            sender = f" from {rec['from']}" if rec["from"] else ""
+            self._record("link_opened", f"Opened a shared link to {quoted(rec['name'])}{sender}", link_id=rid)
         for i, f in enumerate(bundle["files"][:MAX_LINK_FILES]):
             if f.get("thumbnail"):  # decoded and re-encoded, never kept as sent
                 try:
@@ -668,7 +689,7 @@ class Sharing:
         from app.services.library import clean_filename
 
         job = lib.transfers.upload(job_id, path, clean_filename(manifest.original_filename),
-                                   manifest.size_bytes, folder_id)
+                                   manifest.size_bytes, folder_id, origin="link")
         if self.thumbnail_path(rid, index).is_file():  # keeps a video's or PDF's preview
             lib.thumbs.make(job["file_id"], self.thumbnail_path(rid, index))
         if record:

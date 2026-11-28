@@ -105,11 +105,18 @@ class AppState:
             # the app's own session: which profile to reopen. No Discord token.
             _write_json(self.session_file, {"user_id": profile["id"]})
             self._activate(profile)
+            self._record("sign_in", f"Signed in with Discord as {profile.get('display_name') or profile.get('username') or 'you'}")
         return self.public_user()
+
+    def _record(self, type_: str, text: str) -> None:
+        record = getattr(self.library, "record", None)
+        if callable(record):
+            record(type_, text)
 
     def sign_out(self) -> None:
         with self._lock:
             self.session_file.unlink(missing_ok=True)
+            self._record("sign_out", "Signed out")
             self._close_library()
             self.user = None
             self.library = None

@@ -96,6 +96,10 @@ def build_library(user_root: Path):
             DiscordStorageAdapter(settings.discord_bot_token, settings.discord_index_channel_id),
         )
     print(f"Opened library {user_root.name}: cleanup {library.startup_cleanup()}", flush=True)
+    from app import __version__
+
+    library.note_version(__version__)
+    library.key_change.resume_if_needed()  # finish a key change a crash or exit interrupted
     library.transfers.start()  # continue uploads/downloads left unfinished last time
     library.sharing.start_sweeper()  # share links are revoked after 30 days
     library.sync.start()  # catch up on synced folders, then rescan every minute

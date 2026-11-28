@@ -206,3 +206,17 @@ def test_expiry_days_can_be_chosen(owner, friend, tmp_path):
     r = oc.post(f"/api/files/{info.id}/share", json={"days": 1}, headers=H)
     assert r.status_code == 201 and r.json()["expires_at"] - r.json()["created_at"] == DAY
     assert oc.post(f"/api/files/{info.id}/share", json={"days": 45}, headers=H).status_code == 422
+
+
+def test_share_links_are_in_the_activity_log(owner, friend, fake, tmp_path):
+    info, _ = add(owner, tmp_path, name="Trip photos.mp4")
+    share = owner.sharing.create(info.id, days=7, password="correct horse")
+    from app.services.activity import short_date
+
+    owner_log = [e["text"] for e in owner.activity.query(categories={"sharing"})["entries"]]
+    assert owner_log == [f"Shared 'Trip photos.mp4' with a password, expires {short_date(share['expires_at'])}"]
+    friend.sharing.open_link(share["link"], "correct horse")
+    friend.sharing.open_link(share["link"], "correct horse")  # opening again isn't logged twice
+    assert [e["text"] for e in friend.activity.query()["entries"]] == ["Opened a shared link to 'Trip photos.mp4'"]
+    owner.sharing.revoke(share["id"])
+    assert owner.activity.query(types={"share_revoked"})["entries"][0]["text"] == "Turned off the link to 'Trip photos.mp4'"

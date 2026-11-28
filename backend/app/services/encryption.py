@@ -114,6 +114,21 @@ class Keyring:
         self._keys[key.key_id] = key
         return key
 
+    def set_primary(self, key_id: str) -> None:
+        """New uploads (and the file-list backup) use this key from now on."""
+        key = self._keys[key_id]
+        tmp = self.root / "primary.tmp"
+        tmp.write_text(key_id)
+        os.replace(tmp, self.root / "primary")
+        self.primary = key
+
+    def remove(self, key_id: str) -> None:
+        """Forget a key on this PC (after a key change). Never the primary."""
+        if key_id == self.primary.key_id:
+            raise ValueError("The key in use can't be removed")
+        self._keys.pop(key_id, None)
+        (self.root / f"{key_id}.key").unlink(missing_ok=True)
+
     def get(self, key_ref: str | None) -> MasterKey:
         key_id = (key_ref or "").removeprefix("master:")
         try:

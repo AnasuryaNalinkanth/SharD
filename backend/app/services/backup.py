@@ -9,7 +9,8 @@ Entry format: ``b"SHDX1" + key_id (16 ascii hex) + sealed(json)`` where the
 JSON is sealed with that master key (AES-GCM) and holds the file id, the
 manifest (which carries the file's folder and trash state), the thumbnail and
 the original upload time. The folder table and the album table are one more
-entry each, of the same format, with ``"kind": "folders"`` / ``"albums"``.
+entry each, of the same format, with ``"kind": "folders"`` / ``"albums"``, and
+so is the activity log (``"kind": "activity"``, see ``activity.py``).
 
 Renaming, moving or trashing a file rewrites its entry. Each entry carries
 ``saved_at``; if an old entry could not be deleted, restore keeps the newest.
@@ -41,7 +42,8 @@ MAGIC = b"SHDX1"
 AAD = b"shard:index:v1"
 FOLDERS_KEY = "__folders__"  # refs entry for the folder table
 ALBUMS_KEY = "__albums__"  # refs entry for the album table
-TABLE_KEYS = {FOLDERS_KEY: "folders", ALBUMS_KEY: "albums"}
+ACTIVITY_KEY = "__activity__"  # refs entry for the activity log
+TABLE_KEYS = {FOLDERS_KEY: "folders", ALBUMS_KEY: "albums", ACTIVITY_KEY: "activity"}
 
 
 @dataclass
@@ -52,6 +54,7 @@ class RestoreReport:
     unreadable: int = 0
     folders: int = 0
     albums: int = 0
+    activity: int = 0
 
 
 class CatalogBackup:
@@ -64,6 +67,7 @@ class CatalogBackup:
         refs_path: Path | str,
         folders: FolderStore | None = None,
         albums=None,
+        activity=None,
     ) -> None:
         self.adapter = adapter
         self.store = store
@@ -73,6 +77,7 @@ class CatalogBackup:
         self.dirty_path = self.refs_path.with_name(self.refs_path.stem + ".dirty.json")
         self.folders = folders
         self.albums = albums
+        self.activity = activity
         self._lock = threading.Lock()
 
     # --- local map of file id -> backup ref -----------------------------------
@@ -150,7 +155,7 @@ class CatalogBackup:
         return ref
 
     def _table(self, key: str):
-        return self.folders if key == FOLDERS_KEY else self.albums
+        return {FOLDERS_KEY: self.folders, ALBUMS_KEY: self.albums, ACTIVITY_KEY: self.activity}[key]
 
     def backup_table(self, key: str) -> str | None:
         """Write a whole table (folders or albums) as one entry, replacing the last one."""
@@ -207,7 +212,9 @@ class CatalogBackup:
 
     def status(self) -> dict:
         refs = self._load_refs()
-        return {"backed_up": len([k for k in refs if k not in TABLE_KEYS]), "pending": len(self.pending())}
+        # the activity log is backed up in batches; it isn't counted as waiting
+        pending = [k for k in self.pending() if k != ACTIVITY_KEY]
+        return {"backed_up": len([k for k in refs if k not in TABLE_KEYS]), "pending": len(pending)}
 
     def sync(self) -> int:
         """Back up anything not yet backed up (e.g. after a network failure)."""
@@ -228,7 +235,7 @@ class CatalogBackup:
         report = RestoreReport()
         refs = self._load_refs()
         newest: dict[str, tuple[float, str, dict]] = {}  # file id -> (saved_at, ref, payload)
-        tables: dict[str, list[tuple[float, str, dict]]] = {"folders": [], "albums": []}
+        tables: dict[str, list[tuple[float, str, dict]]] = {kind: [] for kind in TABLE_KEYS.values()}
         for ref in self.adapter.list_refs():
             try:
                 blob = self.adapter.get(ref)
@@ -280,8 +287,11 @@ class CatalogBackup:
             store = self._table(key)
             if tables[kind] and store is not None:
                 _, ref, payload = max(tables[kind], key=lambda t: t[0])
-                setattr(report, kind, store.merge(payload.get(kind) or {}))
-                refs.setdefault(key, ref)
+                if kind == "activity":  # every copy this key opens: entries are merged by id
+                    setattr(report, kind, sum(store.merge(p.get(kind) or []) for _, _, p in tables[kind]))
+                else:
+                    setattr(report, kind, store.merge(payload.get(kind) or {}))
+                    refs.setdefault(key, ref)
         with self._lock:
             self._save_refs(refs)
         return report

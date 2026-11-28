@@ -203,3 +203,18 @@ def test_pause_all_route(client, lib):
     assert client.get("/api/sync/state", headers=H).json() == {"paused": False}
     assert client.put("/api/sync/state", json={"paused": True}, headers=H).json() == {"paused": True}
     assert lib.sync.paused_all
+
+
+def test_sync_start_pause_and_stop_are_in_the_activity_log(tmp_path):
+    from tests.test_activity import _lib
+
+    lib = _lib(tmp_path / "data")
+    folder = tmp_path / "Pictures"
+    folder.mkdir()
+    s = lib.sync.add(str(folder))
+    lib.sync.set_paused(s["id"], True)
+    lib.sync.set_paused(s["id"], True)  # no change, no entry
+    lib.sync.remove(s["id"])
+    lib.sync.stop()
+    types = [e["type"] for e in lib.activity.query()["entries"]]
+    assert types == ["sync_stopped", "sync_paused", "sync_started"]

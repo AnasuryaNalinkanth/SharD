@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from app.core.user_config import UserConfig
+from app.services.activity import quoted
 from app.services.backup import CatalogBackup
 from app.services.integrity import sha256_bytes
 from app.services.library import Library
@@ -47,6 +48,7 @@ def make_catalog(library: Library, index_adapter: StorageAdapter) -> CatalogBack
     return CatalogBackup(
         index_adapter, store, library.thumbs, library.engine.keyring,
         store.root.parent / "catalog_refs.json", folders=library.folders, albums=library.albums,
+        activity=library.activity,
     )
 
 
@@ -107,6 +109,7 @@ def build_settings_router(
             raise HTTPException(400, str(exc)) from None
 
         cfg = UserConfig.load(cfg_path())
+        again = cfg.discord_guild_id == body.server_id and bool(cfg.discord_bot_token)
         cfg.storage_provider = "discord"
         cfg.discord_bot_token = token
         cfg.discord_guild_id = body.server_id
@@ -122,6 +125,11 @@ def build_settings_router(
             library.backup.sync()
             return restored
 
+        server = quoted(body.server_name or body.server_id)
+        if again:
+            library.record("bot_reconnected", f"Reconnected your Discord bot to {server}", server_id=body.server_id)
+        else:
+            library.record("bot_connected", f"Connected your Discord bot to {server}", server_id=body.server_id)
         try:
             restored = await run_in_threadpool(catch_up)
         except StorageError:
@@ -161,6 +169,7 @@ def build_settings_router(
         kr = library.engine.keyring
         if kr is None:
             raise HTTPException(404, "Encryption is not configured")
+        library.record("recovery_key_viewed", "Showed your recovery key on screen")
         return {"recovery_key": kr.primary.recovery_key(), "key_id": kr.primary.key_id}
 
     @router.post("/restore")
@@ -169,13 +178,21 @@ def build_settings_router(
             raise HTTPException(400, "Connect your Discord bot first")
         if body.recovery_key.strip():
             try:
-                library.engine.keyring.add(MasterKey.from_recovery_key(body.recovery_key))
+                key = MasterKey.from_recovery_key(body.recovery_key)
             except ValueError as exc:
                 raise HTTPException(400, str(exc)) from None
+            known = any(k.key_id == key.key_id for k in library.engine.keyring.all())
+            library.engine.keyring.add(key)
+            if not known:
+                library.record("recovery_key_added", "Added a recovery key to this PC", key_id=key.key_id)
         try:
             r = await run_in_threadpool(library.backup.restore)
         except StorageError as exc:
             raise HTTPException(400, str(exc)) from None
+        if r.restored or r.activity:
+            library.record("library_restored",
+                           f"Restored the file list from Discord: {r.restored} file{'s' if r.restored != 1 else ''} brought back",
+                           restored=r.restored, no_key=r.no_key, unreadable=r.unreadable)
         return {"restored": r.restored, "already_here": r.already_here,
                 "no_key": r.no_key, "unreadable": r.unreadable, "folders": r.folders,
                 "albums": r.albums}

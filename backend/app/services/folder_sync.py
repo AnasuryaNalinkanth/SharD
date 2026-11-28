@@ -119,11 +119,20 @@ class FolderSync:
     def paused_all(self) -> bool:
         return bool(self._data.get("paused_all"))
 
+    def _record(self, type_: str, text: str, **details) -> None:
+        record = getattr(self.library, "record", None)
+        if callable(record):
+            record(type_, text, **details)
+
     def set_paused_all(self, paused: bool) -> None:
         """Pause or resume every synced folder at once (the tray's Pause sync)."""
         with self._lock:
+            changed = bool(self._data.get("paused_all")) != bool(paused)
             self._data["paused_all"] = bool(paused)
             self._write()
+        if changed:
+            self._record("sync_paused" if paused else "sync_resumed",
+                         "Paused folder sync" if paused else "Resumed folder sync")
         if not paused:
             self.kick()
         else:
@@ -163,13 +172,19 @@ class FolderSync:
             self._data["folders"][sid] = {"path": str(p), "folder_id": folder_id, "paused": False,
                                           "index": {}, "dirs": {"": folder_id}, "events": []}
             self._write()
+        self._record("sync_started", f"Started syncing the folder {p} on this PC", sync_id=sid)
         self.kick()
         return self.get(sid)
 
     def set_paused(self, sid: str, paused: bool) -> dict:
         with self._lock:
-            self._folder(sid)["paused"] = bool(paused)
+            f = self._folder(sid)
+            changed = bool(f["paused"]) != bool(paused)
+            f["paused"] = bool(paused)
             self._write()
+        if changed:
+            self._record("sync_paused" if paused else "sync_resumed",
+                         f"{'Paused' if paused else 'Resumed'} syncing {f['path']}", sync_id=sid)
         if not paused:
             self.kick()
         else:
@@ -179,10 +194,11 @@ class FolderSync:
     def remove(self, sid: str) -> None:
         """Stop syncing. What is already in SharD stays there."""
         with self._lock:
-            self._folder(sid)
+            path = self._folder(sid)["path"]
             del self._data["folders"][sid]
             self._dirty.pop(sid, None)
             self._write()
+        self._record("sync_stopped", f"Stopped syncing {path} (files already in SharD stay)", sync_id=sid)
         self._wake.set()  # the loop drops its watcher
 
     # --- background loop ------------------------------------------------------------
@@ -402,7 +418,8 @@ class FolderSync:
                         tmp.unlink(missing_ok=True)
                         log.info("Sync skipped %s for now: %s", rel, exc)
                         continue
-                    new = lib.transfers.upload(job_id, tmp, rel.rpartition("/")[2], size, folder_id)
+                    new = lib.transfers.upload(job_id, tmp, rel.rpartition("/")[2], size, folder_id,
+                                               origin="sync")
                     index[rel] = {"size": size, "mtime": mtime, "job": new["id"], "file_id": new["file_id"]}
                     events.append(("updated" if old else "added", rel))
                     report["uploaded"] += 1

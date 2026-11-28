@@ -36,6 +36,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from app.services.activity import human_size, quoted
 from app.services.chunking import delete_refs, split_file
 from app.services.encryption import FileCipher
 from app.services.manifest import ChunkEntry, expected_chunk_count
@@ -87,6 +88,7 @@ class Job:
     wrapped_key: str | None = None
     entries: list[dict] = field(default_factory=list)
     folder_id: str = ""  # where the new file goes ("" = top level)
+    origin: str = ""  # "" (the user), "sync" (folder sync), "link" (saved from a share link)
     # download / zip
     dest: str = ""
     items: list[dict] = field(default_factory=list)  # zip: [{"file_id", "arc"}]
@@ -179,6 +181,36 @@ class TransferManager:
             if job.state == "queued":
                 self._queue.append(job.id)
 
+    def pause(self, timeout: float = 30.0) -> bool:
+        """Stop the worker after its current piece (jobs stay queued); True
+        once it has stopped. ``resume`` starts it again."""
+        self.close(timeout=timeout)
+        with self._lock:
+            worker = self._worker
+        return worker is None or not worker.is_alive()
+
+    def resume(self) -> None:
+        self.start()
+
+    def rewrap_keys(self, fn) -> int:
+        """Unfinished uploads keep their file key wrapped by a master key; after
+        a key change ``fn(file_id, key_ref, wrapped_key) -> (key_ref, wrapped_key)``
+        moves them to the new one. Call only while paused. Returns how many changed."""
+        changed = 0
+        with self._lock:
+            jobs = [j for j in self._jobs.values() if j.kind == "upload" and j.wrapped_key]
+        for job in jobs:
+            ref, wrapped = fn(job.file_id, job.key_ref, job.wrapped_key)
+            if (ref, wrapped) != (job.key_ref, job.wrapped_key):
+                job.key_ref, job.wrapped_key = ref, wrapped
+                self._save(job)
+                changed += 1
+        return changed
+
+    def key_refs(self) -> set[str]:
+        with self._lock:
+            return {j.key_ref for j in self._jobs.values() if j.kind == "upload" and j.key_ref}
+
     def held_refs(self) -> set[str]:
         """Pieces stored by unfinished uploads (startup cleanup must keep them)."""
         with self._lock:
@@ -205,12 +237,14 @@ class TransferManager:
         job_id = uuid.uuid4().hex
         return job_id, self.root / f"{job_id}.recv"
 
-    def upload(self, job_id: str, received: Path, name: str, size: int, folder_id: str = "") -> dict:
+    def upload(self, job_id: str, received: Path, name: str, size: int, folder_id: str = "",
+               origin: str = "") -> dict:
         engine = self.library.engine
         file_id = new_file_id()
         job = Job(id=job_id, kind="upload", name=name, size=size, file_id=file_id,
                   provider=engine.adapter.capabilities.name, chunk_size=engine.chunk_size,
-                  total_chunks=expected_chunk_count(size, engine.chunk_size), folder_id=folder_id)
+                  total_chunks=expected_chunk_count(size, engine.chunk_size), folder_id=folder_id,
+                  origin=origin)
         if engine.encrypt:
             master = engine.keyring.primary
             _, job.wrapped_key = FileCipher.create(master, file_id)
@@ -351,6 +385,7 @@ class TransferManager:
                     self._do_download(job)
                 job.state, job.error, job.done_bytes, job.done_chunks = "done", None, job.size, job.total_chunks
                 self._forget_files(job)
+                self._record_done(job)
                 return
             except TransferCancelled:
                 self._discard(job)
@@ -378,6 +413,23 @@ class TransferManager:
             except Exception as exc:
                 self._fail(job, str(exc) or type(exc).__name__)
                 return
+
+    def _record_done(self, job: Job) -> None:
+        """Activity log. Folder sync uploads aren't logged one by one (the
+        Sync page lists them); starting and stopping a sync is."""
+        size = human_size(job.size)
+        if job.kind == "upload" and job.origin == "link":
+            self.library.record("link_saved", f"Saved {quoted(job.name)} ({size}) from a shared link",
+                                files=[job.file_id])
+        elif job.kind == "upload" and job.origin != "sync":
+            self.library.record("upload", f"Uploaded {quoted(job.name)} ({size})", files=[job.file_id])
+        elif job.kind == "download":
+            self.library.record("download", f"Downloaded {quoted(job.name)} ({size}) to {quoted(Path(job.dest).parent.name or job.dest)}",
+                                files=[job.file_id])
+        elif job.kind == "zip":
+            n = len(job.items)
+            self.library.record("download", f"Downloaded {n} file{'s' if n != 1 else ''} as {quoted(job.name)} ({size})",
+                                files=[i["file_id"] for i in job.items[:50]])
 
     def _fail(self, job: Job, message: str) -> None:
         log.warning("Transfer %s (%s) failed: %s", job.id, job.name, message)

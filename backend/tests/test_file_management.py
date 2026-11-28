@@ -8,7 +8,7 @@ import time
 from app.storage import StorageError
 from tests.conftest import stored_files
 from tests.test_api import H, _png, client, lib  # noqa: F401  (fixtures)
-from tests.test_backup import connect, fake, index_channel, make_pc  # noqa: F401
+from tests.test_backup import connect, fake, index_channel, index_len, make_pc  # noqa: F401
 
 
 def up(c, name, data=b"x" * 1500, folder=""):
@@ -194,7 +194,7 @@ def test_new_pc_gets_folders_names_and_trash(fake, tmp_path):
     pc1.patch(f"/api/files/{a['id']}", json={"name": "sunset.png"}, headers=H)
     pc1.post(f"/api/files/{b['id']}/trash", headers=H)
     # one entry per file plus one for the folder table; old versions replaced
-    assert len(fake.channels[index_channel(fake)]) == 3
+    assert index_len(fake) == 3
     assert lib1.backup.status() == {"backed_up": 2, "pending": 0}
     recovery = pc1.get("/api/settings/recovery-key", headers=H).json()["recovery_key"]
 
@@ -214,7 +214,7 @@ def test_folders_made_before_connecting_are_backed_up(fake, tmp_path):
     pc, lib = make_pc(fake, tmp_path / "pc")
     mkdir(pc, "Made offline")
     connect(pc)  # connect runs a sync
-    assert len(fake.channels[index_channel(fake)]) == 1  # the folder table
+    assert index_len(fake) == 1  # the folder table
     assert lib.backup.pending() == []
 
 
@@ -233,10 +233,10 @@ def test_failed_rename_backup_is_retried_and_newest_entry_wins(fake, tmp_path):
     lib1.backup.adapter.put = real_put
     real_delete = lib1.backup.adapter.delete
     lib1.backup.adapter.delete = offline  # the stale copy can't be removed either
-    assert lib1.backup.sync() == 1
+    assert lib1.backup.sync() in (1, 2)  # + the activity log entry
     lib1.backup.adapter.delete = real_delete
     assert lib1.backup.status()["pending"] == 0
-    assert len(fake.channels[index_channel(fake)]) == 2  # old + new copy
+    assert index_len(fake) in (2, 3)  # old + new copy (+ a stale activity log copy)
 
     recovery = pc1.get("/api/settings/recovery-key", headers=H).json()["recovery_key"]
     pc2, _ = make_pc(fake, tmp_path / "pc2")
@@ -252,6 +252,5 @@ def test_empty_trash_removes_backup_entries(fake, tmp_path):
     up(pc, "x.bin", b"x" * 2500, a["id"])
     pc.post(f"/api/folders/{a['id']}/trash", headers=H)
     pc.post("/api/trash/empty", headers=H)
-    msgs = fake.channels[index_channel(fake)]
-    assert len(msgs) == 1  # just the (now empty) folder table
+    assert index_len(fake) == 1  # just the (now empty) folder table
     assert all(not m for cid, m in fake.channels.items() if cid != index_channel(fake))

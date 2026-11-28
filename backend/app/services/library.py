@@ -21,7 +21,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from app.services.albums import AlbumStore, UnknownAlbumError
-from app.services.backup import ALBUMS_KEY, FOLDERS_KEY, CatalogBackup
+from app.services.activity import ActivityLog, human_size, quoted
+from app.services.backup import ACTIVITY_KEY, ALBUMS_KEY, FOLDERS_KEY, CatalogBackup
 from app.services.engine import FileEngine
 from app.services.folders import FolderError, FolderStore, UnknownFolderError
 from app.services.manifest import Manifest
@@ -30,6 +31,7 @@ from app.services.thumbnails import ThumbnailCache, taken_at
 
 MAX_VERSIONS = 10  # older copies kept per file; the oldest beyond this is deleted
 RECENT_LIMIT = 100
+ACTIVITY_BACKUP_DELAY = 30.0  # seconds: activity entries are backed up in batches
 _BAD_CHARS = re.compile(r'[\x00-\x1f\x7f<>:"/\\|?*]')
 MAX_NAME_LEN = 200
 
@@ -171,6 +173,76 @@ class Library:
         from app.services.folder_sync import FolderSync
 
         self.sync = FolderSync(self, engine.store.root.parent)  # folders on this PC backed up automatically
+        self.activity = ActivityLog(engine.store.root.parent / "activity", lambda: self.engine.keyring)
+        self.activity.on_change = self._activity_changed
+        self._activity_timer: threading.Timer | None = None
+        from app.services.rekey import KeyChange
+
+        self.key_change = KeyChange(self)  # Security > Change encryption key
+
+    # --- activity log -------------------------------------------------------------
+
+    def record(self, type_: str, text: str, **details) -> None:
+        self.activity.record(type_, text, **details)
+
+    def note_version(self, version: str) -> None:
+        """At startup: log an update if SharD's version changed since last time."""
+        path = self.activity.root / "version.txt"
+        try:
+            last = path.read_text(encoding="utf-8").strip()
+        except FileNotFoundError:
+            last = ""
+        if last == version:
+            return
+        if last:
+            self.record("app_updated", f"Updated SharD from {last} to {version}", previous=last, version=version)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(version, encoding="utf-8")
+        os.replace(tmp, path)
+
+    def _activity_changed(self) -> None:
+        """Back the log up a little later, so a burst of actions is one upload."""
+        if self.backup is None:
+            return
+        self.backup.mark_dirty(ACTIVITY_KEY)
+        with self._meta_lock:
+            if self._activity_timer is not None:
+                return
+            t = threading.Timer(ACTIVITY_BACKUP_DELAY, self.flush_activity_backup)
+            t.daemon = True
+            self._activity_timer = t
+        t.start()
+
+    def flush_activity_backup(self) -> None:
+        with self._meta_lock:
+            self._activity_timer = None
+        if self.backup is None:
+            return
+        try:
+            self.backup.backup_table(ACTIVITY_KEY)
+        except Exception as exc:  # stays dirty; sync retries later
+            log.warning("Activity log backup failed: %s", exc)
+
+    def describe_files(self, file_ids: list[str], folder_ids: list[str] = ()) -> str:
+        """``'Trip.jpg'``, ``3 files``, ``'Photos' and 2 files``: for activity text."""
+        names = []
+        for fid in folder_ids:
+            try:
+                names.append(quoted(self.folders.get(fid)["name"]))
+            except Exception:
+                names.append("a folder")
+        files = [""] * len(file_ids)
+        if len(file_ids) == 1:
+            try:
+                files[0] = self.engine.store.load(file_ids[0]).original_filename
+            except Exception:
+                pass
+        if len(files) == 1 and not names:
+            return quoted(files[0]) if files[0] else "a file"
+        parts = names if len(names) <= 1 else [f"{len(names)} folders"]
+        if files:
+            parts.append(quoted(files[0]) if len(files) == 1 and files[0] else f"{len(files)} files")
+        return " and ".join(parts) or "nothing"
 
     @contextmanager
     def deferred_backups(self):
@@ -777,6 +849,11 @@ class Library:
     def close(self) -> None:
         """Signing out or switching account: pause transfers (they resume later)."""
         self.sync.stop()
+        self.key_change.stop()
+        with self._meta_lock:
+            timer, self._activity_timer = self._activity_timer, None
+        if timer is not None:
+            timer.cancel()  # still marked dirty: backed up on next open
         self.transfers.close(timeout=5)
         self.sharing.stop()
         self.chunk_cache.close()

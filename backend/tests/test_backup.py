@@ -29,6 +29,7 @@ def make_pc(fake: FakeDiscord, root):
                    1000, root / "st", retry=FAST, keyring=Keyring(root / "keys")),
         ThumbnailCache(root / "t"),
     )
+    fake.libs = [*getattr(fake, "libs", []), lib]
     app = create_app(lib, "t" * 32, 10**6)
     app.include_router(build_settings_router(
         lib, root / "config.json",
@@ -54,6 +55,15 @@ def index_channel(fake):
     return next(c["id"] for c in fake.guild_channels if c["name"] == "shard-index")
 
 
+def index_len(fake):
+    """Entries in #shard-index, not counting the activity log's own entry."""
+    from app.services.backup import ACTIVITY_KEY
+
+    ch = index_channel(fake)
+    activity = {lib.backup._load_refs().get(ACTIVITY_KEY) for lib in getattr(fake, "libs", []) if lib.backup}
+    return sum(1 for m in fake.channels[ch] if f"{ch}:{m['id']}" not in activity)
+
+
 def test_new_pc_restores_library_with_recovery_key(fake, tmp_path):
     pc1, lib1 = make_pc(fake, tmp_path / "pc1")
     connect(pc1)
@@ -61,7 +71,7 @@ def test_new_pc_restores_library_with_recovery_key(fake, tmp_path):
     doc = b"report " * 900
     a = pc1.post("/api/files?name=holiday.png", content=photo, headers=H).json()
     b = pc1.post("/api/files?name=report.txt", content=doc, headers=H).json()
-    assert len(fake.channels[index_channel(fake)]) == 2
+    assert index_len(fake) == 2
     status = pc1.get("/api/settings/storage", headers=H).json()
     assert status["encrypted"] and status["backup"] == {"backed_up": 2, "pending": 0}
     recovery = pc1.get("/api/settings/recovery-key", headers=H).json()["recovery_key"]
@@ -86,10 +96,10 @@ def test_delete_removes_backup_entry(fake, tmp_path):
     pc, lib = make_pc(fake, tmp_path / "pc")
     connect(pc)
     f = pc.post("/api/files?name=x.bin", content=b"x" * 2500, headers=H).json()
-    assert len(fake.channels[index_channel(fake)]) == 1
+    assert index_len(fake) == 1
     pc.delete(f"/api/files/{f['id']}", headers=H)
-    assert fake.channels[index_channel(fake)] == []
-    assert all(not msgs for msgs in fake.channels.values())
+    assert index_len(fake) == 0
+    assert all(not msgs for cid, msgs in fake.channels.items() if cid != index_channel(fake))
 
 
 def test_failed_backup_does_not_fail_upload_and_sync_catches_up(fake, tmp_path):
@@ -102,7 +112,7 @@ def test_failed_backup_does_not_fail_upload_and_sync_catches_up(fake, tmp_path):
     assert f.status_code == 201
     assert lib.backup.status() == {"backed_up": 0, "pending": 1}
     lib.backup.adapter.put = real_put
-    assert lib.backup.sync() == 1
+    assert lib.backup.sync() in (1, 2)  # + the activity log entry
     assert lib.backup.status() == {"backed_up": 1, "pending": 0}
 
 

@@ -20,6 +20,7 @@ from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
 from app.core.app_state import NotSignedInError
+from app.services.activity import human_size, quoted
 from app.services.folders import FolderError, UnknownFolderError
 from app.services.integrity import IntegrityError
 from app.services.library import InsufficientDiskSpaceError, Library, clean_filename
@@ -68,6 +69,13 @@ class FolderPatch(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=1024)
     parent: str | None = Field(default=None, max_length=32)
 
+
+# bulk actions written to the activity log: action -> (type, text)
+BULK_LOGGED = {
+    "trash": ("trash", "Moved {} to the trash"),
+    "restore": ("restore", "Restored {} from the trash"),
+    "delete": ("delete", "Deleted {} for good"),
+}
 
 KINDS = {"image", "video", "audio", "document", "archive", "file"}
 
@@ -195,12 +203,16 @@ def build_router(library: Library, max_upload_bytes: int) -> APIRouter:
     @router.post("/files/{file_id}/trash")
     def trash_file(file_id: str):
         _current(file_id)
-        return library.trash(file_id).to_dict()
+        info = library.trash(file_id)
+        library.record("trash", f"Moved {quoted(info.name)} to the trash", files=[file_id])
+        return info.to_dict()
 
     @router.post("/files/{file_id}/restore")
     def restore_file(file_id: str):
         _current(file_id)
-        return library.restore(file_id).to_dict()
+        info = library.restore(file_id)
+        library.record("restore", f"Restored {quoted(info.name)} from the trash", files=[file_id])
+        return info.to_dict()
 
     @router.post("/files/{file_id}/star")
     def star_file(file_id: str, body: StarIn):
@@ -255,6 +267,7 @@ def build_router(library: Library, max_upload_bytes: int) -> APIRouter:
             "trash": library.trash_folder, "restore": library.restore_folder, "delete": library.delete_folder,
             "move": lambda f: library.update_folder(f, None, body.folder_id),
         }.get(body.action)
+        what = library.describe_files(body.files, body.folders) if body.action in BULK_LOGGED else ""
         done, failed = 0, []
         with library.deferred_backups():
             for kind, items, fn in (("folder", body.folders, folder_fn), ("file", body.files, file_fn)):
@@ -271,11 +284,20 @@ def build_router(library: Library, max_upload_bytes: int) -> APIRouter:
                             failed.append({"id": item, "error": "Not found"})
                     except Exception as exc:  # e.g. storage unreachable, folder loop
                         failed.append({"id": item, "error": str(exc) or type(exc).__name__})
+        if done and body.action in BULK_LOGGED:
+            type_, verb = BULK_LOGGED[body.action]
+            note = f" ({len(failed)} couldn't be changed)" if failed else ""
+            library.record(type_, verb.format(what) + note, files=body.files[:50], folders=body.folders[:50])
         return {"done": done, "failed": failed}
 
     @router.post("/trash/empty")
     def empty_trash():
-        return library.empty_trash()
+        result = library.empty_trash()
+        if result["files_deleted"] or result["folders_deleted"]:
+            n = result["files_deleted"]
+            library.record("empty_trash", f"Emptied the trash: {n} file{'s' if n != 1 else ''} deleted for good",
+                           **result)
+        return result
 
     @router.get("/folders")
     def list_folders():
@@ -291,16 +313,24 @@ def build_router(library: Library, max_upload_bytes: int) -> APIRouter:
 
     @router.post("/folders/{folder_id}/trash")
     def trash_folder(folder_id: str):
-        return _folders(library.trash_folder, folder_id)
+        out = _folders(library.trash_folder, folder_id)
+        library.record("trash", f"Moved the folder {quoted(out['name'])} to the trash", folders=[folder_id])
+        return out
 
     @router.post("/folders/{folder_id}/restore")
     def restore_folder(folder_id: str):
-        return _folders(library.restore_folder, folder_id)
+        out = _folders(library.restore_folder, folder_id)
+        library.record("restore", f"Restored the folder {quoted(out['name'])} from the trash", folders=[folder_id])
+        return out
 
     @router.delete("/folders/{folder_id}")
     def delete_folder(folder_id: str):
         """For good: the folder, its subfolders and every file in them."""
-        return _folders(library.delete_folder, folder_id)
+        what = library.describe_files([], [folder_id])
+        result = _folders(library.delete_folder, folder_id)
+        library.record("delete", f"Deleted the folder {what} and the {result['files_deleted']} files in it for good",
+                       folders=[folder_id])
+        return result
 
     async def _receive(request: Request, path: Path) -> int:
         received = 0
@@ -348,6 +378,7 @@ def build_router(library: Library, max_upload_bytes: int) -> APIRouter:
         try:
             await _receive(request, tmp)
             info = await run_in_threadpool(library.add, tmp, name, folder)
+            library.record("upload", f"Uploaded {quoted(info.name)} ({human_size(info.size)})", files=[info.id])
             return info.to_dict()
         except IntegrityError as exc:
             raise HTTPException(500, f"Upload failed verification: {exc}") from None
@@ -410,6 +441,8 @@ def build_router(library: Library, max_upload_bytes: int) -> APIRouter:
         except BaseException:
             tmp.unlink(missing_ok=True)
             raise
+        if download:
+            library.record("download", f"Downloaded {quoted(info.name)} ({human_size(info.size)})", files=[file_id])
         return FileResponse(
             tmp,
             media_type=info.mime if download else safe_inline_type(info.mime),
@@ -456,7 +489,8 @@ def build_router(library: Library, max_upload_bytes: int) -> APIRouter:
     @router.delete("/files/{file_id}", status_code=204)
     def delete(file_id: str):
         """For good (pieces too). The app's Delete moves to the trash instead."""
-        _lookup(file_id)
+        info = _lookup(file_id)
         library.delete(file_id)
+        library.record("delete", f"Deleted {quoted(info.name)} for good", files=[file_id])
 
     return router

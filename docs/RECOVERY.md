@@ -46,6 +46,51 @@ with your folders (empty ones too), file names, where each file was and what
 was in the trash.
 Files stored only on the old PC (local storage) cannot be recovered this way.
 
+The activity log comes back too (Security → Activity), merged with anything
+the new PC has logged already.
+
+## Changing the encryption key
+
+Security → **Change encryption key**. Do this if your recovery key may have
+been seen by someone else, or on a schedule if you like.
+
+What happens:
+
+1. SharD makes a new key and shows its **new recovery key once**. Save it,
+   then type its last 4 characters to prove you have it. Nothing has changed
+   yet; you can still cancel.
+2. Each file's own content key is unlocked with the old key and locked again
+   with the new one. The pieces on Discord are not uploaded again, so this
+   takes seconds even for a big library.
+3. The file-list backup in `#shard-index` (files, folders, albums, activity) is
+   uploaded again, sealed with the new key, and the old entries are deleted.
+4. The old key is deleted from this PC. **From now on the old recovery key
+   opens nothing**: it can't read the new backup or the new file keys.
+
+It is crash-safe. The new file keys are written to a temporary file and
+checked before any manifest changes; manifests are then swapped one at a time,
+and both keys stay on the PC until the new backup is confirmed uploaded. If
+SharD closes or crashes part way, it continues where it stopped the next time
+it opens (Security shows the progress). If Discord can't be reached during
+step 3, the change stops with the old key still kept; press **Try again**.
+Transfers pause during the change and continue afterwards.
+
+Things to know:
+
+- **Other PCs** signed in to the same library with the old key can't read
+  files changed after this point. Restore on them with the new recovery key.
+- **Your SharD ID changes** (it comes from your key). People who share with
+  you "to one person" need your new ID; links sent to the old ID can't be
+  opened any more. Links you made keep working: they have their own keys.
+- **Full re-encrypt** (an option on the same screen) also gives every file a
+  new content key and uploads every piece again, then deletes the old
+  pieces. Use it if someone may have copied your old file list *and* had the
+  old recovery key: re-wrapping alone can't take back what they already
+  copied. It is as slow as uploading the whole library again, shows progress,
+  and resumes after a restart.
+- Entries in `#shard-index` that Discord still keeps after deletion are out
+  of SharD's control; the full re-encrypt is the answer to that too.
+
 ## Files before sign-in
 
 Files added in builds older than Discord sign-in were kept directly in
