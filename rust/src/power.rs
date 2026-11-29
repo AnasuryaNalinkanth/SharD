@@ -1,0 +1,77 @@
+//! Be a quiet background app on Windows: below-normal priority while the
+//! window is closed, and Windows efficiency mode (EcoQoS) while also idle.
+//! A transfer turns efficiency mode off so speed is not lost. Only the
+//! desktop app calls `enable()`; elsewhere every call does nothing.
+
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::Mutex;
+
+static ENABLED: AtomicBool = AtomicBool::new(false);
+static BACKGROUND: AtomicBool = AtomicBool::new(false);
+static BUSY: AtomicI64 = AtomicI64::new(0);
+static LOCK: Mutex<()> = Mutex::new(());
+
+pub fn enable() {
+    ENABLED.store(cfg!(windows), Ordering::SeqCst);
+}
+
+fn apply() {
+    if !ENABLED.load(Ordering::SeqCst) {
+        return;
+    }
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::Threading::*;
+        let proc = GetCurrentProcess();
+        let bg = BACKGROUND.load(Ordering::SeqCst);
+        SetPriorityClass(proc, if bg { BELOW_NORMAL_PRIORITY_CLASS } else { NORMAL_PRIORITY_CLASS });
+        let eco = bg && BUSY.load(Ordering::SeqCst) == 0;
+        let state = PROCESS_POWER_THROTTLING_STATE {
+            Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+            StateMask: if eco { PROCESS_POWER_THROTTLING_EXECUTION_SPEED } else { 0 },
+        };
+        SetProcessInformation(
+            proc,
+            ProcessPowerThrottling,
+            &state as *const _ as *const core::ffi::c_void,
+            std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+        );
+    }
+}
+
+/// The window was closed (true) or opened (false).
+pub fn set_background(on: bool) {
+    let _g = LOCK.lock().unwrap();
+    BACKGROUND.store(on, Ordering::SeqCst);
+    apply();
+    if on {
+        trim();
+    }
+}
+
+/// A transfer started (true) or the last one ended (false).
+pub fn busy(on: bool) {
+    let _g = LOCK.lock().unwrap();
+    let n = if on { BUSY.fetch_add(1, Ordering::SeqCst) + 1 } else { (BUSY.fetch_sub(1, Ordering::SeqCst) - 1).max(0) };
+    if n <= 0 {
+        BUSY.store(0, Ordering::SeqCst);
+    }
+    apply();
+    if n <= 0 && !on {
+        trim();
+    }
+}
+
+/// Give unused memory back to Windows (pages come back if needed).
+pub fn trim() {
+    if !ENABLED.load(Ordering::SeqCst) {
+        return;
+    }
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::Memory::SetProcessWorkingSetSizeEx;
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        SetProcessWorkingSetSizeEx(GetCurrentProcess(), usize::MAX, usize::MAX, 0);
+    }
+}

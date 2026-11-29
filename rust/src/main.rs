@@ -1,0 +1,206 @@
+//! SharD for Windows: the local server, the tray icon and (on Open) the app
+//! window in its own small process. Data lives in %LOCALAPPDATA%\SharD (same
+//! folder and layout as the Python build), outside OneDrive.
+//!
+//!   SharD.exe            start (or show the running copy's window)
+//!   SharD.exe --tray     start hidden (what "Start with Windows" runs)
+//!   SharD.exe --browser  open the app in the default browser instead
+//!   SharD.exe --headless server only (prints the URL)
+#![cfg_attr(not(test), windows_subsystem = "windows")]
+
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use shard::app::api::{router, Api};
+use shard::app::oauth::DiscordOAuth;
+use shard::app::state::AppState;
+use shard::storage::discord::Net;
+use shard::{log_info, log_warn, util};
+
+pub const DEFAULT_PORT: u16 = 53134;
+/// A Discord application ID can be built in for a shared release; empty
+/// means each install enters its own.
+pub const BUILT_IN_CLIENT_ID: &str = "";
+
+static FRONTEND: include_dir::Dir<'static> = include_dir::include_dir!("$CARGO_MANIFEST_DIR/../frontend/dist");
+
+fn data_dir() -> PathBuf {
+    if let Ok(d) = std::env::var("SHARD_DATA_DIR") {
+        if !d.is_empty() {
+            return PathBuf::from(d);
+        }
+    }
+    let base = std::env::var("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("."));
+    base.join("SharD")
+}
+
+fn app_port() -> u16 {
+    std::env::var("SHARD_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(DEFAULT_PORT)
+}
+
+fn token() -> String {
+    util::b64u(&util::random_bytes::<32>())
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let has = |f: &str| args.iter().any(|a| a == f);
+    #[cfg(windows)]
+    if has("--window") {
+        util::set_log_file(&data_dir().join("logs").join("window.log"));
+        shard::desktop::window::run();
+        return;
+    }
+    let headless = has("--headless");
+    let browser = has("--browser");
+    let windowed = !headless && !browser;
+    if !headless {
+        util::set_log_file(&data_dir().join("logs").join("shard.log"));
+    }
+    #[cfg(windows)]
+    if windowed {
+        if shard::desktop::winapi::show_running_copy() {
+            log_info!("SharD is already running; showed its window");
+            return;
+        }
+        shard::desktop::winapi::autostart_first_run(&data_dir());
+    }
+    shard::updates::remove_old_exe(None); // left behind by the last update
+
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(4).max_blocking_threads(16).enable_all().thread_name("shard").build().expect("runtime");
+
+    let mut port = app_port();
+    let mut problem = String::new();
+    let listener = match TcpListener::bind(("127.0.0.1", port)) {
+        Ok(l) => l,
+        Err(_) => {
+            problem = format!("Port {port} is in use (is SharD already open?). Close the other copy and restart SharD to sign in.");
+            let l = TcpListener::bind(("127.0.0.1", 0)).expect("a free port");
+            port = l.local_addr().unwrap().port();
+            l
+        }
+    };
+    let redirect = format!("http://127.0.0.1:{}/auth/callback", if problem.is_empty() { port } else { app_port() });
+    let net = Net::new(&std::env::var("SHARD_DISCORD_API").unwrap_or_else(|_| shard::storage::discord::API_BASE.to_string()));
+    let state = Arc::new(AppState::new(&data_dir(), &redirect, &problem, net.clone()));
+    let client_id = std::env::var("DISCORD_CLIENT_ID").ok().filter(|c| !c.trim().is_empty()).unwrap_or_else(|| {
+        let saved = state.saved_client_id();
+        if saved.is_empty() {
+            BUILT_IN_CLIENT_ID.to_string()
+        } else {
+            saved
+        }
+    });
+    if !client_id.is_empty() {
+        if let Ok(o) = DiscordOAuth::new(client_id.trim(), &redirect, &net) {
+            *state.oauth.write().unwrap() = Some(Arc::new(o)); // a bad saved id: the sign-in screen asks again
+        }
+    }
+    let token = token();
+    let max_upload: u64 = std::env::var("MAX_UPLOAD_BYTES").ok().and_then(|v| v.parse().ok()).unwrap_or(5 * 1024 * 1024 * 1024);
+    let updater = Arc::new(shard::updates::Updater::new(shard::VERSION, shard::updates::running_exe()));
+    {
+        // pause transfers just before restarting into an update
+        let st = state.clone();
+        let handle = rt.handle().clone();
+        *updater.restart.lock().unwrap() = Some(Box::new(move |exe: &std::path::Path| {
+            let st = st.clone();
+            handle.spawn(async move { st.close_library().await });
+            shard::updates::restart_into(exe);
+        }));
+    }
+    let mut api = Api::new(state.clone(), token.clone(), max_upload, updater);
+    api.frontend = Some(&FRONTEND);
+    if windowed {
+        api.open_dir = Some(data_dir().join("open"));
+    }
+    let app = router(Arc::new(api));
+    let server = rt.spawn(async move {
+        listener.set_nonblocking(true).unwrap();
+        let l = tokio::net::TcpListener::from_std(listener).unwrap();
+        if let Err(e) = axum::serve(l, app).await {
+            log_warn!("Server stopped: {e}");
+        }
+    });
+    rt.block_on(async {
+        state.resume().await;
+    });
+    let base = format!("http://127.0.0.1:{port}");
+    let url = format!("{base}/?t={token}");
+    log_info!("SharD {} running at {base} (data: {}, signed in: {})", shard::VERSION, data_dir().display(), state.user().is_some());
+
+    if !windowed {
+        if headless {
+            println!("Open: {url}");
+        } else {
+            shard::app::shell_open(std::path::Path::new(&url));
+        }
+        let _ = rt.block_on(server);
+        return;
+    }
+
+    #[cfg(windows)]
+    {
+        use shard::desktop::{tray, winapi, WindowHost};
+        shard::power::enable();
+        winapi::refresh_autostart();
+        let quitting = Arc::new(AtomicBool::new(false));
+        let in_tray = Arc::new(AtomicBool::new(true));
+        let (q1, t1) = (quitting.clone(), in_tray.clone());
+        let host = WindowHost::new(
+            &base,
+            &token,
+            data_dir().join("webview"),
+            Box::new(move || {
+                if !t1.load(Ordering::SeqCst) {
+                    q1.store(true, Ordering::SeqCst); // no tray: closing the window quits
+                    return;
+                }
+                shard::power::set_background(true); // keep running in the tray
+            }),
+        );
+        // another launch asks this copy to show itself
+        if let Some(ev) = winapi::Event::create(&winapi::show_event_name(), false) {
+            let h = host.clone();
+            std::thread::spawn(move || {
+                while ev.wait() {
+                    h.open();
+                }
+            });
+        }
+        if has("--tray") {
+            shard::power::set_background(true); // started with Windows: no window until Open
+        } else {
+            host.open();
+        }
+        let st = |s: &Arc<AppState>| s.library_opt().map(|l| l.sync.clone());
+        let (s1, s2, s3) = (state.clone(), state.clone(), state.clone());
+        let (h1, q2) = (host.clone(), quitting.clone());
+        let actions = tray::TrayActions {
+            open: Box::new(move || h1.open()),
+            quit: Box::new(move || q2.store(true, Ordering::SeqCst)),
+            sync_now: Box::new(move || {
+                if let Some(s) = st(&s1) {
+                    s.kick();
+                }
+            }),
+            toggle_pause: Box::new(move || {
+                if let Some(s) = st(&s2) {
+                    s.set_paused_all(!s.paused_all());
+                }
+            }),
+            paused: Box::new(move || st(&s3).map(|s| s.paused_all())),
+        };
+        tray::run(actions, quitting.clone());
+        host.close();
+        rt.block_on(async {
+            state.close_library().await;
+        });
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = rt.block_on(server);
+    }
+}

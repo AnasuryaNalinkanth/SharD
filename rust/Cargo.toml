@@ -1,0 +1,75 @@
+[package]
+name = "shard"
+version = "0.5.0"
+edition = "2021"
+description = "SharD: encrypted cloud drive on your own Discord bot (Rust build)"
+publish = false
+build = "build.rs"
+
+[lib]
+name = "shard"
+path = "src/lib.rs"
+
+[[bin]]
+name = "SharD"
+path = "src/main.rs"
+
+[dependencies]
+# async runtime, HTTP server and client
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "fs", "sync", "time", "io-util"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+reqwest = { version = "0.12", default-features = false, features = ["native-tls", "multipart", "stream", "json"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+bytes = "1"
+tokio-util = { version = "0.7", default-features = false, features = ["io"] }
+# data
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+base64 = "0.22"
+hex = "0.4"
+# crypto: AES-256-GCM from ring (BoringSSL assembly: AES-NI/VAES, about 2x
+# faster than pure-Rust AES-GCM here), SHA-256/HKDF/scrypt/X25519 from RustCrypto
+ring = "0.17"
+sha2 = "0.10"
+hkdf = "0.12"
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+scrypt = { version = "0.11", default-features = false }
+getrandom = "0.2"
+# files
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
+webp = { version = "0.3", default-features = false }
+kamadak-exif = "0.6"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+notify = { version = "7", default-features = false }
+mime_guess = "2"
+unicode-normalization = "0.1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+parking_lot = "0.12"
+socket2 = "0.5"
+include_dir = "0.7"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation", "Win32_System_Threading", "Win32_System_Registry", "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging", "Win32_Security", "Win32_System_ProcessStatus",
+    "Win32_System_Console", "Win32_Storage_FileSystem", "Win32_System_Memory",
+] }
+wry = { version = "0.57", default-features = false, features = ["os-webview"] }
+tao = { version = "0.37", default-features = false, features = ["rwh_06"] }
+tray-icon = { version = "0.25", default-features = false }
+rfd = { version = "0.15", default-features = false }
+
+[dev-dependencies]
+tempfile = "3"
+
+[build-dependencies]
+embed-resource = "3"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+
+[profile.dev.package."*"]
+opt-level = 2
