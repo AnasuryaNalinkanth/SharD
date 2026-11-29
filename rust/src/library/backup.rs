@@ -29,7 +29,9 @@ pub const AAD: &[u8] = b"shard:index:v1";
 pub const FOLDERS_KEY: &str = "__folders__";
 pub const ALBUMS_KEY: &str = "__albums__";
 pub const ACTIVITY_KEY: &str = "__activity__";
-pub const TABLE_KEYS: [(&str, &str); 3] = [(FOLDERS_KEY, "folders"), (ALBUMS_KEY, "albums"), (ACTIVITY_KEY, "activity")];
+pub const PLAYLISTS_KEY: &str = "__playlists__";
+pub const TABLE_KEYS: [(&str, &str); 4] =
+    [(FOLDERS_KEY, "folders"), (ALBUMS_KEY, "albums"), (ACTIVITY_KEY, "activity"), (PLAYLISTS_KEY, "playlists")];
 
 pub fn table_kind(key: &str) -> Option<&'static str> {
     TABLE_KEYS.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
@@ -44,6 +46,7 @@ pub struct RestoreReport {
     pub folders: usize,
     pub albums: usize,
     pub activity: usize,
+    pub playlists: usize,
 }
 
 pub struct CatalogBackup {
@@ -56,6 +59,8 @@ pub struct CatalogBackup {
     folders: Arc<FolderStore>,
     albums: Arc<AlbumStore>,
     activity: Arc<ActivityLog>,
+    /// music playlists (set by the library; same table shape as albums)
+    pub playlists: std::sync::RwLock<Option<Arc<AlbumStore>>>,
     lock: Mutex<()>,
 }
 
@@ -82,6 +87,7 @@ impl CatalogBackup {
             folders,
             albums,
             activity,
+            playlists: Default::default(),
             lock: Mutex::new(()),
         }
     }
@@ -187,6 +193,7 @@ impl CatalogBackup {
         match key {
             FOLDERS_KEY => self.folders.export_value(),
             ALBUMS_KEY => self.albums.export_value(),
+            PLAYLISTS_KEY => self.playlists.read().unwrap().as_ref().map(|p| p.export_value()).unwrap_or(json!({})),
             _ => self.activity.export(),
         }
     }
@@ -379,6 +386,9 @@ impl CatalogBackup {
             match kind {
                 "activity" => report.activity = list.iter().map(|(_, _, p)| self.activity.merge(p.get(kind).unwrap_or(&Value::Null))).sum(),
                 "folders" => report.folders = self.folders.merge(payload.get(kind).unwrap_or(&Value::Null)),
+                "playlists" => {
+                    report.playlists = self.playlists.read().unwrap().as_ref().map(|p| p.merge(payload.get(kind).unwrap_or(&Value::Null))).unwrap_or(0)
+                }
                 _ => report.albums = self.albums.merge(payload.get(kind).unwrap_or(&Value::Null)),
             }
             if kind != "activity" {

@@ -23,6 +23,9 @@ pub struct WindowHost {
     close_name: String,
     front: Option<winapi::Event>,
     close: Option<winapi::Event>,
+    /// tray music controls for the page: play/pause, next, previous
+    media_names: Vec<String>,
+    media: Vec<Option<winapi::Event>>,
     child: Mutex<Option<Child>>,
     closing: std::sync::atomic::AtomicBool,
     on_closed: Box<dyn Fn() + Send + Sync>,
@@ -33,7 +36,10 @@ impl WindowHost {
         let tag = format!("{}-{:x}", std::process::id(), crate::util::random_bytes::<4>().iter().fold(0u32, |a, b| (a << 8) | *b as u32));
         let front_name = format!("Local\\SharD-window-front-{tag}");
         let close_name = format!("Local\\SharD-window-close-{tag}");
+        let media_names: Vec<String> = ["toggle", "next", "prev"].iter().map(|c| format!(r"Local\SharD-window-media-{c}-{tag}")).collect();
         Arc::new(WindowHost {
+            media: media_names.iter().map(|n| winapi::Event::create(n, false)).collect(),
+            media_names,
             base: base.into(),
             token: token.into(),
             storage,
@@ -72,7 +78,7 @@ impl WindowHost {
             }
         };
         let cfg = json!({"base": self.base, "token": self.token, "parent": std::process::id(), "storage": self.storage.to_string_lossy(),
-                         "front_event": self.front_name, "close_event": self.close_name});
+                         "front_event": self.front_name, "close_event": self.close_name, "media_events": self.media_names});
         if let Some(mut stdin) = child.stdin.take() {
             let _ = writeln!(stdin, "{cfg}");
         }
@@ -96,6 +102,18 @@ impl WindowHost {
             drop(c);
             (me.on_closed)();
         });
+    }
+
+    /// Tell the page's music player: "toggle", "next" or "prev".
+    pub fn media(&self, cmd: &str) {
+        let i = match cmd {
+            "toggle" => 0,
+            "next" => 1,
+            _ => 2,
+        };
+        if let Some(Some(e)) = self.media.get(i) {
+            e.set();
+        }
     }
 
     pub fn close(&self) {

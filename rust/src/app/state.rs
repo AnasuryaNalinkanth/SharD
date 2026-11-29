@@ -28,6 +28,10 @@ pub struct AppState {
     lock: tokio::sync::Mutex<()>,
     /// Starts background services when a library opens (off in some tests).
     pub start_services: bool,
+    /// YouTube import (yt-dlp and helpers live in <data>/tools, shared by all users)
+    pub importer: Arc<crate::media::ytdlp::Importer>,
+    /// What the music player in the window is playing, for the tray menu.
+    pub now_playing: std::sync::Mutex<Option<Value>>,
 }
 
 impl AppState {
@@ -43,6 +47,8 @@ impl AppState {
             user: RwLock::new(None),
             lock: tokio::sync::Mutex::new(()),
             start_services: true,
+            importer: Arc::new(crate::media::ytdlp::Importer::new(Arc::new(crate::media::ytdlp::Tools::new(&root.join("tools"))))),
+            now_playing: std::sync::Mutex::new(None),
         }
     }
 

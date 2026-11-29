@@ -205,6 +205,11 @@ pub struct Library {
     pub thumbs: Arc<ThumbnailCache>,
     pub folders: Arc<FolderStore>,
     pub albums: Arc<AlbumStore>,
+    /// music playlists: same shape as photo albums, in playlists.json
+    pub playlists: Arc<AlbumStore>,
+    pub music_scanning: std::sync::atomic::AtomicBool,
+    /// where streamed pieces came from, per file (the last few played)
+    pub stream_stats: Mutex<Vec<(String, Arc<crate::engine::streaming::SourceStats>)>>,
     pub recents: RecentStore,
     pub activity: Arc<ActivityLog>,
     pub chunk_cache: Arc<ChunkCache>,
@@ -256,6 +261,9 @@ impl Library {
             thumbs: Arc::new(ThumbnailCache::open(&base.join("thumbnails"))),
             folders: Arc::new(FolderStore::open(&base.join("folders.json"))),
             albums: Arc::new(AlbumStore::open(&base.join("albums.json"))),
+            playlists: Arc::new(AlbumStore::open(&base.join("playlists.json"))),
+            music_scanning: Default::default(),
+            stream_stats: Mutex::new(Vec::new()),
             recents: RecentStore { path: base.join("recents.json"), lock: Mutex::new(()) },
             activity: activity.clone(),
             chunk_cache: Arc::new(ChunkCache::default()),
@@ -303,7 +311,7 @@ impl Library {
     /// Connect (or drop) the #shard-index backup.
     pub fn set_backup(&self, adapter: Option<DynStorage>) {
         let b = adapter.map(|a| {
-            Arc::new(CatalogBackup::new(
+            let b = Arc::new(CatalogBackup::new(
                 a,
                 self.engine.clone(),
                 self.thumbs.clone(),
@@ -312,7 +320,9 @@ impl Library {
                 self.folders.clone(),
                 self.albums.clone(),
                 self.activity.clone(),
-            ))
+            ));
+            *b.playlists.write().unwrap() = Some(self.playlists.clone());
+            b
         });
         *self.backup.write().unwrap() = b;
     }
@@ -519,6 +529,9 @@ impl Library {
                 let _ = self.set_meta(id, |m| m.taken_at = Some(t));
             }
         }
+        if guess_mime(&name).starts_with("audio/") {
+            self.read_tags_from_file(id, source).await;
+        }
         self.backup_file(id).await;
         if let Err(e) = self.supersede(id).await {
             crate::log_warn!("Could not add {id} to version history: {e}");
@@ -568,6 +581,9 @@ impl Library {
         self.recents.replace(old, new);
         if self.albums.replace_file(old, new) {
             self.backup_table(ALBUMS_KEY).await;
+        }
+        if self.playlists.replace_file(old, new) {
+            self.backup_table(backup::PLAYLISTS_KEY).await;
         }
     }
 
@@ -1100,6 +1116,32 @@ impl Library {
         RangeReader::new(id, m.clone(), self.engine.adapter_for(&m)?, self.chunk_cache.clone(), self.engine.retry, self.engine.keyring())
     }
 
+    /// For playback: like `reader`, but pieces come from this PC's own copy
+    /// when it has an unchanged one, then from another of the user's PCs,
+    /// then from storage (torrent-style).
+    pub fn play_reader(&self, id: &str) -> Result<RangeReader> {
+        let m = self.store().load(id)?;
+        let r = self.reader(id)?;
+        let local = self.peer.seeds.path_for(id);
+        let peer = if local.is_some() { None } else { self.peer.own_source(id, &m) };
+        Ok(r.with_sources(local, peer, Some(self.stream_stats_for(id))))
+    }
+
+    pub fn stream_stats_for(&self, id: &str) -> Arc<crate::engine::streaming::SourceStats> {
+        let mut all = self.stream_stats.lock().unwrap();
+        if let Some(i) = all.iter().position(|(f, _)| f == id) {
+            let e = all.remove(i);
+            all.push(e.clone());
+            return e.1;
+        }
+        let s: Arc<crate::engine::streaming::SourceStats> = Default::default();
+        all.push((id.to_string(), s.clone()));
+        if all.len() > 8 {
+            all.remove(0);
+        }
+        s
+    }
+
     /// A preview image made by the viewer (video frame, PDF page),
     /// re-encoded, never kept as sent.
     pub async fn set_thumbnail(&self, id: &str, image: Vec<u8>) -> Result<bool> {
@@ -1124,6 +1166,9 @@ impl Library {
         self.dhash.lock().unwrap().remove(id);
         if self.albums.forget_files(&std::iter::once(id.to_string()).collect()) {
             self.backup_table(ALBUMS_KEY).await;
+        }
+        if self.playlists.forget_files(&std::iter::once(id.to_string()).collect()) {
+            self.backup_table(backup::PLAYLISTS_KEY).await;
         }
         self.chunk_cache.forget(id);
         self.thumbs.delete(id);

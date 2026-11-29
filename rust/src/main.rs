@@ -148,12 +148,13 @@ fn main() {
         winapi::refresh_autostart();
         let quitting = Arc::new(AtomicBool::new(false));
         let in_tray = Arc::new(AtomicBool::new(true));
-        let (q1, t1) = (quitting.clone(), in_tray.clone());
+        let (q1, t1, s0) = (quitting.clone(), in_tray.clone(), state.clone());
         let host = WindowHost::new(
             &base,
             &token,
             data_dir().join("webview"),
             Box::new(move || {
+                *s0.now_playing.lock().unwrap() = None; // the window (and its player) is gone
                 if !t1.load(Ordering::SeqCst) {
                     q1.store(true, Ordering::SeqCst); // no tray: closing the window quits
                     return;
@@ -176,8 +177,8 @@ fn main() {
             host.open();
         }
         let st = |s: &Arc<AppState>| s.library_opt().map(|l| l.sync.clone());
-        let (s1, s2, s3) = (state.clone(), state.clone(), state.clone());
-        let (h1, q2) = (host.clone(), quitting.clone());
+        let (s1, s2, s3, s4) = (state.clone(), state.clone(), state.clone(), state.clone());
+        let (h1, h2, q2) = (host.clone(), host.clone(), quitting.clone());
         let actions = tray::TrayActions {
             open: Box::new(move || h1.open()),
             quit: Box::new(move || q2.store(true, Ordering::SeqCst)),
@@ -192,6 +193,11 @@ fn main() {
                 }
             }),
             paused: Box::new(move || st(&s3).map(|s| s.paused_all())),
+            now_playing: Box::new(move || {
+                let v = s4.now_playing.lock().unwrap().clone()?;
+                Some((v["title"].as_str().unwrap_or("").to_string(), v["artist"].as_str().unwrap_or("").to_string(), v["playing"].as_bool().unwrap_or(false)))
+            }),
+            media: Box::new(move |c| h2.media(c)),
         };
         tray::run(actions, quitting.clone());
         host.close();

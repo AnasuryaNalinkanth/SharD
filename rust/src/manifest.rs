@@ -58,6 +58,44 @@ pub struct Manifest {
     pub version_of: String,
     #[serde(default)]
     pub taken_at: Option<f64>,
+    /// Music tags and running time, read once (at upload or by a library
+    /// scan) and kept here so they travel with the file-list backup. Absent
+    /// means "not read yet"; older builds ignore the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<MediaTags>,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+fn is_zero_f(n: &f64) -> bool {
+    *n == 0.0
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct MediaTags {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub artist: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub album: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub album_artist: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub genre: String,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub track: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub disc: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub year: u32,
+    /// seconds, 0 = unknown
+    #[serde(default, skip_serializing_if = "is_zero_f")]
+    pub duration: f64,
+    /// which reader version made this (a newer one may re-read)
+    #[serde(default)]
+    pub v: u32,
 }
 
 fn one() -> i64 {
@@ -93,6 +131,7 @@ impl Manifest {
             starred: false,
             version_of: String::new(),
             taken_at: None,
+            media: None,
         }
     }
 

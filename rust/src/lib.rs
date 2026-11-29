@@ -11,6 +11,7 @@ pub mod engine;
 pub mod error;
 pub mod library;
 pub mod manifest;
+pub mod media;
 pub mod peer;
 pub mod power;
 pub mod sharing;

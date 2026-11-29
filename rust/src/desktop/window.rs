@@ -31,7 +31,8 @@ const BRIDGE: &str = r#"
   });
   const api = {};
   for (const m of ['save_file', 'save_zip', 'pick_folder', 'open_in_app', 'get_autostart', 'set_autostart', 'open_discord_link',
-                   'window_frame', 'window_min', 'window_max', 'window_close', 'window_drag', 'window_resize'])
+                   'window_frame', 'window_min', 'window_max', 'window_close', 'window_drag', 'window_resize',
+                   'window_fullscreen', 'window_exit', 'player_playing'])
     api[m] = (...args) => call(m, args);
   window.pywebview = { api };
   const ready = () => window.dispatchEvent(new Event('pywebviewready'));
@@ -46,6 +47,8 @@ enum UserEvent {
     Chrome(u64, String, Value),
     Front,
     Gone,
+    /// tray music control: 0 toggle, 1 next, 2 previous
+    Media(usize),
 }
 
 struct Cfg {
@@ -175,6 +178,10 @@ fn chrome(window: &tao::window::Window, method: &str, arg: &Value) -> bool {
         "window_min" => window.set_minimized(true),
         "window_max" => window.set_maximized(!window.is_maximized()),
         "window_close" => return true,
+        "window_fullscreen" => {
+            let on = arg.as_bool().unwrap_or(false);
+            window.set_fullscreen(on.then_some(tao::window::Fullscreen::Borderless(None)));
+        }
         "window_drag" => {
             let _ = window.drag_window();
         }
@@ -214,8 +221,17 @@ pub fn run() {
         let front = winapi::Event::open(cfg["front_event"].as_str().unwrap_or(""));
         let close = winapi::Event::open(cfg["close_event"].as_str().unwrap_or(""));
         let parent = cfg["parent"].as_u64().and_then(|pid| winapi::open_process(pid as u32));
+        let media: Vec<Option<winapi::Event>> =
+            cfg["media_events"].as_array().map(|a| a.iter().map(|n| winapi::Event::open(n.as_str().unwrap_or(""))).collect()).unwrap_or_default();
         std::thread::spawn(move || {
             let mut handles = Vec::new();
+            let mut media_at: Vec<(usize, usize)> = Vec::new();
+            for (k, e) in media.iter().enumerate() {
+                if let Some(e) = e {
+                    handles.push(e.0);
+                    media_at.push((handles.len() - 1, k));
+                }
+            }
             let fi = front.as_ref().map(|e| {
                 handles.push(e.0);
                 handles.len() - 1
@@ -230,7 +246,12 @@ pub fn run() {
                 return;
             }
             loop {
-                match winapi::wait_any(&handles) {
+                let hit = winapi::wait_any(&handles);
+                if let Some(&(_, k)) = media_at.iter().find(|(h, _)| Some(*h) == hit) {
+                    let _ = p.send_event(UserEvent::Media(k));
+                    continue;
+                }
+                match hit {
                     Some(i) if Some(i) == fi => {
                         let _ = p.send_event(UserEvent::Front);
                     }
@@ -264,7 +285,7 @@ pub fn run() {
             let id = msg["id"].as_u64().unwrap_or(0);
             let method = msg["method"].as_str().unwrap_or("").to_string();
             let args = msg["args"].as_array().cloned().unwrap_or_default();
-            if method.starts_with("window_") {
+            if method.starts_with("window_") || method == "player_playing" {
                 // must run on the event loop thread
                 let _ = ipc_proxy.send_event(UserEvent::Chrome(id, method, args.first().cloned().unwrap_or(Value::Null)));
                 return;
@@ -279,25 +300,53 @@ pub fn run() {
         .build(&window)
         .expect("WebView2 (install the Microsoft Edge WebView2 Runtime)");
 
+    // While music plays, closing the window only hides it (the music keeps
+    // going, controlled from the tray); once it stops, the page closes the
+    // window for real and WebView2 gives its memory back.
+    let mut playing = false;
+    let mut hidden = false;
     event_loop.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
+        let hide_or_exit = |flow: &mut ControlFlow, playing: bool, hidden: &mut bool| {
+            if playing {
+                window.set_visible(false);
+                *hidden = true;
+                let _ = webview.evaluate_script("window.__shardHidden && window.__shardHidden(true)");
+            } else {
+                *flow = ControlFlow::Exit;
+            }
+        };
         match event {
             Event::UserEvent(UserEvent::Reply(id, v)) => {
                 let _ = webview.evaluate_script(&format!("window.__shardReply({id}, {v})"));
             }
             Event::UserEvent(UserEvent::Chrome(id, method, arg)) => {
-                if chrome(&window, &method, &arg) {
-                    *flow = ControlFlow::Exit;
-                    return;
-                }
                 let _ = webview.evaluate_script(&format!("window.__shardReply({id}, null)"));
+                match method.as_str() {
+                    "player_playing" => playing = arg.as_bool().unwrap_or(false),
+                    "window_exit" => *flow = ControlFlow::Exit,
+                    _ => {
+                        if chrome(&window, &method, &arg) {
+                            hide_or_exit(flow, playing, &mut hidden);
+                        }
+                    }
+                }
+            }
+            Event::UserEvent(UserEvent::Media(k)) => {
+                let cmd = ["toggle", "next", "prev"][k.min(2)];
+                let _ = webview.evaluate_script(&format!("window.__shardMedia && window.__shardMedia('{cmd}')"));
             }
             Event::UserEvent(UserEvent::Front) => {
                 window.set_visible(true);
                 window.set_minimized(false);
                 window.set_focus();
+                if hidden {
+                    hidden = false;
+                    let _ = webview.evaluate_script("window.__shardHidden && window.__shardHidden(false)");
+                }
             }
-            Event::UserEvent(UserEvent::Gone) | Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => hide_or_exit(flow, playing, &mut hidden),
+            Event::UserEvent(UserEvent::Gone) => {
                 *flow = ControlFlow::Exit;
             }
             _ => {}

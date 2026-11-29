@@ -732,6 +732,7 @@ impl TransferManager {
         match (job.kind.as_str(), job.origin.as_str()) {
             ("upload", "link") => lib.record("link_saved", &format!("Saved {q} ({size}) from a shared link"), json!({"files": [job.file_id]})),
             ("upload", "sync") => {}
+            ("upload", "youtube") => lib.record("upload", &format!("Imported {q} ({size}) from YouTube"), json!({"files": [job.file_id]})),
             ("upload", _) => lib.record("upload", &format!("Uploaded {q} ({size})"), json!({"files": [job.file_id]})),
             ("download", _) => {
                 let dest = Path::new(&job.dest);

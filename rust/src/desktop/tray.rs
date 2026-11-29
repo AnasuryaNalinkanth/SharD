@@ -61,6 +61,10 @@ pub struct TrayActions {
     pub sync_now: Box<dyn Fn() + Send + Sync>,
     pub toggle_pause: Box<dyn Fn() + Send + Sync>,
     pub paused: Box<dyn Fn() -> Option<bool> + Send + Sync>,
+    /// what the music player is playing: (title, artist, playing)
+    pub now_playing: Box<dyn Fn() -> Option<(String, String, bool)> + Send + Sync>,
+    /// "toggle", "next", "prev"
+    pub media: Box<dyn Fn(&str) + Send + Sync>,
 }
 
 /// Run the tray on this thread until `stop` is set (Quit SharD).
@@ -70,8 +74,18 @@ pub fn run(actions: TrayActions, stop: Arc<AtomicBool>) {
     let pause = CheckMenuItem::new("Pause sync", true, false, None);
     let autostart = winapi::autostart_command().map(|_| CheckMenuItem::new("Start with Windows", true, winapi::get_autostart().unwrap_or(false), None));
     let quit = MenuItem::new("Quit SharD", true, None);
+    let now = MenuItem::new("Nothing playing", false, None);
+    let play = MenuItem::new("Play", false, None);
+    let next = MenuItem::new("Next track", false, None);
+    let prev = MenuItem::new("Previous track", false, None);
     let menu = Menu::new();
     let _ = menu.append(&open);
+    let _ = menu.append(&PredefinedMenuItem::separator());
+    let _ = menu.append(&now);
+    let _ = menu.append(&play);
+    let _ = menu.append(&next);
+    let _ = menu.append(&prev);
+    let _ = menu.append(&PredefinedMenuItem::separator());
     let _ = menu.append(&sync_now);
     let _ = menu.append(&pause);
     if let Some(a) = &autostart {
@@ -99,6 +113,7 @@ pub fn run(actions: TrayActions, stop: Arc<AtomicBool>) {
         SetTimer(std::ptr::null_mut(), 0, 1000, None); // refresh check marks, notice Quit
     }
     let mut msg: MSG = unsafe { std::mem::zeroed() };
+    let mut shown: Option<(String, String, bool)> = None;
     loop {
         if stop.load(Ordering::SeqCst) {
             break;
@@ -126,9 +141,35 @@ pub fn run(actions: TrayActions, stop: Arc<AtomicBool>) {
             } else if autostart.as_ref().is_some_and(|a| ev.id == *a.id()) {
                 let now = winapi::get_autostart().unwrap_or(false);
                 winapi::set_autostart(!now);
+            } else if ev.id == play.id() {
+                (actions.media)("toggle");
+            } else if ev.id == next.id() {
+                (actions.media)("next");
+            } else if ev.id == prev.id() {
+                (actions.media)("prev");
             } else if ev.id == quit.id() {
                 (actions.quit)();
             }
+        }
+        let np = (actions.now_playing)();
+        if np != shown {
+            match &np {
+                Some((t, a, playing)) => {
+                    let line: String = if a.is_empty() { t.clone() } else { format!("{t} - {a}") }.chars().take(60).collect();
+                    now.set_text(if *playing { format!("Playing: {line}") } else { format!("Paused: {line}") });
+                    play.set_text(if *playing { "Pause" } else { "Play" });
+                    let _ = tray.set_tooltip(Some(format!("SharD: {line}").chars().take(120).collect::<String>()));
+                }
+                None => {
+                    now.set_text("Nothing playing");
+                    play.set_text("Play");
+                    let _ = tray.set_tooltip(Some("SharD"));
+                }
+            }
+            for i in [&play, &next, &prev] {
+                i.set_enabled(np.is_some());
+            }
+            shown = np;
         }
         let p = (actions.paused)();
         sync_now.set_enabled(p.is_some());

@@ -191,6 +191,16 @@ pub fn router(api: Arc<Api>) -> Router {
         .route("/api/files/{id}/content", get(content))
         .route("/api/files/{id}/stream", get(stream).head(stream))
         .route("/api/files/{id}/check", get(check))
+        .route("/api/files/{id}/pieces", get(pieces))
+        .route("/api/music", get(music))
+        .route("/api/playlists", get(playlists).post(create_playlist))
+        .route("/api/playlists/{id}", get(playlist).patch(rename_playlist).delete(delete_playlist))
+        .route("/api/playlists/{id}/tracks", post(playlist_tracks))
+        .route("/api/player/state", post(player_state))
+        .route("/api/import", get(imports).post(start_import))
+        .route("/api/import/clear", post(clear_imports))
+        .route("/api/import/{id}/cancel", post(cancel_import))
+        .route("/api/import/tools/{key}", post(fetch_tool).delete(remove_tool))
         .route("/api/files/{id}/share", post(create_share))
         .route("/api/recent", get(recent))
         .route("/api/storage/usage", get(usage))
@@ -878,13 +888,14 @@ pub async fn range_response(reader: RangeReader, mime: &str, method: &Method, he
 async fn stream(State(api): S, P(id): P<String>, method: Method, headers: HeaderMap) -> R {
     let lib = api.lib()?;
     let info = lookup(&lib, &id)?;
-    let reader = match lib.reader(&id) {
+    let media = info.kind == "video" || info.kind == "audio";
+    let reader = match if media { lib.play_reader(&id) } else { lib.reader(&id) } {
         Ok(r) => r,
         Err(e) if e.is_integrity() => return Err(ApiError::new(500, format!("File failed verification: {e}"))),
         Err(e) if e.is_storage() => return Err(ApiError::new(502, e.to_string())),
         Err(e) => return Err(e.into()),
     };
-    if info.kind == "video" || info.kind == "audio" {
+    if media {
         let start = parse_range(headers.get(header::RANGE).and_then(|v| v.to_str().ok()), reader.size()).ok().flatten().map(|r| r.0).unwrap_or(0);
         reader.warm(start);
     }
@@ -1603,4 +1614,176 @@ async fn desktop_open(State(api): S, b: Bytes) -> R {
         Ok(json!({"ok": true, "path": path.to_string_lossy()}))
     }
     .await)
+}
+
+// --- music, video and YouTube import ------------------------------------------------
+
+/// The player's piece map: which pieces are in memory, which are on their
+/// way, and where they came from (this PC, another PC, Discord).
+async fn pieces(State(api): S, P(id): P<String>) -> R {
+    let lib = api.lib()?;
+    let m = lib.store().load(&id)?;
+    let (have, loading) = lib.chunk_cache.status(&id);
+    let local = lib.peer.seeds.path_for(&id).is_some();
+    ok(json!({"count": m.chunks.len(), "chunk_size": m.chunk_size, "size": m.size_bytes, "have": have, "loading": loading,
+              "local": local, "sources": lib.stream_stats_for(&id).to_value()}))
+}
+
+async fn music(State(api): S) -> R {
+    let lib = api.lib()?;
+    let pending = lib.music_pending();
+    if pending > 0 {
+        lib.scan_music();
+    }
+    ok(json!({"tracks": lib.music_tracks(), "pending": pending, "scanning": lib.music_scanning.load(std::sync::atomic::Ordering::SeqCst)}))
+}
+
+fn playlist_err(e: Error) -> ApiError {
+    match e {
+        Error::UnknownAlbum(_) => ApiError::new(404, "Playlist not found"),
+        Error::Invalid(m) => ApiError::new(400, m.replace("album", "playlist")),
+        e => e.into(),
+    }
+}
+
+async fn playlists(State(api): S) -> R {
+    let lib = api.lib()?;
+    let mut out: Vec<Value> = lib.playlists.export().keys().filter_map(|id| lib.playlist_value(id, false).ok()).collect();
+    out.sort_by(|a, b| a["name"].as_str().unwrap_or("").to_lowercase().cmp(&b["name"].as_str().unwrap_or("").to_lowercase()));
+    ok(out)
+}
+
+async fn create_playlist(State(api): S, b: Bytes) -> R {
+    let b: AlbumIn = need(&b)?;
+    len_ok(b.name.trim(), 1, 200)?;
+    let lib = api.lib()?;
+    let id = lib.playlists.create(b.name.trim(), &b.files).map_err(playlist_err)?;
+    lib.backup_table(crate::library::backup::PLAYLISTS_KEY).await;
+    status(201, lib.playlist_value(&id, true).map_err(playlist_err)?)
+}
+
+async fn playlist(State(api): S, P(id): P<String>) -> R {
+    ok(api.lib()?.playlist_value(&id, true).map_err(playlist_err)?)
+}
+
+async fn rename_playlist(State(api): S, P(id): P<String>, b: Bytes) -> R {
+    let b: AlbumIn = need(&b)?;
+    len_ok(b.name.trim(), 1, 200)?;
+    let lib = api.lib()?;
+    lib.playlists.rename(&id, b.name.trim()).map_err(playlist_err)?;
+    lib.backup_table(crate::library::backup::PLAYLISTS_KEY).await;
+    ok(lib.playlist_value(&id, true).map_err(playlist_err)?)
+}
+
+async fn delete_playlist(State(api): S, P(id): P<String>) -> R {
+    let lib = api.lib()?;
+    lib.playlists.delete(&id).map_err(playlist_err)?;
+    lib.backup_table(crate::library::backup::PLAYLISTS_KEY).await;
+    no_content()
+}
+
+#[derive(Deserialize, Default)]
+struct TracksIn {
+    #[serde(default)]
+    add: Vec<String>,
+    #[serde(default)]
+    remove: Vec<String>,
+    /// the whole list in its new order
+    #[serde(default)]
+    order: Option<Vec<String>>,
+}
+
+async fn playlist_tracks(State(api): S, P(id): P<String>, b: Bytes) -> R {
+    let b: TracksIn = body(&b)?;
+    let lib = api.lib()?;
+    for f in b.add.iter().chain(b.remove.iter()) {
+        check_id(f)?;
+    }
+    let add: Vec<String> = b.add.into_iter().filter(|f| lib.store().exists(f)).collect();
+    if !add.is_empty() {
+        lib.playlists.add(&id, &add).map_err(playlist_err)?;
+    }
+    if !b.remove.is_empty() {
+        lib.playlists.remove(&id, &b.remove).map_err(playlist_err)?;
+    }
+    if let Some(order) = b.order {
+        lib.playlists.reorder(&id, &order).map_err(playlist_err)?;
+    }
+    lib.backup_table(crate::library::backup::PLAYLISTS_KEY).await;
+    ok(lib.playlist_value(&id, true).map_err(playlist_err)?)
+}
+
+#[derive(Deserialize, Default)]
+struct PlayerIn {
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    artist: String,
+    #[serde(default)]
+    playing: bool,
+    /// false: nothing loaded any more
+    #[serde(default = "yes")]
+    active: bool,
+}
+
+/// The music player reports what it plays, for the tray's menu and tooltip.
+async fn player_state(State(api): S, b: Bytes) -> R {
+    let b: PlayerIn = body(&b)?;
+    let clip = |s: &str| s.chars().filter(|c| !c.is_control()).take(120).collect::<String>();
+    *api.state.now_playing.lock().unwrap() = b.active.then(|| json!({"title": clip(&b.title), "artist": clip(&b.artist), "playing": b.playing}));
+    no_content()
+}
+
+async fn imports(State(api): S) -> R {
+    let imp = &api.state.importer;
+    ok(json!({"tools": imp.tools.status().await, "jobs": imp.list()}))
+}
+
+#[derive(Deserialize)]
+struct ImportIn {
+    url: String,
+    #[serde(default = "video_mode")]
+    mode: String,
+    #[serde(default = "best")]
+    quality: String,
+    #[serde(default)]
+    folder_id: String,
+}
+fn video_mode() -> String {
+    "video".into()
+}
+fn best() -> String {
+    "best".into()
+}
+
+async fn start_import(State(api): S, b: Bytes) -> R {
+    let b: ImportIn = need(&b)?;
+    len_ok(&b.url, 1, 2000)?;
+    len_ok(&b.folder_id, 0, 32)?;
+    let lib = api.lib()?;
+    let want = crate::media::ytdlp::Want { mode: b.mode, quality: b.quality };
+    status(202, api.state.importer.start(&lib, &b.url, want, &b.folder_id)?)
+}
+
+async fn cancel_import(State(api): S, P(id): P<String>) -> R {
+    ok(api.state.importer.cancel(&id)?)
+}
+
+async fn clear_imports(State(api): S) -> R {
+    api.state.importer.clear();
+    no_content()
+}
+
+async fn fetch_tool(State(api): S, P(key): P<String>) -> R {
+    api.lib()?; // signed in
+    let t = crate::media::ytdlp::spec(&key).ok_or_else(|| ApiError::new(404, "Unknown tool"))?;
+    api.state.importer.tools.start_fetch(t)?;
+    status(202, api.state.importer.tools.status().await)
+}
+
+async fn remove_tool(State(api): S, P(key): P<String>) -> R {
+    api.lib()?;
+    let t = crate::media::ytdlp::spec(&key).ok_or_else(|| ApiError::new(404, "Unknown tool"))?;
+    api.state.importer.tools.remove(t)?;
+    ok(api.state.importer.tools.status().await)
 }

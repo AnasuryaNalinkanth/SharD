@@ -146,6 +146,19 @@ impl AlbumStore {
         Ok(n)
     }
 
+    /// Put the list in this order (playlists). Ids not already in it are ignored.
+    pub fn reorder(&self, id: &str, files: &[String]) -> Result<()> {
+        let mut data = self.data.lock().unwrap();
+        let a = data.get_mut(id).ok_or_else(|| Error::UnknownAlbum(id.into()))?;
+        let have: HashSet<&String> = a.files.iter().collect();
+        let mut next: Vec<String> = dedupe(files.iter().filter(|f| have.contains(f)).cloned());
+        let listed: HashSet<String> = next.iter().cloned().collect();
+        next.extend(a.files.iter().filter(|f| !listed.contains(*f)).cloned());
+        a.files = next;
+        a.updated_at = util::now();
+        self.write(&data)
+    }
+
     /// A file got a new current copy (version history): albums follow it.
     pub fn replace_file(&self, old: &str, new: &str) -> bool {
         let mut data = self.data.lock().unwrap();

@@ -11,7 +11,7 @@ use bytes::Bytes;
 use futures_util::Stream;
 use tokio::sync::Notify;
 
-use super::{cipher_for, read_chunk, RetryPolicy};
+use super::{cipher_for, cpu, read_chunk, DynSource, RetryPolicy};
 use crate::crypto::{FileCipher, Keyring};
 use crate::error::{Error, Result};
 use crate::manifest::Manifest;
@@ -118,6 +118,17 @@ impl ChunkCache {
         self.inner.lock().unwrap().size
     }
 
+    /// Pieces of `file_id` held in memory, and pieces being fetched (the
+    /// player's piece map).
+    pub fn status(&self, file_id: &str) -> (Vec<u64>, Vec<u64>) {
+        let c = self.inner.lock().unwrap();
+        let mut have: Vec<u64> = c.items.keys().filter(|k| k.0 == file_id).map(|k| k.1).collect();
+        let mut loading: Vec<u64> = c.inflight.keys().filter(|k| k.0 == file_id && !c.items.contains_key(*k)).map(|k| k.1).collect();
+        have.sort_unstable();
+        loading.sort_unstable();
+        (have, loading)
+    }
+
     /// The piece, fetching it (or joining a fetch already running).
     pub async fn get<F>(&self, key: Key, fetch: F) -> Result<Bytes>
     where
@@ -204,13 +215,73 @@ pub struct RangeReader {
     cache: Arc<ChunkCache>,
     retry: RetryPolicy,
     cipher: Option<Arc<FileCipher>>,
+    /// an unchanged copy of this file on this PC: pieces are read from it
+    local: Option<Arc<std::path::PathBuf>>,
+    /// another of the user's PCs (or the sharer's), asked before Discord
+    peer: Option<DynSource>,
+    pub stats: Arc<SourceStats>,
+}
+
+/// Where a reader's pieces came from (shown next to the player).
+#[derive(Default)]
+pub struct SourceStats {
+    pub local: std::sync::atomic::AtomicU64,
+    pub direct: std::sync::atomic::AtomicU64,
+    pub storage: std::sync::atomic::AtomicU64,
+    pub peer_name: Mutex<String>,
+}
+
+impl SourceStats {
+    pub fn to_value(&self) -> serde_json::Value {
+        use std::sync::atomic::Ordering::Relaxed;
+        serde_json::json!({"local": self.local.load(Relaxed), "direct": self.direct.load(Relaxed), "storage": self.storage.load(Relaxed),
+                           "peer": self.peer_name.lock().unwrap().clone()})
+    }
+}
+
+/// One piece from a copy on disk, checked against the manifest's SHA-256.
+pub fn read_local_piece(path: &std::path::Path, chunk: &crate::manifest::ChunkEntry) -> Option<Bytes> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path).ok()?;
+    f.seek(SeekFrom::Start(chunk.offset)).ok()?;
+    let mut buf = vec![0u8; chunk.length as usize];
+    f.read_exact(&mut buf).ok()?;
+    (crate::util::sha256_hex(&buf) == chunk.sha256).then(|| Bytes::from(buf))
 }
 
 impl RangeReader {
     pub fn new(file_id: &str, manifest: Arc<Manifest>, adapter: DynStorage, cache: Arc<ChunkCache>, retry: RetryPolicy, keyring: Option<&Keyring>) -> Result<RangeReader> {
         manifest.validate()?;
         let cipher = cipher_for(&manifest, keyring)?; // fails early if the key is missing
-        Ok(RangeReader { file_id: file_id.to_string(), manifest, adapter, cache, retry, cipher })
+        Ok(RangeReader { file_id: file_id.to_string(), manifest, adapter, cache, retry, cipher, local: None, peer: None, stats: Default::default() })
+    }
+
+    /// Torrent-style sources: this PC's own copy first, then another PC,
+    /// then storage. Every piece is still checked against its SHA-256.
+    pub fn with_sources(mut self, local: Option<std::path::PathBuf>, peer: Option<DynSource>, stats: Option<Arc<SourceStats>>) -> RangeReader {
+        self.local = local.map(Arc::new);
+        self.peer = peer;
+        if let Some(s) = stats {
+            self.stats = s;
+        }
+        self
+    }
+
+    pub fn has_local(&self) -> bool {
+        self.local.is_some()
+    }
+
+    /// The piece map: (pieces in memory, pieces on their way).
+    pub fn status(&self) -> (Vec<u64>, Vec<u64>) {
+        self.cache.status(&self.file_id)
+    }
+
+    /// One piece without keeping it in the cache (library scans).
+    pub async fn piece_uncached(&self, seq: u64) -> Result<Bytes> {
+        if seq as usize >= self.manifest.chunks.len() {
+            return Err(Error::Invalid("no such piece".into()));
+        }
+        self.fetcher(seq).await
     }
 
     pub fn size(&self) -> u64 {
@@ -218,11 +289,31 @@ impl RangeReader {
     }
 
     fn fetcher(&self, seq: u64) -> impl std::future::Future<Output = Result<Bytes>> + Send + 'static {
+        use std::sync::atomic::Ordering::Relaxed;
         let adapter = self.adapter.clone();
         let chunk = self.manifest.chunks[seq as usize].clone();
         let cipher = self.cipher.clone();
         let retry = self.retry;
-        async move { read_chunk(adapter.as_ref(), &chunk, cipher, retry).await }
+        let (local, peer, stats) = (self.local.clone(), self.peer.clone(), self.stats.clone());
+        async move {
+            if let Some(p) = local {
+                let c = chunk.clone();
+                if let Some(d) = cpu(move || read_local_piece(&p, &c)).await {
+                    stats.local.fetch_add(d.len() as u64, Relaxed);
+                    return Ok(d);
+                }
+            }
+            if let Some(p) = &peer {
+                if let Some(d) = p.fetch(&chunk).await {
+                    stats.direct.fetch_add(d.len() as u64, Relaxed);
+                    *stats.peer_name.lock().unwrap() = p.peer_name();
+                    return Ok(d);
+                }
+            }
+            let d = read_chunk(adapter.as_ref(), &chunk, cipher, retry).await?;
+            stats.storage.fetch_add(d.len() as u64, Relaxed);
+            Ok(d)
+        }
     }
 
     pub async fn piece(&self, seq: u64) -> Result<Bytes> {
@@ -286,9 +377,11 @@ impl RangeReader {
                         Err(e) => return Some((Err(std::io::Error::other(e.to_string())), (reader, end + 1, None, None))),
                     },
                 };
-                reader.prefetch(seq + 1);
-                if cs >= 4_000_000 {
-                    reader.prefetch(seq + 2); // big pieces (up to 20 MB): two ahead
+                // read ahead like a streaming torrent: in order, about 32 MB
+                // (at least two pieces, at most six), fetched side by side
+                let ahead = (32 * 1024 * 1024 / cs.max(1)).clamp(2, 6);
+                for k in 1..=ahead {
+                    reader.prefetch(seq + k);
                 }
                 let lo = (pos - seq * cs) as usize;
                 let hi = (data.len() as u64).min(end - seq * cs + 1) as usize;
