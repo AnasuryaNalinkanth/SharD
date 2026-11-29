@@ -1255,3 +1255,30 @@ bridge (save dialogs, folder picker, open in app, Start with Windows).
   key change, sharing, direct transfers, sign-in, folder sync with the
   watcher, backup and restore across PCs, activity, photos, previews,
   updates).
+
+## 2026-11-29: Themes (0.6.0)
+
+### Built
+- Settings > Appearance (the Storage page is now Settings): System default,
+  Default light, Default dark, Classic, Luna, Aero, Minimalistic, Apple,
+  Monochrome and a Discord-style look. The choice is kept in localStorage and
+  applied before the first paint.
+- Every non-default look hides the Windows frame and draws its own
+  (`RetroFrame.tsx`): title bar with working minimise, maximise and close,
+  drag and edge resize through new `window_*` bridge calls in the window
+  process; menu bar and status bar for the period looks; a glass dock for
+  Apple. Signing out gives the Windows frame back.
+- Classic, Luna and Aero use original icons drawn for SharD
+  (`RetroIcons.tsx`): one 32-unit drawing per icon, painted as 16-colour pixel
+  art for Classic and with gradients for Luna and Aero.
+- All looks are CSS in `themes.css`; Apple is the only one that uses
+  backdrop blur (on a few panels). Motion respects reduced-motion.
+- Tried and dropped on review: Skeuo, Neon, HUD and Holo.
+
+### Tests
+- `cargo test`: 115 passed. UI checked with screenshots of each look against
+  mocked data (`screenshots/themes/`).
+
+### Known limitations
+- The self-drawn frame was checked in the browser, not by hand in the
+  desktop window before release.

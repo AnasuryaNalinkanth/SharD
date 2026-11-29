@@ -12,6 +12,11 @@ updating keeps everything. The full build specification is
 
 ## Status
 
+- **Themes (0.6.0):** Settings > Appearance has ten looks: System default,
+  Default light, Default dark; Classic, Luna and Aero, which draw their own
+  period window (title bar, working menus, status bar, original pixel or
+  glossy icons); Minimalistic, Apple (liquid glass) and Monochrome (true
+  black); and a Discord-style look. All CSS, no images.
 - **Rust rewrite (0.5.0):** the whole app in Rust. Starts in about 0.05 s
   (Python: 1.8 s), uses about 11 MB of memory while idle (Python: 61 MB) and
   about 1 MB in the tray with the window closed, a 12.7 MB exe (Python:
