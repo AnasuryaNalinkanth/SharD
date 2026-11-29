@@ -49,7 +49,11 @@ pub fn remove_old_exe(exe: Option<&Path>) {
 }
 
 fn host_ok(url: &str) -> bool {
-    reqwest::Url::parse(url).is_ok_and(|u| u.scheme() == "https" && u.host_str().is_some_and(|h| DOWNLOAD_HOSTS.contains(&h)))
+    host_ok_in(url, &DOWNLOAD_HOSTS.iter().map(|h| h.to_string()).collect::<Vec<_>>(), true)
+}
+
+fn host_ok_in(url: &str, hosts: &[String], https: bool) -> bool {
+    reqwest::Url::parse(url).is_ok_and(|u| (u.scheme() == "https" || !https) && u.host_str().is_some_and(|h| hosts.iter().any(|x| x == h)))
 }
 
 pub type Restart = Box<dyn Fn(&Path) + Send + Sync>;
@@ -62,6 +66,9 @@ pub struct Updater {
     cached: Mutex<Option<(Instant, Value, Value)>>,
     busy: tokio::sync::Mutex<()>,
     pub restart: Mutex<Option<Restart>>,
+    /// Where an update may be downloaded from (GitHub; tests use a local fake).
+    pub download_hosts: Vec<String>,
+    pub require_https: bool,
 }
 
 impl Updater {
@@ -78,6 +85,8 @@ impl Updater {
             cached: Mutex::new(None),
             busy: tokio::sync::Mutex::new(()),
             restart: Mutex::new(None),
+            download_hosts: DOWNLOAD_HOSTS.iter().map(|h| h.to_string()).collect(),
+            require_https: true,
         }
     }
 
@@ -143,7 +152,7 @@ impl Updater {
             Error::Update("GitHub didn't publish a checksum for that SharD.exe, so it won't be installed".into())
         })?;
         let url = asset.get("browser_download_url").and_then(|u| u.as_str()).unwrap_or("");
-        if !host_ok(url) {
+        if !host_ok_in(url, &self.download_hosts, self.require_https) {
             return Err(Error::Update("Unexpected download address for the update".into()));
         }
         let size = asset.get("size").and_then(|s| s.as_u64()).unwrap_or(0);
@@ -176,7 +185,7 @@ impl Updater {
             .send()
             .await
             .map_err(|_| Error::Update("The update download was interrupted".into()))?;
-        if r.status().as_u16() != 200 || !host_ok(r.url().as_str()) {
+        if r.status().as_u16() != 200 || !host_ok_in(r.url().as_str(), &self.download_hosts, self.require_https) {
             return Err(Error::Update(format!("Downloading the update failed ({})", r.status().as_u16())));
         }
         let mut out = std::fs::File::create(dest).map_err(|_| {
