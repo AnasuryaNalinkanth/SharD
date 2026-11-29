@@ -1432,4 +1432,13 @@ by `build.ps1`.
 
 ### Known limits
 - Unsigned, so SmartScreen warns on the setup too (code signing costs money).
-- The setup wizard itself has not been run end to end by hand yet.
+- Tried on this PC (Inno Setup 6.7.3, setup 7.7 MB): silent install with the
+  desktop shortcut put SharD.exe and the uninstaller in
+  `%LOCALAPPDATA%\Programs\SharD`, created Start menu and desktop shortcuts
+  and the Apps entry (version 0.7.0, the Cargo version); WebView2 was
+  already present so it was skipped. A `/UPDATE` run waited while the
+  `Local\SharD-running` mutex was held, carried on within a second of its
+  release, repointed a Run value from the old portable exe to the installed
+  one, and started the installed SharD, which opened the existing data
+  signed in. Not tried: the interactive wizard pages, uninstall, the
+  media-tools download, and a real update from a GitHub release.
