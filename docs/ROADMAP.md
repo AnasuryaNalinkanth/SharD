@@ -132,6 +132,14 @@ In priority order. Details and test results in DEVLOG.
     previews of share-link files over the direct link, sample-accurate
     gapless (Web Audio), lyrics, importing a whole playlist.
 
+12. **Setup wizard (built 2026-11-29, not released):** `SharD-Setup.exe`
+    (Inno Setup, per user, no admin) with Start menu and optional desktop
+    shortcuts, an uninstaller in Settings > Apps, WebView2 if missing and
+    optional media tools; the updater runs the setup for installed copies
+    and opens the wizard for portable ones (0.8.0 also carries `SharD.exe`
+    so 0.7.0 copies can update once). The exe is no longer kept in
+    git. Possible follow-up: code signing (costs money, so not now).
+
 Not in this round: database, Android, iOS.
 
 ## Later

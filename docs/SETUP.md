@@ -29,7 +29,9 @@ Terms and Developer Policy, and SharD will not support them.
 
 ## 2. Sign in
 
-1. Start `SharD.exe`. The first screen is **Welcome to SharD**.
+1. Install SharD with `SharD-Setup.exe` from the latest release (or start a
+   portable `SharD.exe`), then open it from the Start menu. The first screen
+   is **Welcome to SharD**.
 2. The first time, paste the Application ID and press **Save**. (It is stored
    in `%LOCALAPPDATA%\SharD\app.json`; **Change Discord application** on the
    sign-in screen replaces it.)

@@ -95,7 +95,7 @@ updating keeps everything. The full build specification is
   when you sign in to Windows); turn it off with the checkbox on the sign-in
   screen, the Storage settings page or Folder sync, or under Task Manager >
   Startup apps. Opening SharD again shows the running copy. To close it completely (for
-  example before replacing `SharD.exe`), use **Quit SharD** in the tray.
+  example before installing a new build), use **Quit SharD** in the tray.
 - **Light in the background:** in the tray SharD uses a few MB of memory
   and close to no CPU. Closing the window ends the browser view completely
   (opening it again takes a second or two), SharD drops to low priority and
@@ -123,8 +123,11 @@ updating keeps everything. The full build specification is
   HEVC) can be opened with **Open in my video player**, which hands a
   verified copy to the PC's default app.
 - **Updates:** on launch SharD asks GitHub for the latest release of
-  `AnasuryaNalinkanth/SharD`; if it is newer, a banner offers **Update now**
-  (download, SHA-256 check, swap the exe, restart). **Check for updates** in
+  `AnasuryaNalinkanth/SharD`; if it is newer, a banner offers **Update now**.
+  An installed copy downloads `SharD-Setup.exe`, checks its SHA-256 and runs
+  it silently (SharD quits, setup replaces it and starts it again); a bare
+  portable `SharD.exe` (0.7.0 and older) downloads `SharD.exe` and swaps
+  itself as before. **Check for updates** in
   the sidebar asks again. Version: `version` in `rust/Cargo.toml`.
 - **Not yet:** database, Android, iOS.
 
@@ -146,13 +149,37 @@ user adds to their own server.
 | Music tags, playlists, YouTube import (yt-dlp) | `rust/src/media/` |
 | Sign in with Discord, local HTTP API | `rust/src/app/` |
 | Updates | `rust/src/updates.rs` |
+| Setup wizard (Inno Setup) | `installer/SharD.iss`, `build.ps1` |
 | Tray, window, single instance, Start with Windows | `rust/src/desktop/`, `rust/src/main.rs` |
 | UI (React, TypeScript, Vite, Tailwind) | `frontend/src` |
 
-## Run the test build
+## Install
 
-Double-click `dist\SharD.exe`. Windows SmartScreen may warn because the build
-is unsigned: choose **More info**, then **Run anyway**.
+Download `SharD-Setup.exe` from the
+[latest release](https://github.com/AnasuryaNalinkanth/SharD/releases/latest)
+and run it. Windows SmartScreen may warn because the build is unsigned:
+choose **More info**, then **Run anyway**.
+
+- Installs for your Windows account only, to
+  `%LOCALAPPDATA%\Programs\SharD`, with no admin prompt (that is also why
+  updates install without one).
+- Adds SharD to the Start menu, and to the desktop if you tick the box.
+- Installs the Microsoft Edge WebView2 Runtime if the PC lacks it (Windows 11
+  and up-to-date Windows 10 already have it).
+- Optionally downloads yt-dlp, FFmpeg and Deno for YouTube import (about
+  200 MB, from their own GitHub releases, SHA-256 checked). SharD can also
+  get them later, in Import.
+- Uninstall from **Settings > Apps > Installed apps > SharD**. Your data in
+  `%LOCALAPPDATA%\SharD` is never touched by setup or the uninstaller, so a
+  reinstall picks up where you left off.
+- If SharD is running, setup asks you to quit it from the tray first.
+- **Start with Windows** is set by SharD on its first start. If an older
+  portable `SharD.exe` had it on, setup points it at the installed copy.
+  The old portable `SharD.exe` can be deleted afterwards.
+
+Releases ship the setup only. The one exception is the first release with
+the setup (0.8.0), which also carries a bare `SharD.exe` so 0.7.0 and older
+copies, which only know that asset, can update themselves one last time.
 
 The first screen is **Sign in with Discord**. One-time setup is in
 `docs/SETUP.md`: create a Discord application, add the redirect
@@ -161,21 +188,30 @@ Your files are stored in `%LOCALAPPDATA%\SharD\users\<discord id>` (outside
 OneDrive), and logs go to `%LOCALAPPDATA%\SharD\logs\shard.log`. If something
 goes wrong, see `docs/RECOVERY.md`.
 
-## Build the .exe
+## Build the .exe and the setup
 
-Requires Rust (stable, MSVC) with the Visual Studio C++ build tools, and
-Node.js. From the `SharD` folder:
+Requires Rust (stable, MSVC) with the Visual Studio C++ build tools,
+Node.js, and Inno Setup 6.3+ (free:
+`winget install --id JRSoftware.InnoSetup -e --scope user`). From the
+`SharD` folder:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .uild.ps1
 ```
 
-This builds the UI, compiles SharD (the UI is built into the exe) and
-writes `dist\SharD.exe`.
+This builds the UI, compiles SharD (the UI is built into the exe), writes
+`dist\SharD.exe`, and builds the setup wizard `dist\SharD-Setup.exe` from
+`installer\SharD.iss` (`-NoInstaller` skips that step). It downloads
+Microsoft's WebView2 bootstrapper once into `build\installer\` and refuses it
+unless its Authenticode signature is valid and from Microsoft.
 
 To release: raise `version` in `rust/Cargo.toml`, build, and publish a
-GitHub release tagged `v<version>` with `SharD.exe` attached. Installed
-copies offer the update on their next launch.
+GitHub release tagged `v<version>` with `SharD-Setup.exe` attached
+(installed copies update by running it silently). For 0.8.0 only, also
+attach `dist\SharD.exe` so 0.7.0 copies can still update; after that,
+portable copies are moved to the installed layout by the setup wizard.
+Copies offer the update on their next launch. Neither exe is committed to
+git any more.
 
 ## Develop
 

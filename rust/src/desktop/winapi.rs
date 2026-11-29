@@ -67,6 +67,20 @@ impl Event {
     }
 }
 
+/// Held by every SharD process (app and window) for as long as it runs, so
+/// the setup wizard and uninstaller can tell SharD is open and wait for it
+/// (Inno Setup's CheckForMutexes). Setup only checks the default profile.
+pub const RUNNING_MUTEX: &str = "Local\\SharD-running";
+
+pub fn hold_running_mutex() -> Option<Event> {
+    if std::env::var_os("SHARD_DATA_DIR").is_some() {
+        return None; // tests and second profiles don't block setup
+    }
+    let n = wide(RUNNING_MUTEX);
+    let h = unsafe { CreateMutexW(std::ptr::null(), 0, n.as_ptr()) };
+    (!h.is_null()).then_some(Event(h))
+}
+
 /// If SharD is already running, ask it to show its window and return true.
 pub fn show_running_copy() -> bool {
     let Some(e) = Event::open(&show_event_name()) else { return false };

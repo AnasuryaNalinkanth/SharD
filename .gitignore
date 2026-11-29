@@ -36,3 +36,6 @@ build/
 # Browser test output
 .playwright-mcp/
 .SharD-*-old.exe
+
+# Release builds: dist\SharD.exe and dist\SharD-Setup.exe go on GitHub releases, not in git
+/SharD.exe

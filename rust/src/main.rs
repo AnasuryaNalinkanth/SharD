@@ -6,6 +6,11 @@
 //!   SharD.exe --tray     start hidden (what "Start with Windows" runs)
 //!   SharD.exe --browser  open the app in the default browser instead
 //!   SharD.exe --headless server only (prints the URL)
+//!   SharD.exe --get-media-tools  fetch missing yt-dlp/FFmpeg/Deno, then exit
+//!                        (the setup wizard's optional step)
+//!
+//! Installed by the setup wizard (installer/SharD.iss) to
+//! %LOCALAPPDATA%\Programs\SharD, or run as a bare portable SharD.exe.
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 use std::net::TcpListener;
@@ -47,6 +52,16 @@ fn token() -> String {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let has = |f: &str| args.iter().any(|a| a == f);
+    if has("--get-media-tools") {
+        // the setup wizard's optional step: yt-dlp, FFmpeg and Deno from their GitHub releases
+        util::set_log_file(&data_dir().join("logs").join("shard.log"));
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("runtime");
+        let tools = shard::media::ytdlp::Tools::new(&data_dir().join("tools"));
+        std::process::exit(if rt.block_on(tools.fetch_missing()).is_ok() { 0 } else { 1 });
+    }
+    // every SharD process holds this while it runs, so setup can wait for it
+    #[cfg(windows)]
+    let _running = shard::desktop::winapi::hold_running_mutex();
     #[cfg(windows)]
     if has("--window") {
         util::set_log_file(&data_dir().join("logs").join("window.log"));
@@ -105,10 +120,10 @@ fn main() {
         // pause transfers just before restarting into an update
         let st = state.clone();
         let handle = rt.handle().clone();
-        *updater.restart.lock().unwrap() = Some(Box::new(move |exe: &std::path::Path| {
+        *updater.restart.lock().unwrap() = Some(Box::new(move |how: &shard::updates::Relaunch| {
             let st = st.clone();
             handle.spawn(async move { st.close_library().await });
-            shard::updates::restart_into(exe);
+            shard::updates::restart_into(how);
         }));
     }
     let mut api = Api::new(state.clone(), token.clone(), max_upload, updater);

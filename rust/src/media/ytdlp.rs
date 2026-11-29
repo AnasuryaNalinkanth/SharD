@@ -311,6 +311,26 @@ impl Tools {
         Ok(())
     }
 
+    /// Fetch every tool not already on this PC, one after another (the setup
+    /// wizard's optional "media tools" step runs this through
+    /// `SharD.exe --get-media-tools`). A failed tool doesn't stop the others;
+    /// the first error is returned.
+    pub async fn fetch_missing(&self) -> Result<()> {
+        let mut first = None;
+        for t in TOOLS {
+            if self.find(t).is_none() {
+                match self.fetch(t).await {
+                    Ok(()) => crate::log_info!("Fetched {} into {}", t.label, self.dir.display()),
+                    Err(e) => {
+                        crate::log_warn!("Fetching {} failed: {e}", t.label);
+                        first.get_or_insert(e);
+                    }
+                }
+            }
+        }
+        first.map_or(Ok(()), Err)
+    }
+
     async fn fetch(&self, t: &ToolSpec) -> Result<()> {
         let fail = |m: &str| Error::User(format!("{}: {m}", t.label));
         let url = format!("{}/repos/{}/releases/latest", self.api, t.repo);

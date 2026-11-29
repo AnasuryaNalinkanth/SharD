@@ -518,12 +518,12 @@ impl<T: axum::response::IntoResponse> Parts for T {
     }
 }
 
-fn updater(base: &str, current: &str, exe: Option<std::path::PathBuf>, restarted: Arc<std::sync::Mutex<Vec<std::path::PathBuf>>>) -> shard::updates::Updater {
+fn updater(base: &str, current: &str, exe: Option<std::path::PathBuf>, restarted: Arc<std::sync::Mutex<Vec<shard::updates::Relaunch>>>) -> shard::updates::Updater {
     let mut u = shard::updates::Updater::new(current, exe);
     u.api_latest = format!("{base}/latest");
     u.download_hosts = vec!["127.0.0.1".into()];
     u.require_https = false;
-    *u.restart.lock().unwrap() = Some(Box::new(move |p: &std::path::Path| restarted.lock().unwrap().push(p.to_path_buf())));
+    *u.restart.lock().unwrap() = Some(Box::new(move |how: &shard::updates::Relaunch| restarted.lock().unwrap().push(how.clone())));
     u
 }
 
@@ -562,10 +562,76 @@ async fn updates_check_install_and_refuse_bad_downloads() {
     let u = updater(&gh, "0.5.0", Some(exe.clone()), restarted.clone());
     assert_eq!(u.install().await.unwrap(), json!({"installed": "0.6.0"}));
     assert_eq!(std::fs::read(&exe).unwrap(), new_exe);
-    assert_eq!(*restarted.lock().unwrap(), vec![exe.clone()]);
+    assert_eq!(*restarted.lock().unwrap(), vec![shard::updates::Relaunch::Exe(exe.clone())]);
     assert_eq!(std::fs::read(exe.with_file_name("SharD.old.exe")).unwrap(), b"MZ old build");
     shard::updates::remove_old_exe(Some(&exe));
     assert!(!exe.with_file_name("SharD.old.exe").exists());
     assert!(updater(&gh, "0.6.0", Some(exe.clone()), restarted.clone()).install().await.unwrap_err().to_string().contains("latest"));
 }
 
+
+/// A fake GitHub release with these assets, each served at /cdn/<name>.
+async fn fake_release(tag: &str, assets: Vec<(&'static str, Vec<u8>)>) -> String {
+    use axum::routing::get;
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    let list: Vec<Value> = assets
+        .iter()
+        .map(|(n, b)| json!({"name": n, "size": b.len(), "digest": format!("sha256:{}", shard::util::sha256_hex(b)), "browser_download_url": format!("{base}/cdn/{n}")}))
+        .collect();
+    let release = json!({"tag_name": tag, "body": "", "html_url": "https://github.com/AnasuryaNalinkanth/SharD/releases", "assets": list});
+    let mut app = axum::Router::new().route("/latest", get(move || async move { axum::Json(release) }));
+    for (n, b) in assets {
+        app = app.route(&format!("/cdn/{n}"), get(move || async move { b.clone() }));
+    }
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    base
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn updates_installed_copies_run_the_setup() {
+    use shard::updates::{Relaunch, SETUP_ARGS_SILENT, SETUP_ARGS_WIZARD, SETUP_FILE};
+    let (setup, exe_body) = (b"MZ setup wizard".repeat(50), b"MZ new exe".repeat(50));
+    let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+
+    // installed (unins000.exe next to SharD.exe): the setup, run silently; SharD.exe untouched
+    let d = tempfile::tempdir().unwrap();
+    let exe = write(&d.path().join("app"), "SharD.exe", b"MZ old build");
+    write(&d.path().join("app"), "unins000.exe", b"MZ uninstaller");
+    let both = fake_release("v0.8.0", vec![("SharD.exe", exe_body.clone()), ("SharD-Setup.exe", setup.clone())]).await;
+    let restarted = Arc::new(std::sync::Mutex::new(vec![]));
+    let u = updater(&both, "0.7.0", Some(exe.clone()), restarted.clone());
+    assert!(u.installed);
+    assert_eq!(u.check(false).await.unwrap()["can_install"], true);
+    u.install().await.unwrap();
+    let staged = exe.with_file_name(SETUP_FILE);
+    assert_eq!(*restarted.lock().unwrap(), vec![Relaunch::Setup(staged.clone(), args(&SETUP_ARGS_SILENT))]);
+    assert_eq!(std::fs::read(&staged).unwrap(), setup);
+    assert_eq!(std::fs::read(&exe).unwrap(), b"MZ old build");
+    assert!(!exe.with_file_name("SharD.old.exe").exists() && !exe.with_file_name(".SharD-update.part").exists());
+    shard::updates::remove_old_exe(Some(&exe));
+    assert!(!staged.exists(), "the next start removes the used setup");
+
+    // installed, but the release only has a bare exe: refused, nothing changes
+    let exe_only = fake_release("v0.8.0", vec![("SharD.exe", exe_body.clone())]).await;
+    let e = updater(&exe_only, "0.7.0", Some(exe.clone()), restarted.clone()).install().await.unwrap_err();
+    assert!(e.to_string().contains("SharD-Setup.exe"), "{e}");
+    assert_eq!(std::fs::read(&exe).unwrap(), b"MZ old build");
+
+    // portable copy, release with only the setup: the wizard moves it to the installed layout
+    let p = tempfile::tempdir().unwrap();
+    let pexe = write(p.path(), "SharD.exe", b"MZ portable");
+    let setup_only = fake_release("v0.8.0", vec![("SharD-Setup.exe", setup.clone())]).await;
+    let r2 = Arc::new(std::sync::Mutex::new(vec![]));
+    let u = updater(&setup_only, "0.7.0", Some(pexe.clone()), r2.clone());
+    assert!(!u.installed);
+    u.install().await.unwrap();
+    assert_eq!(*r2.lock().unwrap(), vec![Relaunch::Setup(pexe.with_file_name(SETUP_FILE), args(&SETUP_ARGS_WIZARD))]);
+    assert_eq!(std::fs::read(&pexe).unwrap(), b"MZ portable");
+
+    // portable copy, release with both: the bare exe is swapped in as before
+    let r3 = Arc::new(std::sync::Mutex::new(vec![]));
+    updater(&both, "0.7.0", Some(pexe.clone()), r3.clone()).install().await.unwrap();
+    assert_eq!(*r3.lock().unwrap(), vec![Relaunch::Exe(pexe.clone())]);
+    assert_eq!(std::fs::read(&pexe).unwrap(), exe_body);
+}

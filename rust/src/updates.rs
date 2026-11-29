@@ -1,8 +1,17 @@
-//! Check GitHub for a newer SharD release and install it, exactly like the
-//! Python build: download the release's `SharD.exe` asset over HTTPS, check
-//! it against the SHA-256 GitHub publishes (refusing an asset without one),
-//! rename the running exe to `SharD.old.exe`, move the new one in, start it
-//! after this process exits. The next start deletes `SharD.old.exe`.
+//! Check GitHub for a newer SharD release and install it. Every download is
+//! over HTTPS from GitHub only, size-capped, and checked against the SHA-256
+//! GitHub publishes (an asset without one is refused).
+//!
+//! Two layouts:
+//! - **Installed** (the setup wizard put SharD in `%LOCALAPPDATA%\Programs\SharD`,
+//!   next to `unins000.exe`): download the release's `SharD-Setup.exe`, start
+//!   it with `/VERYSILENT /UPDATE` and exit. Setup waits until SharD has quit,
+//!   updates the files and the Apps & Features entry, and starts SharD again.
+//! - **Portable** (a bare `SharD.exe`, how 0.1 to 0.7 shipped): download the
+//!   `SharD.exe` asset, rename the running exe to `SharD.old.exe`, move the
+//!   new one in, start it after this process exits. The next start deletes
+//!   `SharD.old.exe`. A release without `SharD.exe` falls back to opening the
+//!   setup wizard, which moves the portable copy to the installed layout.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -16,6 +25,13 @@ use crate::error::{Error, Result};
 pub const REPO: &str = "AnasuryaNalinkanth/SharD";
 pub const RELEASES_PAGE: &str = "https://github.com/AnasuryaNalinkanth/SharD/releases";
 pub const ASSET_NAME: &str = "SharD.exe";
+pub const SETUP_ASSET: &str = "SharD-Setup.exe";
+/// Where a verified setup waits to run, next to SharD.exe (removed on the next start).
+pub const SETUP_FILE: &str = "SharD-update-setup.exe";
+/// What setup is started with to update an installed copy.
+pub const SETUP_ARGS_SILENT: [&str; 5] = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/UPDATE"];
+/// A portable copy moving to the installed layout sees the wizard.
+pub const SETUP_ARGS_WIZARD: [&str; 2] = ["/SP-", "/UPDATE"];
 pub const DOWNLOAD_HOSTS: [&str; 3] = ["github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"];
 pub const MAX_EXE_BYTES: u64 = 300 * 1024 * 1024;
 const CACHE: Duration = Duration::from_secs(600);
@@ -45,7 +61,22 @@ pub fn old_exe_path(exe: &Path) -> PathBuf {
 pub fn remove_old_exe(exe: Option<&Path>) {
     if let Some(e) = exe.map(|p| p.to_path_buf()).or_else(running_exe) {
         let _ = std::fs::remove_file(old_exe_path(&e)); // still locked: next start tries again
+        let _ = std::fs::remove_file(e.with_file_name(SETUP_FILE));
     }
+}
+
+/// True when the setup wizard installed this SharD.exe (its uninstaller sits next to it).
+pub fn is_installed(exe: &Path) -> bool {
+    exe.parent().is_some_and(|d| d.join("unins000.exe").is_file())
+}
+
+/// How to start the new version once it is verified.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Relaunch {
+    /// the swapped-in SharD.exe, started after this process exits
+    Exe(PathBuf),
+    /// a verified setup, started now with these arguments (it waits for SharD to quit)
+    Setup(PathBuf, Vec<String>),
 }
 
 fn host_ok(url: &str) -> bool {
@@ -56,11 +87,13 @@ fn host_ok_in(url: &str, hosts: &[String], https: bool) -> bool {
     reqwest::Url::parse(url).is_ok_and(|u| (u.scheme() == "https" || !https) && u.host_str().is_some_and(|h| hosts.iter().any(|x| x == h)))
 }
 
-pub type Restart = Box<dyn Fn(&Path) + Send + Sync>;
+pub type Restart = Box<dyn Fn(&Relaunch) + Send + Sync>;
 
 pub struct Updater {
     pub current: String,
     pub exe: Option<PathBuf>,
+    /// installed by the setup wizard (see the module notes)
+    pub installed: bool,
     pub api_latest: String,
     http: reqwest::Client,
     cached: Mutex<Option<(Instant, Value, Value)>>,
@@ -75,6 +108,7 @@ impl Updater {
     pub fn new(current: &str, exe: Option<PathBuf>) -> Updater {
         Updater {
             current: current.into(),
+            installed: exe.as_deref().is_some_and(is_installed),
             exe,
             api_latest: format!("https://api.github.com/repos/{REPO}/releases/latest"),
             http: reqwest::Client::builder()
@@ -111,11 +145,11 @@ impl Updater {
             s => return Err(Error::Update(format!("GitHub answered {s} when checking for updates"))),
         }
         let release: Value = r.json().await.map_err(|_| Error::Update("GitHub's answer was unreadable".into()))?;
-        let asset = release
-            .get("assets")
-            .and_then(|a| a.as_array())
-            .and_then(|a| a.iter().find(|x| x.get("name").and_then(|n| n.as_str()) == Some(ASSET_NAME)).cloned())
-            .unwrap_or(json!({}));
+        let named = |name: &str| {
+            release.get("assets").and_then(|a| a.as_array()).and_then(|a| a.iter().find(|x| x.get("name").and_then(|n| n.as_str()) == Some(name)).cloned())
+        };
+        // installed: always the setup; portable: the bare exe, else the setup
+        let asset = if self.installed { named(SETUP_ASSET) } else { named(ASSET_NAME).or_else(|| named(SETUP_ASSET)) }.unwrap_or(json!({}));
         let latest = release.get("tag_name").and_then(|t| t.as_str()).unwrap_or("").trim_start_matches('v').to_string();
         let notes: String = release.get("body").and_then(|b| b.as_str()).unwrap_or("").chars().take(4000).collect();
         let avail = matches!((parse_version(&latest), parse_version(&self.current)), (Some(l), Some(m)) if l > m);
@@ -145,12 +179,15 @@ impl Updater {
         }
         let exe = self.exe.clone().ok_or_else(|| Error::Update("Updates install only in SharD.exe. Download it from the releases page.".into()))?;
         if !asset.as_object().is_some_and(|o| !o.is_empty()) {
-            return Err(Error::Update("That release has no SharD.exe to download".into()));
+            return Err(Error::Update(format!("That release has no {} to download", if self.installed { SETUP_ASSET } else { ASSET_NAME })));
         }
+        let name = asset.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string();
+        let is_setup = name == SETUP_ASSET;
         let digest = asset.get("digest").and_then(|d| d.as_str()).unwrap_or("");
-        let sha = digest.strip_prefix("sha256:").filter(|h| crate::util::is_hex(h, 64)).ok_or_else(|| {
-            Error::Update("GitHub didn't publish a checksum for that SharD.exe, so it won't be installed".into())
-        })?;
+        let sha = digest
+            .strip_prefix("sha256:")
+            .filter(|h| crate::util::is_hex(h, 64))
+            .ok_or_else(|| Error::Update(format!("GitHub didn't publish a checksum for that {name}, so it won't be installed")))?;
         let url = asset.get("browser_download_url").and_then(|u| u.as_str()).unwrap_or("");
         if !host_ok_in(url, &self.download_hosts, self.require_https) {
             return Err(Error::Update("Unexpected download address for the update".into()));
@@ -162,16 +199,23 @@ impl Updater {
         let part = exe.with_file_name(".SharD-update.part");
         let r = async {
             self.download(url, &part, size, sha).await?;
-            swap(&exe, &part)
+            if is_setup {
+                let setup = exe.with_file_name(SETUP_FILE);
+                crate::util::replace(&part, &setup)?;
+                let args = if self.installed { &SETUP_ARGS_SILENT[..] } else { &SETUP_ARGS_WIZARD[..] };
+                Ok(Relaunch::Setup(setup, args.iter().map(|a| a.to_string()).collect()))
+            } else {
+                swap(&exe, &part).map(|_| Relaunch::Exe(exe.clone()))
+            }
         }
         .await;
         let _ = std::fs::remove_file(&part);
-        r?;
-        crate::log_info!("Updated SharD {} -> {}; restarting", self.current, info["latest"]);
+        let relaunch = r?;
+        crate::log_info!("Updating SharD {} -> {} ({}); restarting", self.current, info["latest"], if is_setup { "setup" } else { "exe swap" });
         if let Some(f) = self.restart.lock().unwrap().as_ref() {
-            f(&exe);
+            f(&relaunch);
         } else {
-            restart_into(&exe);
+            restart_into(&relaunch);
         }
         Ok(json!({"installed": info["latest"]}))
     }
@@ -221,19 +265,30 @@ pub fn swap(exe: &Path, new: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Start `exe` after this process has exited (it frees the port), then exit.
-pub fn restart_into(exe: &Path) {
+/// Start the new version, then exit. A swapped exe starts after this process
+/// has exited (it frees the port); setup starts now and itself waits until
+/// every SharD process is gone (the `Local\SharD-running` mutex).
+pub fn restart_into(how: &Relaunch) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const DETACHED_PROCESS: u32 = 0x0000_0008;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let _ = std::process::Command::new("cmd")
-            .args(["/c", "ping", "-n", "4", "127.0.0.1", ">nul", "&", "start", ""])
-            .arg(exe)
-            .creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW)
-            .spawn();
+        match how {
+            Relaunch::Exe(exe) => {
+                let _ = std::process::Command::new("cmd")
+                    .args(["/c", "ping", "-n", "4", "127.0.0.1", ">nul", "&", "start", ""])
+                    .arg(exe)
+                    .creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW)
+                    .spawn();
+            }
+            Relaunch::Setup(setup, args) => {
+                let _ = std::process::Command::new(setup).args(args).creation_flags(DETACHED_PROCESS).spawn();
+            }
+        }
     }
+    #[cfg(not(windows))]
+    let _ = how;
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_millis(500));
         std::process::exit(0);
@@ -264,7 +319,11 @@ mod tests {
         swap(&exe, &new).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), b"new");
         assert_eq!(std::fs::read(d.path().join("SharD.old.exe")).unwrap(), b"old");
+        std::fs::write(d.path().join(SETUP_FILE), b"setup").unwrap();
         remove_old_exe(Some(&exe));
-        assert!(!d.path().join("SharD.old.exe").exists());
+        assert!(!d.path().join("SharD.old.exe").exists() && !d.path().join(SETUP_FILE).exists());
+        assert!(!is_installed(&exe));
+        std::fs::write(d.path().join("unins000.exe"), b"").unwrap();
+        assert!(is_installed(&exe));
     }
 }

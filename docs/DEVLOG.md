@@ -1377,3 +1377,59 @@ bridge (save dialogs, folder picker, open in app, Start with Windows).
   renamed aside to `.SharD-0.6.0-old.exe`); `main` pushed and published as
   GitHub release v0.7.0 (asset `SharD.exe`, SHA-256
   `5b6ed9b266c3aece9d96c15971732be87be31b3b120a6fad9b4f57355dbe20de`).
+
+## 2026-11-29: setup wizard (not released)
+
+Releases move from a bare `SharD.exe` to a standard Windows setup,
+`SharD-Setup.exe`, built with Inno Setup (free) from `installer/SharD.iss`
+by `build.ps1`.
+
+- **Where:** per user, `%LOCALAPPDATA%\Programs\SharD` (Inno `{autopf}` with
+  `PrivilegesRequired=lowest`). No admin prompt, the updater can replace
+  files there without UAC, and it matches the per-user HKCU Run entry.
+  Program Files was ruled out because every update would then need admin.
+- **Wizard:** Start menu entry always, desktop shortcut as an unticked
+  checkbox, optional "download the YouTube import tools" (runs
+  `SharD.exe --get-media-tools`, which reuses the yt-dlp module's GitHub +
+  SHA-256 fetch for whatever is missing), launch at the end. Uninstaller
+  registered in Settings > Apps.
+- **WebView2:** installed only if the EdgeUpdate `pv` value is missing
+  (HKLM 32/64 and HKCU). The Microsoft Evergreen bootstrapper is bundled;
+  `build.ps1` downloads it once into `build\installer\` and refuses it unless
+  its Authenticode signature is valid and from Microsoft Corporation.
+- **Data:** `%LOCALAPPDATA%\SharD` is never touched, including on uninstall
+  (the uninstaller says where it was kept).
+- **Running copy:** every SharD process (app and window) now holds the
+  `Local\SharD-running` mutex (`winapi::hold_running_mutex`, skipped when
+  `SHARD_DATA_DIR` is set). Setup and the uninstaller ask you to quit
+  SharD from the tray while it exists; silent runs wait up to 60 s.
+  Restart Manager is off (`CloseApplications=no`).
+- **Start with Windows:** SharD still sets it on its first start. After
+  install, if the Run value points at any SharD (an old portable exe), setup
+  repoints it to `"{app}\SharD.exe" --tray`; an "off" choice is left alone.
+  Uninstall removes the Run and StartupApproved values only if they point
+  into the install folder. `refresh_autostart` also repoints on start.
+- **Updater (`updates.rs`):** an installed copy (`unins000.exe` next to the
+  exe) downloads the `SharD-Setup.exe` asset (same GitHub-only, size-capped,
+  SHA-256-required rules), stages it as `SharD-update-setup.exe`, starts it
+  with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /UPDATE` and exits.
+  Setup waits for the mutex, installs, and starts SharD again. A portable
+  copy swaps in the `SharD.exe` asset as before; if a release has none it
+  opens the setup wizard (`/SP- /UPDATE`), which moves it to the installed
+  layout. The next start deletes the staged setup. `Restart` now gets a
+  `Relaunch` (`Exe` or `Setup`).
+- **Release assets:** the setup only. 0.8.0, the first with the setup, also
+  carries `SharD.exe` because 0.7.0 copies only look for that name.
+- **Git:** root `SharD.exe` removed from the tree and ignored (the local file
+  stays). Its old versions are still in history; removing them needs a
+  history rewrite and a force push, so that waits for the user.
+
+### Tests
+- `cargo test`: 132 passed (new: `updates_installed_copies_run_the_setup`:
+  installed copy runs the silent setup and leaves SharD.exe alone, refuses a
+  release without the setup, portable copy falls back to the wizard or swaps
+  the exe; staged setup cleaned up on next start).
+
+### Known limits
+- Unsigned, so SmartScreen warns on the setup too (code signing costs money).
+- The setup wizard itself has not been run end to end by hand yet.
