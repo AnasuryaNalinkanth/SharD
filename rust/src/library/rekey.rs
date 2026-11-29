@@ -47,6 +47,8 @@ pub struct KeyChange {
     error: Mutex<Option<String>>,
     last: Mutex<Option<Value>>,
     lock: tokio::sync::Mutex<()>,
+    /// Tests: stop (as if SharD were closed) after this many manifest swaps.
+    pub crash_after_swaps: Mutex<Option<usize>>,
 }
 
 impl KeyChange {
@@ -59,6 +61,7 @@ impl KeyChange {
             error: Mutex::new(None),
             last: Mutex::new(None),
             lock: tokio::sync::Mutex::new(()),
+            crash_after_swaps: Mutex::new(None),
         }
     }
 
@@ -338,8 +341,14 @@ impl KeyChange {
             _ => Map::new(),
         };
         *self.progress.lock().unwrap() = (0, recs.len() as u64);
+        let mut swapped = 0;
         for (fid, rec) in recs {
             self.check()?;
+            if self.crash_after_swaps.lock().unwrap().is_some_and(|n| swapped >= n) {
+                *self.crash_after_swaps.lock().unwrap() = None;
+                return Err(Error::Stopping);
+            }
+            swapped += 1;
             let _g = lib.meta_lock.lock();
             if let Ok(cur) = lib.store().load(&fid) {
                 if cur.key_ref.as_deref() != Some(&new.key_ref()) && cur.wrapped_key.as_deref() == rec.get("old_wrapped").and_then(|w| w.as_str()) {

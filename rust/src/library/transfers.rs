@@ -468,6 +468,17 @@ impl TransferManager {
         }));
     }
 
+    /// Ask the worker to stop after its current piece (no waiting).
+    pub fn stop_now(&self) {
+        {
+            let mut st = self.state.lock().unwrap();
+            st.stop = true;
+            st.closed = true;
+        }
+        self.kick.notify_waiters();
+        self.kick.notify_one();
+    }
+
     /// Stop after the current piece; unfinished jobs resume on next open.
     pub async fn close(&self, timeout: Option<Duration>) {
         {

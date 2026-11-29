@@ -44,7 +44,7 @@ pub struct Api {
     pub frontend: Option<&'static include_dir::Dir<'static>>,
     /// Tests swap Discord's bot setup for a fake.
     pub make_setup: Box<dyn Fn(&str) -> DiscordSetup + Send + Sync>,
-    pub make_adapter: Box<dyn Fn(&str, &str) -> crate::error::Result<DynStorage> + Send + Sync>,
+    pub make_adapter: Box<dyn Fn(&str, &str, usize) -> crate::error::Result<DynStorage> + Send + Sync>,
 }
 
 impl Api {
@@ -59,7 +59,7 @@ impl Api {
             open_dir: None,
             frontend: None,
             make_setup: Box::new(move |t| DiscordSetup::new(&net, t)),
-            make_adapter: Box::new(move |t, ch| Ok(Arc::new(DiscordStorage::new(&net2, t, ch, crate::config::DEFAULT_DISCORD_MAX_UPLOAD_BYTES)?) as DynStorage)),
+            make_adapter: Box::new(move |t, ch, cap| Ok(Arc::new(DiscordStorage::new(&net2, t, ch, cap)?) as DynStorage)),
         }
     }
 
@@ -1407,7 +1407,8 @@ async fn settings_connect(State(api): S, b: Bytes) -> R {
     let index_ch = setup.ensure_storage_channel(&b.server_id, INDEX_CHANNEL_NAME).await.map_err(bad)?;
     let sid = crate::storage::discord::id_string(storage_ch.get("id"));
     let iid = crate::storage::discord::id_string(index_ch.get("id"));
-    let adapter = (api.make_adapter)(&token, &sid).map_err(bad)?;
+    let cap = std::env::var("DISCORD_MAX_UPLOAD_BYTES").ok().and_then(|v| v.parse().ok()).unwrap_or(crate::config::DEFAULT_DISCORD_MAX_UPLOAD_BYTES);
+    let adapter = (api.make_adapter)(&token, &sid, cap).map_err(bad)?;
     // prove a full round trip before switching anything over
     let probe = bytes::Bytes::from(util::random_bytes::<1024>().to_vec());
     let r = adapter.put(probe.clone()).await.map_err(bad)?;
@@ -1416,7 +1417,7 @@ async fn settings_connect(State(api): S, b: Bytes) -> R {
     if util::sha256_hex(&back.map_err(bad)?) != util::sha256_hex(&probe) {
         return Err(ApiError::new(400, "Test upload came back different"));
     }
-    let index_adapter = (api.make_adapter)(&token, &iid).map_err(bad)?;
+    let index_adapter = (api.make_adapter)(&token, &iid, crate::config::DEFAULT_DISCORD_MAX_UPLOAD_BYTES).map_err(bad)?;
     let path = cfg_path(&api)?;
     let mut cfg = UserConfig::load(&path);
     let again = cfg.discord_guild_id == b.server_id && !cfg.discord_bot_token.is_empty();

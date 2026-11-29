@@ -239,7 +239,7 @@ impl Library {
         };
         let lib = Library::with_engine(root, net.clone(), engine)?;
         if !cfg.discord_bot_token.is_empty() && util::is_snowflake(&cfg.discord_index_channel_id) {
-            if let Ok(idx) = DiscordStorage::new(&net, &cfg.discord_bot_token, &cfg.discord_index_channel_id, settings.discord_max_upload) {
+            if let Ok(idx) = DiscordStorage::new(&net, &cfg.discord_bot_token, &cfg.discord_index_channel_id, crate::config::DEFAULT_DISCORD_MAX_UPLOAD_BYTES) {
                 lib.set_backup(Some(Arc::new(idx)));
             }
         }

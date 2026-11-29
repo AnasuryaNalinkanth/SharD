@@ -523,7 +523,7 @@ pub async fn serve(state: Arc<shard::app::state::AppState>, api_net: Option<Net>
     if let Some(net) = api_net {
         let (n1, n2) = (net.clone(), net);
         api.make_setup = Box::new(move |t| shard::storage::discord::DiscordSetup::new(&n1, t));
-        api.make_adapter = Box::new(move |t, ch| Ok(Arc::new(shard::storage::discord::DiscordStorage::new(&n2, t, ch, CAP)?) as DynStorage));
+        api.make_adapter = Box::new(move |t, ch, cap| Ok(Arc::new(shard::storage::discord::DiscordStorage::new(&n2, t, ch, cap)?) as DynStorage));
     }
     api.open_dir = None;
     let app = shard::app::api::router(Arc::new(api));
@@ -547,4 +547,104 @@ pub async fn signed_in(root: &Path, net: Net) -> Arc<shard::app::state::AppState
     std::fs::write(root.join("session.json"), json!({"user_id": uid}).to_string()).unwrap();
     assert!(st.resume().await);
     st
+}
+
+// --- local storage with a hook before each put (pause, stop, fail) ----------------------
+
+pub type PutHook = Box<dyn Fn(u64) + Send + Sync>;
+
+pub struct Hooked {
+    pub inner: LocalStorage,
+    pub hook: Mutex<Option<Arc<PutHook>>>,
+}
+
+impl Hooked {
+    pub fn new(root: &Path, plan: shard::storage::local::FaultPlan) -> Arc<Hooked> {
+        Arc::new(Hooked { inner: LocalStorage::new(root, CAP).unwrap().with_faults(plan), hook: Mutex::new(None) })
+    }
+
+    pub fn set(&self, f: impl Fn(u64) + Send + Sync + 'static) {
+        *self.hook.lock().unwrap() = Some(Arc::new(Box::new(f)));
+    }
+
+    pub fn puts(&self) -> u64 {
+        self.inner.put_calls.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub fn gets(&self) -> u64 {
+        self.inner.get_calls.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl shard::storage::Storage for Hooked {
+    fn caps(&self) -> &shard::storage::Caps {
+        self.inner.caps()
+    }
+    fn put(&self, data: bytes::Bytes) -> futures_util::future::BoxFuture<'_, shard::error::Result<String>> {
+        let h = self.hook.lock().unwrap().clone();
+        let n = self.puts() + 1;
+        Box::pin(async move {
+            if let Some(h) = h {
+                tokio::task::block_in_place(|| h(n));
+            }
+            self.inner.put(data).await
+        })
+    }
+    fn get<'a>(&'a self, r: &'a str) -> futures_util::future::BoxFuture<'a, shard::error::Result<bytes::Bytes>> {
+        self.inner.get(r)
+    }
+    fn delete<'a>(&'a self, r: &'a str) -> futures_util::future::BoxFuture<'a, shard::error::Result<()>> {
+        self.inner.delete(r)
+    }
+    fn health(&self) -> futures_util::future::BoxFuture<'_, bool> {
+        self.inner.health()
+    }
+    fn list_refs(&self) -> futures_util::future::BoxFuture<'_, shard::error::Result<Vec<String>>> {
+        self.inner.list_refs()
+    }
+    fn remove_stale_temp_files(&self) -> usize {
+        self.inner.remove_stale_temp_files()
+    }
+}
+
+/// A library like `local_library` but with a chosen adapter and engine retry.
+pub fn library_on(root: &Path, adapter: DynStorage, retry: RetryPolicy) -> Arc<Library> {
+    let engine = FileEngine::new(
+        adapter,
+        ManifestStore::open(&root.join("manifests")).unwrap(),
+        CHUNK,
+        &root.join("staging"),
+        retry,
+        vec![],
+        Some(Arc::new(Keyring::open(&root.join("keys")).unwrap())),
+        true,
+    )
+    .unwrap();
+    Library::with_engine(root, Net::new("http://127.0.0.1:9"), engine).unwrap()
+}
+
+// --- several "PCs" sharing one fake Discord ------------------------------------------------
+
+pub async fn pc(fake: &FakeDiscord, root: &Path) -> Server {
+    std::env::set_var("CHUNK_SIZE_BYTES", "1000");
+    std::env::set_var("LOCAL_OBJECT_LIMIT_BYTES", "2000");
+    std::env::set_var("DISCORD_MAX_UPLOAD_BYTES", "2000");
+    let st = signed_in(root, fake.net()).await;
+    serve(st, Some(fake.net())).await
+}
+
+pub async fn connect(s: &Server) -> Value {
+    let (c, v) = s.json(s.post("/api/settings/discord/connect").json(&json!({"bot_token": TOKEN, "server_id": GUILD_ID, "server_name": "SharD"}))).await;
+    assert_eq!(c, 200, "{v}");
+    v
+}
+
+pub fn index_channel(fake: &FakeDiscord) -> String {
+    fake.s().guild_channels.iter().find(|c| c["name"] == "shard-index").map(|c| c["id"].as_str().unwrap().to_string()).unwrap()
+}
+
+pub async fn upload(s: &Server, name: &str, body: &[u8], folder: &str) -> Value {
+    let r = s.http.post(s.url(&format!("/api/files?name={}&folder={folder}", shard::app::oauth::urlencode(name)))).header("X-SharD-Token", APP_TOKEN).body(body.to_vec()).send().await.unwrap();
+    assert_eq!(r.status(), 201, "{}", r.text().await.unwrap());
+    r.json().await.unwrap()
 }

@@ -149,6 +149,7 @@ pub async fn split_file(source: &Path, adapter: DynStorage, opts: SplitOpts<'_>)
     drop(buf);
 
     let verify = !opts.skip_verify;
+    let sequential = crate::storage::workers_for(adapter.as_ref()) <= 1;
     let mut pending: BTreeMap<u64, JoinHandle<Result<ChunkEntry>>> = BTreeMap::new();
     let mut seq = entries.len() as u64;
 
@@ -185,9 +186,21 @@ pub async fn split_file(source: &Path, adapter: DynStorage, opts: SplitOpts<'_>)
             .await;
             full = hasher;
             let entry = ChunkEntry { sequence: seq, offset, length: n as u64, sha256: digest, storage_ref: String::new() };
-            pending.insert(seq, tokio::spawn(store_piece(adapter.clone(), opts.retry, verify, entry, blob, blob_digest)));
             offset += n as u64;
             seq += 1;
+            if sequential {
+                // one piece at a time (local storage): store, then checkpoint
+                entries.push(store_piece(adapter.clone(), opts.retry, verify, entry, blob, blob_digest).await?);
+                kept = entries.len(); // the callback checkpoints first, then may stop us
+                if let Some(cb) = opts.on_chunk {
+                    cb(&entries)?;
+                }
+                if (n as u64) < chunk_size {
+                    break;
+                }
+                continue;
+            }
+            pending.insert(seq - 1, tokio::spawn(store_piece(adapter.clone(), opts.retry, verify, entry, blob, blob_digest)));
             // commit finished pieces in order; wait while the window is full
             while let Some((&first, h)) = pending.iter().next() {
                 let full_window = pending.len() >= limit_of(adapter.as_ref()) + 1;
@@ -196,10 +209,10 @@ pub async fn split_file(source: &Path, adapter: DynStorage, opts: SplitOpts<'_>)
                 }
                 let h = pending.remove(&first).unwrap();
                 entries.push(h.await.map_err(|e| Error::Storage(format!("upload task failed: {e}")))??);
+                kept = entries.len(); // the callback checkpoints first, then may stop us
                 if let Some(cb) = opts.on_chunk {
                     cb(&entries)?;
                 }
-                kept = entries.len();
             }
             if (n as u64) < chunk_size {
                 break;
@@ -208,10 +221,10 @@ pub async fn split_file(source: &Path, adapter: DynStorage, opts: SplitOpts<'_>)
         while let Some((first, h)) = pending.pop_first() {
             let _ = first;
             entries.push(h.await.map_err(|e| Error::Storage(format!("upload task failed: {e}")))??);
+            kept = entries.len();
             if let Some(cb) = opts.on_chunk {
                 cb(&entries)?;
             }
-            kept = entries.len();
         }
         Ok(())
     }
