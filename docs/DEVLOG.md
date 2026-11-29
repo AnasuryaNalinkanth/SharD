@@ -1212,3 +1212,46 @@ pulling from the sharer's PC while it's online.
   renamed aside to `.SharD-0.3.1-old.exe`); `main` pushed and published as
   GitHub release v0.4.0 (asset `SharD.exe`, SHA-256
   `6637e51e06bc747a8334d019e6af2c0c973332c84b2636f08a0bcb764a7c9e2c`).
+
+## 2026-11-29: Rust rewrite (0.5.0)
+
+The whole app is rewritten in Rust (`rust/`) and the Python backend is
+removed. The React UI is unchanged: the Rust server answers the same API
+routes, and the window process provides the same `window.pywebview.api`
+bridge (save dialogs, folder picker, open in app, Start with Windows).
+
+### Same data, same protocols
+- Manifests, keyring, index backup entries (`SHDX1`), activity lines
+  (`SHDA1`), share links and bundles (`SHDL1`), link keys (password and
+  person), transfer jobs, `sync.json`, and the direct-transfer handshake and
+  packets are byte-compatible with 0.4.0. Checked by tests that ran the
+  Python build: a Python-made library restored byte-identical in Rust,
+  Rust's writes restored in Python, and a Python PC served pieces to a Rust
+  PC over UDP.
+- Same data folder (`%LOCALAPPDATA%\SharD`), port 53134, Start with Windows
+  entry, single-instance event and exe name, so the 0.4.0 updater installs
+  0.5.0 like any other update and everything carries over.
+
+### Built
+- Engine: AES-256-GCM through ring (3.9 GB/s encrypt, 3.3 GB/s decrypt here;
+  Python 1.8 / 1.7), in-place encryption, pieces read and encrypted while
+  earlier ones upload. Manifests are kept in memory instead of re-read from
+  disk on every list.
+- HTTP server: axum on tokio; Discord through reqwest with the Windows TLS
+  stack. Window: wry (WebView2) in its own process; tray: tray-icon.
+- A bug found while porting the tests and fixed: a piece checkpointed just
+  before the app closed could be deleted on the way out.
+- Similar-photo duplicates now also match when re-encoding flips a bit or
+  two of the picture hash.
+
+### Measured (`rust/BENCHMARKS.md`)
+- Start 44 ms (Python 1,844 ms), idle 11 MB (61 MB), peak during a 400 MB
+  upload and download 32 MB (122 MB), local rebuild 272 MB/s (133 MB/s),
+  list of 300 files 27 ms (117 ms), exe 12.7 MB (31.5 MB). Tray with the
+  window closed: about 1 MB. Discord transfer speed is unchanged.
+
+### Tests
+- `cargo test`: 117 tests (engine, Discord over a fake server, API, transfers,
+  key change, sharing, direct transfers, sign-in, folder sync with the
+  watcher, backup and restore across PCs, activity, photos, previews,
+  updates).

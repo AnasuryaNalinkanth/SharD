@@ -5,6 +5,8 @@ History and test results are in [DEVLOG.md](DEVLOG.md).
 
 ## Where things stand
 
+- 0.5.0 (2026-11-29): the whole app rewritten in Rust; the Python backend is gone. Same data and protocols, so updating keeps everything.
+
 - **Sign in with Discord:** official OAuth2 (authorization code + PKCE,
   `identify` only) on the first-launch screen; per-account library on the PC.
 - **Encryption:** AES-256-GCM per piece, recovery key, encrypted file-list

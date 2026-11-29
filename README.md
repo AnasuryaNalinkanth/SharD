@@ -2,12 +2,22 @@
 
 Your digital life. Piece by piece.
 
-SharD is a Drive and Photos style app that splits files into binary chunks
-on the backend, stores them through an interchangeable storage adapter, and
-rebuilds them byte for byte on download. The full build specification is
+SharD is a Drive and Photos style app that splits files into encrypted
+pieces, stores them in your own Discord server through your own bot, and
+rebuilds them byte for byte on download. Since 0.5.0 SharD is written in
+Rust (`rust/`); the React UI is in `frontend/`. Data, keys, links and the
+direct-transfer protocol are the same as the Python builds (0.1 to 0.4), so
+updating keeps everything. The full build specification is
 `SharD_Project_Specification.md` (kept outside this repo).
 
 ## Status
+
+- **Rust rewrite (0.5.0):** the whole app in Rust. Starts in about 0.05 s
+  (Python: 1.8 s), uses about 11 MB of memory while idle (Python: 61 MB) and
+  about 1 MB in the tray with the window closed, a 12.7 MB exe (Python:
+  31.5 MB), twice as fast encryption and local rebuilds. Measurements:
+  `rust/BENCHMARKS.md`. Transfers over Discord are about as fast as before
+  (Discord and the network set that speed).
 
 - **Phase 1, core engine:** done.
 - **Phase 2, storage abstraction:** done.
@@ -45,8 +55,7 @@ rebuilds them byte for byte on download. The full build specification is
   `docs/RECOVERY.md`.
 - **Faster transfers (0.3.0):** several pieces at once, Discord rate limits
   followed from its headers, full-size pieces, batched download links; live
-  speed and time left in Transfers. `python -m tools.bench_transfers` in
-  `backend` times it over a simulated connection.
+  speed and time left in Transfers.
 - **Version history:** uploading a file with the same name into the same
   folder keeps the old copy (last 10). Right-click, **Version history** to
   open, download, restore or delete older versions.
@@ -66,7 +75,7 @@ rebuilds them byte for byte on download. The full build specification is
   screen, the Storage settings page or Folder sync, or under Task Manager >
   Startup apps. Opening SharD again shows the running copy. To close it completely (for
   example before replacing `SharD.exe`), use **Quit SharD** in the tray.
-- **Light in the background (0.3.1):** in the tray SharD uses about 65 MB of memory
+- **Light in the background:** in the tray SharD uses a few MB of memory
   and close to no CPU. Closing the window ends the browser view completely
   (opening it again takes a second or two), SharD drops to low priority and
   Windows efficiency mode while nothing is transferring, and memory used by a
@@ -95,7 +104,7 @@ rebuilds them byte for byte on download. The full build specification is
 - **Updates:** on launch SharD asks GitHub for the latest release of
   `AnasuryaNalinkanth/SharD`; if it is newer, a banner offers **Update now**
   (download, SHA-256 check, swap the exe, restart). **Check for updates** in
-  the sidebar asks again. Version: `backend/app/__init__.py`.
+  the sidebar asks again. Version: `version` in `rust/Cargo.toml`.
 - **Not yet:** database, Android, iOS.
 
 SharD never uses self-bots, never asks for or stores a Discord account token,
@@ -104,30 +113,19 @@ user adds to their own server.
 
 | Piece | File |
 |---|---|
-| Settings from env | `backend/app/core/config.py` |
-| Storage adapter interface | `backend/app/storage/base.py` |
-| Local adapter (object cap, fault injection, traversal-safe refs) | `backend/app/storage/local.py` |
-| Splitter / verified reconstruction | `backend/app/services/chunking.py`, `reconstruction.py` |
-| Manifest, manifest store | `backend/app/services/manifest.py`, `manifest_store.py` |
-| Health scan, reconciliation, retries | `backend/app/services/health.py`, `reconcile.py`, `retry.py` |
-| Engine facade | `backend/app/services/engine.py` |
-| Durable transfers (resume, retry, cancel) | `backend/app/services/transfers.py` |
-| Library and thumbnails | `backend/app/services/library.py`, `thumbnails.py` |
-| Folders, trash, search | `backend/app/services/folders.py`, `library.py` |
-| Albums, duplicates, date taken | `backend/app/services/albums.py`, `backend/app/api/photos.py`, `thumbnails.py`, `frontend/src/components/Photos.tsx` |
-| Stars, recents, versions, usage, bulk actions, zip jobs | `library.py`, `transfers.py`, `backend/app/api/files.py` |
-| Range streaming for previews (piece cache, read-ahead) | `backend/app/services/streaming.py` |
-| Video frame / PDF page thumbnails (in the app) | `frontend/src/previews.ts` |
-| Local HTTP API | `backend/app/main.py`, `backend/app/api/files.py` |
-| Discord adapter and setup | `backend/app/storage/discord.py` |
-| Storage settings API | `backend/app/api/settings.py`, `backend/app/core/user_config.py` |
-| Sign in with Discord (OAuth2 + PKCE) | `backend/app/core/discord_oauth.py`, `backend/app/api/auth.py` |
-| Signed-in user, per-user library, session | `backend/app/core/app_state.py` |
-| Share links (owner and recipient) | `backend/app/services/sharing.py`, `backend/app/storage/discord_links.py`, `backend/app/api/sharing.py`, `frontend/src/components/Sharing.tsx` |
-| Direct PC-to-PC transfers (STUN, hole punching, encrypted UDP stream, signaling) | `backend/app/peer/`, `backend/app/api/peer.py`, `frontend/src/components/DirectTransfers.tsx` |
-| Update check and install | `backend/app/services/updates.py`, `backend/app/api/updates.py`, `frontend/src/components/Updates.tsx` |
-| Desktop launcher | `backend/shard_desktop.py` |
-| UI (React, TypeScript, Vite, Tailwind) | `frontend/src` (sign-in screen: `components/SignIn.tsx`) |
+| Encryption, keyring, recovery key | `rust/src/crypto.rs` |
+| Manifests and the manifest store | `rust/src/manifest.rs` |
+| Storage adapters (local, Discord, webhooks, rate limits) | `rust/src/storage/` |
+| Splitter, verified rebuild, range streaming | `rust/src/engine/` |
+| Library: folders, trash, versions, albums, duplicates | `rust/src/library/mod.rs`, `folders.rs`, `albums.rs` |
+| Durable transfers, folder sync, key change | `rust/src/library/transfers.rs`, `sync.rs`, `rekey.rs` |
+| File-list backup and activity log | `rust/src/library/backup.rs`, `activity.rs` |
+| Share links and link keys | `rust/src/sharing/` |
+| Direct PC-to-PC transfers | `rust/src/peer/` |
+| Sign in with Discord, local HTTP API | `rust/src/app/` |
+| Updates | `rust/src/updates.rs` |
+| Tray, window, single instance, Start with Windows | `rust/src/desktop/`, `rust/src/main.rs` |
+| UI (React, TypeScript, Vite, Tailwind) | `frontend/src` |
 
 ## Run the test build
 
@@ -143,44 +141,38 @@ goes wrong, see `docs/RECOVERY.md`.
 
 ## Build the .exe
 
-Requires Python 3.11+ and Node.js. From the `SharD` folder:
+Requires Rust (stable, MSVC) with the Visual Studio C++ build tools, and
+Node.js. From the `SharD` folder:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\build.ps1
+powershell -ExecutionPolicy Bypass -File .uild.ps1
 ```
 
-This installs pinned dependencies, builds the UI, and writes `dist\SharD.exe`.
+This builds the UI, compiles SharD (the UI is built into the exe) and
+writes `dist\SharD.exe`.
 
-To release: raise `__version__` in `backend/app/__init__.py`, build, and
-publish a GitHub release tagged `v<version>` with `SharD.exe` attached.
-Installed copies offer the update on their next launch.
+To release: raise `version` in `rust/Cargo.toml`, build, and publish a
+GitHub release tagged `v<version>` with `SharD.exe` attached. Installed
+copies offer the update on their next launch.
 
 ## Develop
 
 ```powershell
-cd backend
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
-cd ..\frontend; npm ci; npm run build; cd ..\backend
-.\.venv\Scripts\python.exe shard_desktop.py            # app window
-.\.venv\Scripts\python.exe shard_desktop.py --browser  # in your browser instead
+cd frontend; npm ci; npm run build; cd ..
+ust
+cargo run --release              # app window and tray
+cargo run --release -- --browser # in your browser instead
 ```
 
 ## Tests
 
 ```powershell
-cd backend
-.\.venv\Scripts\python.exe -m pytest
+cd rust
+cargo test
 ```
 
-Opt-in 1 GB integration test (needs about 3.5 GB free in your temp folder):
-
-```powershell
-cd backend
-$env:SHARD_RUN_LARGE = '1'; .\.venv\Scripts\python.exe -m pytest tests/test_large.py -s; Remove-Item Env:SHARD_RUN_LARGE
-```
-
-All tests write only inside pytest's temporary directories.
+The tests run against a fake Discord on a local port and write only to
+temporary folders.
 
 ## Security notes for the test build
 
@@ -198,9 +190,9 @@ page inside the app.
 
 ## Configuration
 
-See `.env.example`. The chunk size (default 10,000,000 bytes) may not exceed
-the simulated object cap (default 20,000,000 bytes). These are local
-simulation values, not verified limits of any remote provider.
+Power users can override `CHUNK_SIZE_BYTES`, `LOCAL_OBJECT_LIMIT_BYTES`,
+`DISCORD_MAX_UPLOAD_BYTES`, `SHARD_PORT` and `SHARD_DATA_DIR` with
+environment variables. The defaults are what the app needs.
 
 ## Development log
 

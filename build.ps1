@@ -1,15 +1,8 @@
-# Build SharD.exe (Windows test build).
+# Build SharD.exe (Rust).
 # Usage, from the SharD folder:   powershell -ExecutionPolicy Bypass -File .\build.ps1
 # Output: dist\SharD.exe
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
-$py = Join-Path $root 'backend\.venv\Scripts\python.exe'
-
-if (-not (Test-Path $py)) {
-    python -m venv (Join-Path $root 'backend\.venv')
-}
-& $py -m pip install -q -r (Join-Path $root 'backend\requirements-build.txt')
-if ($LASTEXITCODE) { throw 'pip install failed' }
 
 Push-Location (Join-Path $root 'frontend')
 try {
@@ -19,28 +12,13 @@ try {
     if ($LASTEXITCODE) { throw 'frontend build failed' }
 } finally { Pop-Location }
 
-$work = Join-Path $root 'build'
-$icon = Join-Path $work 'shard.ico'
-& $py (Join-Path $root 'backend\packaging\make_icon.py') $icon
-$version = Join-Path $work 'version.txt'
-& $py (Join-Path $root 'backend\packaging\make_version.py') $version
-
-Push-Location (Join-Path $root 'backend')
+Push-Location (Join-Path $root 'rust')
 try {
-    & $py -m PyInstaller --noconfirm --clean --onefile --windowed `
-        --name SharD `
-        --icon $icon `
-        --version-file $version `
-        --add-data "$(Join-Path $root 'frontend\dist');frontend_dist" `
-        --collect-submodules uvicorn `
-        --collect-submodules watchdog `
-        --hidden-import pystray._win32 `
-        --paths (Join-Path $root 'backend') `
-        --distpath (Join-Path $root 'dist') `
-        --workpath (Join-Path $work 'pyinstaller') `
-        --specpath $work `
-        shard_desktop.py
-    if ($LASTEXITCODE) { throw 'PyInstaller failed' }
+    cargo build --release
+    if ($LASTEXITCODE) { throw 'cargo build failed' }
 } finally { Pop-Location }
 
-Get-Item (Join-Path $root 'dist\SharD.exe') | Select-Object FullName, @{n='MB';e={[math]::Round($_.Length/1MB,1)}}
+$dist = Join-Path $root 'dist'
+New-Item -ItemType Directory -Force $dist | Out-Null
+Copy-Item (Join-Path $root 'rust\target\release\SharD.exe') (Join-Path $dist 'SharD.exe') -Force
+Get-Item (Join-Path $dist 'SharD.exe') | Select-Object FullName, @{n='MB';e={[math]::Round($_.Length/1MB,1)}}
