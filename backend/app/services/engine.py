@@ -95,7 +95,8 @@ class FileEngine:
             raise
         return file_id, manifest
 
-    def restore_file(self, file_id: str, dest: Path | str, overwrite: bool = False) -> Path:
+    def restore_file(self, file_id: str, dest: Path | str, overwrite: bool = False, peer=None) -> Path:
+        """``peer``: optional ``PeerSource`` factory ``(file_id, manifest) -> source``."""
         manifest = self.store.load(file_id)
         return reconstruct_file(
             manifest,
@@ -105,6 +106,7 @@ class FileEngine:
             overwrite=overwrite,
             retry=self.retry,
             keyring=self.keyring,
+            peer=peer(file_id, manifest) if peer is not None else None,
         )
 
     def check_file(self, file_id: str) -> HealthReport:

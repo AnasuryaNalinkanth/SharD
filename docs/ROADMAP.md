@@ -112,6 +112,14 @@ In priority order. Details and test results in DEVLOG.
    priority and Windows efficiency mode while closed, smaller transfer
    buffers, folder sync fallback scan every 15 minutes while watched.
 
+10. **Direct transfers (built 2026-11-29, not released):** torrent-like
+    piece transfer straight between PCs: your own PCs (same recovery key),
+    and share-link recipients pulling from the sharer's PC while it's on.
+    LAN and internet (UDP hole punching with free STUN), signaling through
+    the user's own bot or the link's webhook, Discord as the fallback.
+    Possible follow-ups: pull from several PCs at once, previews over the
+    direct link, IPv6.
+
 Not in this round: database, Android, iOS.
 
 ## Later

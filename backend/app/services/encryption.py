@@ -74,6 +74,14 @@ class MasterKey:
             raise ValueError("A recovery key is 64 letters and digits (0-9, a-f), optionally in groups")
         return cls(bytes.fromhex(h))
 
+    def derive(self, info: bytes) -> bytes:
+        """A separate 32-byte key for another purpose (HKDF-SHA256), so the
+        master key itself is never used outside this class."""
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+        return HKDF(algorithm=hashes.SHA256(), length=KEY_BYTES, salt=None, info=info).derive(self._raw)
+
     def seal(self, data: bytes, context: bytes) -> bytes:
         nonce = os.urandom(NONCE_BYTES)
         return nonce + self.aead.encrypt(nonce, data, context)

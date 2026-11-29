@@ -38,19 +38,24 @@ function timeLeft(secs: number): string {
 
 const ACTIVE: RowState[] = ['queued', 'receiving', 'running', 'retrying']
 
+function direct(j: Job): string {
+  if (!j.direct_bytes) return ''
+  return ` · ${formatBytes(j.direct_bytes)} directly from ${j.direct_from || 'your other PC'}`
+}
+
 function jobLabel(j: Job): string {
   if (j.cancelling) return 'Cancelling after the current piece…'
   switch (j.state) {
     case 'queued':
       return j.done_chunks ? `Waiting to continue (${j.done_chunks} of ${j.total_chunks} pieces done)` : 'Waiting'
     case 'running':
-      return `${j.kind === 'upload' ? 'Uploading to Discord' : j.kind === 'zip' ? 'Zipping' : 'Downloading'} · ${j.done_chunks} of ${j.total_chunks} pieces`
+      return `${j.kind === 'upload' ? 'Uploading to Discord' : j.kind === 'zip' ? 'Zipping' : 'Downloading'} · ${j.done_chunks} of ${j.total_chunks} pieces${direct(j)}`
     case 'retrying': {
       const secs = j.retry_at ? Math.max(0, Math.ceil(j.retry_at - Date.now() / 1000)) : 0
       return `Connection problem, retrying in ${secs}s (try ${j.attempt + 1}) · ${j.error ?? ''}`
     }
     case 'done':
-      return j.kind === 'upload' ? 'Uploaded and checked' : `Saved to ${j.dest ?? 'disk'}`
+      return j.kind === 'upload' ? 'Uploaded and checked' : `Saved to ${j.dest ?? 'disk'}${direct(j)}`
     case 'failed':
       return j.error ?? 'Failed'
     case 'cancelled':

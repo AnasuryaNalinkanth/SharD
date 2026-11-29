@@ -1118,3 +1118,90 @@ speed).
   renamed aside to `.SharD-0.3.0-old.exe`); `main` pushed and published as
   GitHub release v0.3.1 (asset `SharD.exe`, SHA-256
   `fc54b3f3b1e3c05f3c081747a6f69e51ce39a00d1a90a5396767b8424d71b726`).
+
+## 2026-11-29 · Direct transfers (peer to peer)
+
+**Ask:** torrent-like piece transfer between SharD PCs, over the LAN and over
+the internet with UDP hole punching, signaling through the user's own
+Discord bot, free public STUN only, no paid relay or TURN, Discord as the
+fallback whenever a direct connection fails, pieces encrypted end to end and
+peers authenticated. For syncing your own PCs and for share recipients
+pulling from the sharer's PC while it's online.
+
+### Built (`backend/app/peer/`)
+- `stun.py`: STUN Binding client (RFC 5389, XOR-MAPPED-ADDRESS), asking
+  stun.l.google.com, stun1.l.google.com and stun.cloudflare.com at once on
+  the same socket that will carry the transfer. No new dependencies.
+- `crypto.py`: who may connect is a pre-shared key. Own PCs: HKDF of the
+  master key (`MasterKey.derive`), so any PC with the recovery key and nobody
+  else. Share link: HKDF of the link key and share id; the sharer keeps only
+  that derived `peer_key` in `shares.json` (new links), never the link key of
+  a password or one-person link. Handshake: ephemeral X25519 both ways, the
+  PSK as HKDF salt over the transcript, and a server key confirmation, so a
+  PC without the PSK can't complete it and every session has fresh keys.
+  Signaling notes are AES-GCM sealed with a key derived from the same PSK.
+- `transport.py`: one UDP socket (any port, only open while needed). The
+  serving PC sends PUNCH packets to the asking PC's addresses; the asking PC
+  sends HELLO to every address it got (LAN and public) and takes the first
+  REPLY that passes the key check. After that, AES-256-GCM packets (header as
+  associated data, per-direction counter as nonce) carry a reliable stream:
+  1150-byte segments, cumulative + selective ACKs, fast retransmit, RTO with
+  backoff, slow start and halving on loss, keepalive pings, 30 s idle timeout.
+- `protocol.py`: one piece request at a time per link (file, offset, length,
+  SHA-256). The serving PC reads from its local copy and checks the SHA-256
+  before sending; the asking PC checks it again.
+- `signaling.py`: offer and answer are one Discord message: the asking PC
+  posts a sealed offer, the PC that has the file edits the same message to
+  add its sealed answer, and the note is deleted afterwards. Own PCs use a
+  private `#shard-peers` channel (created on first use, only the bot can see
+  it); share recipients use the link's webhook (`post_text`, `read_text`,
+  `edit_text`, `delete_message` added to `WebhookClient`), and the sharer's
+  bot answers through the same webhook.
+- `service.py` (`library.peer`): what this PC can serve (synced folders whose
+  file still has the synced size and modification time, plus files it
+  downloaded, recorded in `peer_seeds.json`); a listener that every 15 s
+  makes one channel-list request and only reads notes in a channel whose
+  last message changed; `own_source` / `link_source` for downloads.
+- Downloads: `fetch_pieces` asks the peer source first for each piece. The
+  first ask starts finding a peer in the background and returns None, so the
+  download continues from Discord meanwhile; once linked, a free link takes
+  the next piece while Discord workers keep fetching others. Any error,
+  timeout or mismatching piece drops the link and that piece comes from
+  Discord. Used by download jobs, .zip jobs, Open in my video player and
+  Add to my SharD (share links). Transfers shows "x MB directly from <PC>".
+- UI: **Folder sync > Direct transfers** with two switches (between my PCs;
+  let people I share with download from this PC), both on by default, and
+  what was received and sent. `GET/PUT /api/peer`; changes go in the
+  activity log.
+
+### Measured (this PC)
+- Public address from Google's STUN server: works.
+- 20 MB over the stream: 24.5 MB/s on loopback, 25.0 MB/s through the LAN
+  address (both ends on this PC). With 1% simulated packet loss 9.7 MB/s;
+  with 5%, 1 MB/s (still correct).
+- Not measurable here: hole punching through two real routers. It works with
+  most home routers; routers that give every destination a different port
+  (symmetric NAT, some mobile and office networks) usually can't be punched,
+  and then Discord is used.
+
+### Tests
+- New `test_peer.py` (19): handshake and wrong-PSK rejection, sealed
+  signals, STUN parsing and a local STUN server, the stream with 3% loss,
+  dead addresses, unexpected hellos; two libraries of one user through the
+  fake Discord (link comes up, pieces and a whole download come directly,
+  the note is deleted, the download job reports direct bytes and the copy
+  becomes a seed); no other PC (plain Discord, no re-ask for 5 minutes); a
+  PC without the file stays quiet; an edited local copy is not served; a bad
+  piece drops the link; a share-link holder can only ask for that link's
+  files; the switches; a password link's recipient pulling from the owner.
+- Fake Discord gained text messages, edits (bot and webhook), webhook
+  message delete and `last_message_id`.
+- Result: 324 passed, 1 skipped (the 1 GB test).
+
+### Known limits
+- One peer at a time per download (no pulling from several PCs at once).
+- IPv4 only. Previews in the viewer still stream from Discord.
+- A share recipient learns the sharer's public IP address while pulling from
+  their PC (and the other way round); the second switch turns that off.
+- Links made before this version: plain links work (their key is kept);
+  password and one-person links have no peer key and stay Discord-only.

@@ -176,6 +176,9 @@ class Library:
         self.activity = ActivityLog(engine.store.root.parent / "activity", lambda: self.engine.keyring)
         self.activity.on_change = self._activity_changed
         self._activity_timer: threading.Timer | None = None
+        from app.peer.service import PeerService
+
+        self.peer = PeerService(self, engine.store.root.parent)  # direct PC-to-PC transfers
         from app.services.rekey import KeyChange
 
         self.key_change = KeyChange(self)  # Security > Change encryption key
@@ -809,7 +812,7 @@ class Library:
         return self._info(file_id, self.engine.store.load(file_id))
 
     def restore_to(self, file_id: str, dest: Path, overwrite: bool = False) -> Path:
-        return self.engine.restore_file(file_id, dest, overwrite=overwrite)
+        return self.engine.restore_file(file_id, dest, overwrite=overwrite, peer=self.peer.own_source)
 
     def reader(self, file_id: str) -> RangeReader:
         """Byte-range access for previews (video, audio, PDF) without a full restore."""
@@ -856,6 +859,7 @@ class Library:
             timer.cancel()  # still marked dirty: backed up on next open
         self.transfers.close(timeout=5)
         self.sharing.stop()
+        self.peer.stop()
         self.chunk_cache.close()
 
     def startup_cleanup(self) -> dict:

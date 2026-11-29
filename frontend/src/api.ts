@@ -164,6 +164,25 @@ export interface Job {
   speed?: number | null
   /** seconds left at that speed */
   eta?: number | null
+  /** bytes that came straight from another PC instead of Discord */
+  direct_bytes?: number
+  direct_from?: string
+}
+
+export interface PeerStatus {
+  /** direct transfers between this user's own PCs */
+  own: boolean
+  /** people who open this user's share links may fetch from this PC */
+  links: boolean
+  device_name: string
+  /** Discord bot connected (needed to find the other PC) */
+  available: boolean
+  active: { name: string; kind: 'own' | 'link'; bytes: number; pieces: number }[]
+  received_bytes: number
+  sent_bytes: number
+  last_peer: string
+  last_at: number | null
+  last_error: string
 }
 
 export type ActivityCategory = 'account' | 'files' | 'sharing' | 'sync' | 'security' | 'app'
@@ -339,6 +358,8 @@ export const api = {
   syncRemove: (id: string) => send<void>('DELETE', `/api/sync/${id}`),
   syncState: () => request<{ paused: boolean }>('/api/sync/state'),
   syncPauseAll: (paused: boolean) => send<{ paused: boolean }>('PUT', '/api/sync/state', { paused }),
+  peer: () => request<PeerStatus>('/api/peer'),
+  setPeer: (body: { own?: boolean; links?: boolean }) => send<PeerStatus>('PUT', '/api/peer', body),
   syncNow: (id: string) => post<{ uploaded: number; trashed: number; folder: SyncedFolder }>(`/api/sync/${id}/run`),
   /** native folder picker in the app; null when cancelled or in a browser */
   pickFolder: async (): Promise<string | null> => (window.pywebview?.api?.pick_folder ? window.pywebview.api.pick_folder() : null),

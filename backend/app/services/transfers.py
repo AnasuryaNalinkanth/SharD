@@ -96,6 +96,8 @@ class Job:
     # download / zip
     dest: str = ""
     items: list[dict] = field(default_factory=list)  # zip: [{"file_id", "arc"}]
+    direct_bytes: int = 0  # bytes that came straight from another PC instead of Discord
+    direct_from: str = ""
 
     def public(self) -> dict:
         return {
@@ -104,7 +106,7 @@ class Job:
             "done_chunks": self.done_chunks, "total_chunks": self.total_chunks,
             "error": self.error, "attempt": self.attempt, "retry_at": self.retry_at,
             "cancelling": self.cancelling, "created_at": self.created_at,
-            "dest": self.dest or None,
+            "dest": self.dest or None, "direct_bytes": self.direct_bytes, "direct_from": self.direct_from,
         }
 
 
@@ -532,7 +534,7 @@ class TransferManager:
         part, item = self._part(job.id), self._item(job.id)
         part.unlink(missing_ok=True)
         base_chunks = base_bytes = 0
-        job.done_chunks = job.done_bytes = 0
+        job.done_chunks = job.done_bytes = job.direct_bytes = 0
         with zipfile.ZipFile(part, "w", allowZip64=True) as zf:
             for it in job.items:
                 try:
@@ -540,14 +542,18 @@ class TransferManager:
                 except UnknownFileError:  # deleted since: leave it out
                     continue
 
+                peer = self._peer_source(it["file_id"], manifest)
+                direct_base = job.direct_bytes
+
                 def on_chunk(done_chunks: int, done_bytes: int) -> None:
                     job.done_chunks, job.done_bytes = base_chunks + done_chunks, base_bytes + done_bytes
+                    self._note_direct(job, peer, direct_base)
                     self._sample(job)
                     self._check(job)
 
                 item.unlink(missing_ok=True)
                 restore_resumable(manifest, engine.adapter_for(manifest), item,
-                                  retry=engine.retry, keyring=engine.keyring, on_chunk=on_chunk)
+                                  retry=engine.retry, keyring=engine.keyring, on_chunk=on_chunk, peer=peer)
                 mime = mimetypes.guess_type(manifest.original_filename)[0] or ""
                 packed = mime.startswith(("image/", "video/", "audio/")) or "zip" in mime or "compressed" in mime
                 zf.write(item, it["arc"], compress_type=zipfile.ZIP_STORED if packed else zipfile.ZIP_DEFLATED)
@@ -563,13 +569,36 @@ class TransferManager:
         engine = self.library.engine
         manifest = engine.store.load(job.file_id)
 
+        peer = self._peer_source(job.file_id, manifest)
+        direct_base = job.direct_bytes  # from an earlier, interrupted attempt
+
         def on_chunk(done_chunks: int, done_bytes: int) -> None:
             job.done_chunks, job.done_bytes = done_chunks, done_bytes
+            self._note_direct(job, peer, direct_base)
             self._sample(job)
             self._check(job)
 
         part = restore_resumable(manifest, engine.adapter_for(manifest), self._part(job.id),
-                                 retry=engine.retry, keyring=engine.keyring, on_chunk=on_chunk)
+                                 retry=engine.retry, keyring=engine.keyring, on_chunk=on_chunk, peer=peer)
         dest = Path(job.dest)
         dest.parent.mkdir(parents=True, exist_ok=True)
         move_into_place(part, dest)
+        seeds = getattr(getattr(self.library, "peer", None), "seeds", None)
+        if seeds is not None:  # this PC can now serve the file to your other PCs
+            seeds.add(job.file_id, dest)
+
+    def _peer_source(self, file_id: str, manifest):
+        peer = getattr(self.library, "peer", None)
+        if peer is None:
+            return None
+        try:
+            return peer.own_source(file_id, manifest)
+        except Exception as exc:
+            log.info("Direct transfer not available: %s", exc)
+            return None
+
+    @staticmethod
+    def _note_direct(job: Job, peer, base: int) -> None:
+        if peer is not None and peer.bytes:
+            job.direct_bytes = base + peer.bytes
+            job.direct_from = peer.peer_name

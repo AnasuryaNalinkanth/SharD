@@ -89,6 +89,9 @@ class FakeDiscord:
             if m.group(1) != GUILD_ID:
                 return httpx.Response(404)
             if req.method == "GET":
+                for c in self.guild_channels:  # like Discord: the newest message's id
+                    ids = [int(x["id"]) for x in self.channels.get(c["id"], [])]
+                    c["last_message_id"] = str(max(ids)) if ids else None
                 return httpx.Response(200, json=self.guild_channels)
             if not self.can_manage_channels:
                 return httpx.Response(403)
@@ -145,6 +148,11 @@ class FakeDiscord:
             if req.method == "DELETE":
                 msgs.remove(found)
                 return httpx.Response(204)
+            if req.method == "PATCH":
+                if found["author"]["id"] != BOT_ID or found.get("webhook_id"):
+                    return httpx.Response(403, json={"message": "Cannot edit a message authored by another user"})
+                found["content"] = json.loads(req.content)["content"]
+                return httpx.Response(200, json=found)
             # fresh signed URL each time, like the real API
             fresh = json.loads(json.dumps(found))
             for a in fresh["attachments"]:
@@ -169,11 +177,17 @@ class FakeDiscord:
         if mid is None and req.method == "DELETE":
             del self.webhooks[wid]
             return httpx.Response(204)
-        if mid is not None and req.method == "GET":
+        if mid is not None:
             msg = next((x for x in self.channels.get(hook["channel"], [])
                         if x["id"] == mid and x.get("webhook_id") == wid), None)
             if msg is None:
                 return httpx.Response(404, json={"message": "Unknown Message"})
+            if req.method == "PATCH":
+                msg["content"] = json.loads(req.content)["content"]
+                return httpx.Response(200, json=msg)
+            if req.method == "DELETE":
+                self.channels[hook["channel"]].remove(msg)
+                return httpx.Response(204)
             fresh = json.loads(json.dumps(msg))
             for a in fresh["attachments"]:
                 a["url"] += f"?ex={next(self.ids)}"
@@ -182,6 +196,16 @@ class FakeDiscord:
 
     def _post_message(self, cid: str, req: httpx.Request, webhook_id: str | None = None) -> httpx.Response:
         ctype = req.headers["content-type"]
+        if ctype.startswith("application/json"):  # a text message (direct-transfer notes)
+            body = json.loads(req.content)
+            if len(body.get("content", "")) > 2000:
+                return httpx.Response(400, json={"message": "content too long"})
+            mid = str(next(self.ids))
+            msg = {"id": mid, "channel_id": cid, "author": {"id": webhook_id or BOT_ID},
+                   **({"webhook_id": webhook_id} if webhook_id else {}),
+                   "content": body["content"], "attachments": []}
+            self.channels[cid].append(msg)
+            return httpx.Response(200, json=msg)
         boundary = re.search(r"boundary=(.+)", ctype).group(1).encode()
         filename, data, payload = None, None, None
         for part in req.content.split(b"--" + boundary):

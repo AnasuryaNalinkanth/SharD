@@ -374,6 +374,11 @@ class Sharing:
                "bundle_id": bundle_id, "created_at": created, "expires_at": bundle["expires_at"]}
         if protection == "plain":
             rec["key"] = base64.b64encode(key).decode()
+        from app.peer.crypto import link_psk
+
+        # lets the person who opens the link fetch pieces straight from this PC
+        # while it's on (only this derived key is kept, never the link key itself)
+        rec["peer_key"] = base64.b64encode(link_psk(key, share_id)).decode()
         with self._lock:
             shares = self._shares()
             shares[share_id] = rec
@@ -681,8 +686,11 @@ class Sharing:
         lib.check_disk_space(manifest.size_bytes)
         job_id, path = lib.transfers.new_upload_path()
         try:
+            rec = self._received().get(rid) or {}
+            peer = getattr(lib, "peer", None)
+            source = peer.link_source(rid, index, rec.get("link", "")) if peer is not None else None
             reconstruct_file(manifest, hook, path, staging_dir=lib.engine.staging_root,
-                             retry=LINK_RETRY, keyring=lib.engine.keyring)
+                             retry=LINK_RETRY, keyring=lib.engine.keyring, peer=source)
         except BaseException:
             path.unlink(missing_ok=True)
             raise

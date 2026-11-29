@@ -64,6 +64,7 @@ TYPES: dict[str, str] = {
     "sync_stopped": "sync",
     "sync_paused": "sync",
     "sync_resumed": "sync",
+    "peer_settings": "sync",
     "key_changed": "security",
     "key_change_started": "security",
     "files_reencrypted": "security",

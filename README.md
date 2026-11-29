@@ -77,6 +77,18 @@ rebuilds them byte for byte on download. The full build specification is
   when making them (1 to 30). A link can hold a folder or several items, and
   can be locked with a password or made for one person only (their SharD ID,
   under Sharing). See `docs/SHARING_PLAN.md`.
+- **Direct transfers (in testing):** when another PC that has the file is on,
+  downloads also pull pieces straight from it, over the home network or over
+  the internet (UDP hole punching), alongside Discord. Your PCs find each
+  other through sealed notes in a private `#shard-peers` channel of your own
+  bot; free public STUN servers tell each PC its public address. No relay,
+  no TURN, no cost. Sessions are encrypted (X25519 + AES-256-GCM) and only
+  PCs holding your recovery key can connect; every piece is checked against
+  its SHA-256. People who open your share links can pull from your PC the
+  same way while it's on. If the PCs can't reach each other (some routers
+  block it), Discord is used as before. Two switches under **Folder sync >
+  Direct transfers**. Windows may ask once whether SharD may use the network:
+  allow it on private networks.
 - **Playback:** videos the built-in player can't play (AVI, WMV, some MKV and
   HEVC) can be opened with **Open in my video player**, which hands a
   verified copy to the PC's default app.
@@ -112,6 +124,7 @@ user adds to their own server.
 | Sign in with Discord (OAuth2 + PKCE) | `backend/app/core/discord_oauth.py`, `backend/app/api/auth.py` |
 | Signed-in user, per-user library, session | `backend/app/core/app_state.py` |
 | Share links (owner and recipient) | `backend/app/services/sharing.py`, `backend/app/storage/discord_links.py`, `backend/app/api/sharing.py`, `frontend/src/components/Sharing.tsx` |
+| Direct PC-to-PC transfers (STUN, hole punching, encrypted UDP stream, signaling) | `backend/app/peer/`, `backend/app/api/peer.py`, `frontend/src/components/DirectTransfers.tsx` |
 | Update check and install | `backend/app/services/updates.py`, `backend/app/api/updates.py`, `frontend/src/components/Updates.tsx` |
 | Desktop launcher | `backend/shard_desktop.py` |
 | UI (React, TypeScript, Vite, Tailwind) | `frontend/src` (sign-in screen: `components/SignIn.tsx`) |

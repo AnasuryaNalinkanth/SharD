@@ -123,6 +123,40 @@ class WebhookClient:
             raise TransientStorageError(f"Discord CDN returned {cdn.status_code}")
         return cdn.content
 
+    # --- text notes (direct-transfer signaling, see app/peer/signaling.py) ------
+
+    def post_text(self, content: str) -> str:
+        resp = _send(self._client, "POST", f"{self._base}?wait=true", json={"content": content})
+        if resp.status_code in (401, 403, 404):
+            raise LinkGoneError("The share link's webhook is gone")
+        if resp.status_code not in (200, 201):
+            raise StorageError(f"Discord returned {resp.status_code} posting a note")
+        return str(resp.json()["id"])
+
+    def read_text(self, message_id: str) -> str | None:
+        if not _ID_RE.fullmatch(str(message_id)):
+            raise StorageError("Invalid message id")
+        resp = _send(self._client, "GET", f"{self._base}/messages/{message_id}")
+        if resp.status_code in (401, 403, 404):
+            return None
+        if resp.status_code != 200:
+            raise StorageError(f"Discord returned {resp.status_code} reading a note")
+        return str(resp.json().get("content") or "")
+
+    def edit_text(self, message_id: str, content: str) -> None:
+        if not _ID_RE.fullmatch(str(message_id)):
+            raise StorageError("Invalid message id")
+        resp = _send(self._client, "PATCH", f"{self._base}/messages/{message_id}", json={"content": content})
+        if resp.status_code not in (200, 404):
+            raise StorageError(f"Discord returned {resp.status_code} answering a note")
+
+    def delete_message(self, message_id: str) -> None:
+        if not _ID_RE.fullmatch(str(message_id)):
+            return
+        resp = _send(self._client, "DELETE", f"{self._base}/messages/{message_id}")
+        if resp.status_code not in (200, 204, 401, 403, 404):
+            raise StorageError(f"Discord returned {resp.status_code} deleting a note")
+
     def delete_webhook(self) -> None:
         """Kills the link. 404 means it is already gone, which is fine."""
         resp = _send(self._client, "DELETE", self._base)

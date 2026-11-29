@@ -111,6 +111,7 @@ def build_library(user_root: Path):
     library.transfers.start()  # continue uploads/downloads left unfinished last time
     library.sharing.start_sweeper()  # share links are revoked after 30 days
     library.sync.start()  # catch up on synced folders, then rescan every minute
+    library.peer.start()  # answer your other PCs (and share recipients) asking for pieces directly
     if library.backup is not None:  # retry any file-list backups that failed last time
         threading.Thread(target=library.backup.sync, daemon=True).start()
     return library

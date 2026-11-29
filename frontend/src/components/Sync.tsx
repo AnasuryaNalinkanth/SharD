@@ -2,6 +2,7 @@ import { CircleAlert, FolderPlus, FolderSync, LoaderCircle, Pause, Play, Refresh
 import { useCallback, useEffect, useState } from 'react'
 import { api, type SyncedFolder } from '../api'
 import { AutostartToggle } from './Autostart'
+import { DirectTransfers } from './DirectTransfers'
 
 const btn = 'inline-flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1 text-sm hover:bg-surface-2 disabled:opacity-50'
 
@@ -182,6 +183,7 @@ export function SyncView({
           ))}
         </ul>
       )}
+      <DirectTransfers notify={notify} />
     </div>
   )
 }

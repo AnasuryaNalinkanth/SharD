@@ -151,6 +151,19 @@ class FolderSync:
         with self._lock:
             return self._public(sid, self._folder(sid))
 
+    def local_copies(self) -> dict[str, tuple[str, int, int]]:
+        """``file id -> (path on this PC, size, mtime_ns)`` as last synced,
+        for direct transfers (a file changed since then no longer matches)."""
+        out: dict[str, tuple[str, int, int]] = {}
+        with self._lock:
+            for f in self._data["folders"].values():
+                root = Path(f["path"])
+                for rel, e in f["index"].items():
+                    fid = e.get("file_id")
+                    if fid:
+                        out[fid] = (str(root.joinpath(*rel.split("/"))), e.get("size"), e.get("mtime"))
+        return out
+
     def _folder(self, sid: str) -> dict:
         try:
             return self._data["folders"][sid]

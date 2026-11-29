@@ -36,6 +36,7 @@ def reconstruct_file(
     overwrite: bool = False,
     retry: RetryPolicy = NO_RETRY,
     keyring: Keyring | None = None,
+    peer=None,
 ) -> Path:
     manifest.validate()
     cipher_for(manifest, keyring)  # fail before any work if the key is missing
@@ -49,7 +50,7 @@ def reconstruct_file(
     os.close(fd)
     tmp = Path(tmp_name)
     try:
-        restore_resumable(manifest, adapter, tmp, retry=retry, keyring=keyring)
+        restore_resumable(manifest, adapter, tmp, retry=retry, keyring=keyring, peer=peer)
         try:
             os.replace(tmp, dest)
         except OSError:
@@ -68,11 +69,17 @@ def fetch_pieces(
     cipher,
     retry: RetryPolicy,
     write: Callable[[ChunkEntry, bytes], None],
+    peer=None,
 ) -> None:
     """Fetch, decrypt and verify ``chunks``, several at once when the adapter
     allows it (Discord), and hand each to ``write`` in this thread as it
     arrives (any order). Download links are fetched in batches first. At most
-    about ``2 x workers`` pieces are held in memory."""
+    about ``2 x workers`` pieces are held in memory.
+
+    ``peer`` (a ``PeerSource``) is asked first for each piece: it returns the
+    verified plaintext from another PC, or None, and then the piece comes
+    from the adapter as usual. So a direct link speeds a download up but
+    can never break it."""
     if not chunks:
         return
     prefetch = getattr(adapter, "prefetch_urls", None)
@@ -83,6 +90,13 @@ def fetch_pieces(
             pass  # each piece is looked up on its own instead
 
     def fetch(c: ChunkEntry) -> bytes:
+        if peer is not None:
+            try:
+                data = peer.fetch(c)
+            except Exception:  # never let a direct link fail the download
+                data = None
+            if data is not None:
+                return data
         with slot_of(adapter):
             return read_chunk(adapter, c, cipher, retry)
 
@@ -121,6 +135,7 @@ def restore_resumable(
     retry: RetryPolicy = NO_RETRY,
     keyring: Keyring | None = None,
     on_chunk: Callable[[int, int], None] | None = None,
+    peer=None,
 ) -> Path:
     """Rebuild ``manifest`` into ``part``, continuing a partial earlier attempt.
 
@@ -161,7 +176,7 @@ def restore_resumable(
             if on_chunk:
                 on_chunk(done_chunks, done_bytes)
 
-        fetch_pieces(adapter, missing, cipher, retry, write)
+        fetch_pieces(adapter, missing, cipher, retry, write, peer=peer)
         out.flush()
         os.fsync(out.fileno())
 
