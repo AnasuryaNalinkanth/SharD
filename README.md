@@ -77,7 +77,7 @@ rebuilds them byte for byte on download. The full build specification is
   when making them (1 to 30). A link can hold a folder or several items, and
   can be locked with a password or made for one person only (their SharD ID,
   under Sharing). See `docs/SHARING_PLAN.md`.
-- **Direct transfers (in testing):** when another PC that has the file is on,
+- **Direct transfers (0.4.0):** when another PC that has the file is on,
   downloads also pull pieces straight from it, over the home network or over
   the internet (UDP hole punching), alongside Discord. Your PCs find each
   other through sealed notes in a private `#shard-peers` channel of your own
