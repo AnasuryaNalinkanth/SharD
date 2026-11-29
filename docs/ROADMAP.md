@@ -123,7 +123,7 @@ In priority order. Details and test results in DEVLOG.
     Possible follow-ups: pull from several PCs at once, previews over the
     direct link, IPv6.
 
-11. **0.7.0 (built 2026-11-29, not released): videos, music, YouTube import.**
+11. **0.7.0 (released 2026-11-29): videos, music, YouTube import.**
     Torrent-style streaming player with a piece map (own copy, then your
     PCs, then Discord), Videos view with resume; music library from file
     tags (ID3, MP4, FLAC, Ogg, WAV) with albums, artists, playlists, queue,

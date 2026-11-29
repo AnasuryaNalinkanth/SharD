@@ -12,7 +12,7 @@ updating keeps everything. The full build specification is
 
 ## Status
 
-- **Videos, music and YouTube import (0.7.0, not released yet):**
+- **Videos, music and YouTube import (0.7.0):**
   **Videos** lists every video with Continue watching; the new player
   plays while it streams like a torrent client (pieces under the play head
   first, about 32 MB read ahead in order, from this PC's own copy, then

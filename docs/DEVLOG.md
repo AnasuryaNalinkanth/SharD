@@ -1370,3 +1370,10 @@ bridge (save dialogs, folder picker, open in app, Start with Windows).
 - Gapless is a timed handoff (a few ms), not audio stitched in Web Audio.
   Resume positions are per PC. Share-link files still stream from Discord
   only.
+
+## 2026-11-29: release v0.7.0
+
+- Root `SharD.exe` replaced with the 0.7.0 build (the running 0.6.0 copy was
+  renamed aside to `.SharD-0.6.0-old.exe`); `main` pushed and published as
+  GitHub release v0.7.0 (asset `SharD.exe`, SHA-256
+  `5b6ed9b266c3aece9d96c15971732be87be31b3b120a6fad9b4f57355dbe20de`).
