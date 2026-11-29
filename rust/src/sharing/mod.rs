@@ -172,9 +172,15 @@ pub struct Sharing {
     bundles: Mutex<HashMap<String, (f64, Map<String, Value>, Vec<u8>)>>,
     stop: Arc<tokio::sync::Notify>,
     stopped: std::sync::atomic::AtomicBool,
+    /// Tests move this library's clock forward (expiry).
+    pub clock_offset: Mutex<f64>,
 }
 
 impl Sharing {
+    pub fn now(&self) -> f64 {
+        util::now() + *self.clock_offset.lock().unwrap()
+    }
+
     pub fn new(library: Weak<Library>, root: &Path, net: Net) -> Sharing {
         Sharing {
             library,
@@ -187,6 +193,7 @@ impl Sharing {
             bundles: Mutex::new(HashMap::new()),
             stop: Arc::new(tokio::sync::Notify::new()),
             stopped: Default::default(),
+            clock_offset: Mutex::new(0.0),
         }
     }
 
@@ -348,7 +355,7 @@ impl Sharing {
                     "thumbnail": thumb.unwrap_or(Value::Null),
                 }));
             }
-            let created = util::now();
+            let created = self.now();
             let bundle = json!({
                 "v": 2, "share_id": share_id, "title": title, "files": files, "from": lib.owner_name.read().unwrap().clone(),
                 "to": recipient, "created_at": created, "expires_at": created + days as f64 * DAY,
@@ -444,7 +451,7 @@ impl Sharing {
         {
             let _g = self.lock.lock().unwrap();
             let mut d = util::read_json_object(&self.contacts_path());
-            d.insert(b64u(&p), json!({"name": n, "added_at": util::now()}));
+            d.insert(b64u(&p), json!({"name": n, "added_at": self.now()}));
             write_json(&self.contacts_path(), &d)?;
         }
         let id = format!("shard://id/{}", b64u(&p));
@@ -523,7 +530,7 @@ impl Sharing {
 
     /// Revoke links past their days; finish deleting old channels.
     pub async fn sweep(&self) -> Result<usize> {
-        let now = util::now();
+        let now = self.now();
         let mut revoked = 0;
         for (sid, rec) in self.shares() {
             if sid.starts_with('_') || util::as_f64(rec.get("expires_at")).unwrap_or(0.0) > now {
@@ -550,7 +557,7 @@ impl Sharing {
         let ck = hex::encode(Sha256::digest(link.as_bytes()));
         if !fresh {
             if let Some((at, b, k)) = self.bundles.lock().unwrap().get(&ck).cloned() {
-                if util::now() - at < BUNDLE_CACHE_SECONDS {
+                if self.now() - at < BUNDLE_CACHE_SECONDS {
                     return Ok((b, k, hook));
                 }
             }
@@ -561,10 +568,10 @@ impl Sharing {
             Err(e) => return Err(e),
         };
         let bundle = open_bundle(&key, &blob)?;
-        if util::as_f64(bundle.get("expires_at")).unwrap_or(0.0) <= util::now() {
+        if util::as_f64(bundle.get("expires_at")).unwrap_or(0.0) <= self.now() {
             return Err(Error::User("This link has expired".into()));
         }
-        self.bundles.lock().unwrap().insert(ck, (util::now(), bundle.clone(), key.clone()));
+        self.bundles.lock().unwrap().insert(ck, (self.now(), bundle.clone(), key.clone()));
         Ok((bundle, key, hook))
     }
 
@@ -602,7 +609,7 @@ impl Sharing {
         json!({
             "id": rid, "name": rec.get("name"), "size": rec.get("size"), "mime": rec.get("mime"),
             "from": rec.get("from").cloned().unwrap_or(json!("")), "expires_at": rec.get("expires_at"), "opened_at": rec.get("opened_at"),
-            "expired": exp <= util::now(), "saved_file_id": rec.get("saved_file_id").cloned().unwrap_or(Value::Null),
+            "expired": exp <= self.now(), "saved_file_id": rec.get("saved_file_id").cloned().unwrap_or(Value::Null),
             "has_thumbnail": self.thumbnail_path(rid, 0).is_file(), "count": files.len(),
             "protection": rec.get("protection").cloned().unwrap_or(json!("plain")), "files": files_out,
         })
@@ -645,7 +652,7 @@ impl Sharing {
             rec["protection"] = json!(protection);
             rec["expires_at"] = json!(util::as_f64(bundle.get("expires_at")).unwrap_or(0.0));
             if rec.get("opened_at").is_none() {
-                rec["opened_at"] = json!(util::now());
+                rec["opened_at"] = json!(self.now());
             }
             let first = rec.get("opened_logged").is_none();
             rec["opened_logged"] = json!(true);
