@@ -6,14 +6,21 @@
  */
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Theme } from './Appearance'
-import { RetroIcon, RetroIconDefs, type RetroIconName } from './RetroIcons'
+import { RetroIcon, RetroIconDefs } from './RetroIcons'
 
+/** looks that draw their own window: the retro ones and the futuristic ones */
+export type Framed = 'classic' | 'luna' | 'aero' | 'skeuo' | 'neon' | 'hud' | 'holo'
 export type Retro = 'classic' | 'luna' | 'aero' | 'skeuo'
-export const RETRO: readonly Theme[] = ['classic', 'luna', 'aero', 'skeuo']
+const FRAMED: readonly Theme[] = ['classic', 'luna', 'aero', 'skeuo', 'neon', 'hud', 'holo']
+const RETRO: readonly Theme[] = ['classic', 'luna', 'aero', 'skeuo']
+export const isFramed = (t: Theme): t is Framed => FRAMED.includes(t)
+/** the period looks, which also swap in period icons */
 export const isRetro = (t: Theme): t is Retro => RETRO.includes(t)
+/** a menu bar suits these; the tablet and the futuristic looks go without */
+const MENUBAR: readonly Framed[] = ['classic', 'luna', 'aero', 'hud']
 
 export const ThemeContext = createContext<Theme>('system')
-/** The retro theme in use, or null for the modern looks. */
+/** The period theme in use (for icons), or null. */
 export function useRetro(): Retro | null {
   const t = useContext(ThemeContext)
   return isRetro(t) ? t : null
@@ -99,7 +106,7 @@ function MenuBar({ menus }: { menus: Menu[] }) {
 
 const EDGES = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'] as const
 
-function Caption({ retro }: { retro: Retro }) {
+function Caption({ retro }: { retro: Framed }) {
   const btn = (kind: 'min' | 'max' | 'close', label: string) => (
     <button
       type="button"
@@ -121,12 +128,12 @@ function Caption({ retro }: { retro: Retro }) {
   )
 }
 
-type Control = { label: string; icon: RetroIconName; onClick: () => void }
+type Control = { label: string; icon: ReactNode; onClick: () => void }
 
 function SmallControl({ c }: { c: Control }) {
   return (
     <button type="button" className="retro-side" onClick={c.onClick} aria-label={c.label} title={c.label}>
-      <RetroIcon name={c.icon} size={18} />
+      {c.icon}
     </button>
   )
 }
@@ -140,12 +147,12 @@ export function RetroFrame({
   side,
   children,
 }: {
-  retro: Retro
+  retro: Framed
   title: string
   menus: Menu[]
   status: ReactNode[]
   /** the big round control in the bottom bar (Aero, Skeuo) */
-  center?: { label: string; icon: RetroIconName; onClick: () => void }
+  center?: Control
   /** smaller controls either side of it */
   side?: [Control, Control]
   children: ReactNode
@@ -153,7 +160,7 @@ export function RetroFrame({
   const desktop = !!bridge()
   return (
     <div className={`retro-window retro-${retro}`}>
-      {retro !== 'classic' && <RetroIconDefs />}
+      {(retro === 'luna' || retro === 'aero' || retro === 'skeuo') && <RetroIconDefs />}
       {desktop &&
         EDGES.map((d) => (
           <div key={d} className={`retro-edge retro-edge-${d}`} onMouseDown={(e) => e.button === 0 && win('window_resize', d)} aria-hidden />
@@ -163,11 +170,11 @@ export function RetroFrame({
         onMouseDown={(e) => e.button === 0 && e.detail === 1 && win('window_drag')}
         onDoubleClick={() => win('window_max')}
       >
-        <RetroIcon name="app" size={16} className="retro-title-icon" />
+        {isRetro(retro) ? <RetroIcon name="app" size={16} className="retro-title-icon" /> : <img src="/favicon.svg" alt="" className="retro-title-icon size-4" />}
         <span className="retro-title-text">{title}</span>
         <Caption retro={retro} />
       </div>
-      {retro !== 'skeuo' && <MenuBar menus={menus} />}
+      {MENUBAR.includes(retro) && <MenuBar menus={menus} />}
       <div className="retro-client">{children}</div>
       <div className="retro-statusbar" role="status">
         {status.map((s, i) => (
@@ -179,7 +186,7 @@ export function RetroFrame({
           <div className="retro-transport">
             {side && <SmallControl c={side[0]} />}
             <button type="button" className="retro-play" onClick={center.onClick} aria-label={center.label} title={center.label}>
-              <RetroIcon name={center.icon} size={22} />
+              {center.icon}
             </button>
             {side && <SmallControl c={side[1]} />}
           </div>

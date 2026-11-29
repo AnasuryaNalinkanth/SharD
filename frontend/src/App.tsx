@@ -41,7 +41,7 @@ import { SyncView } from './components/Sync'
 import { ShareDialog, SharingView } from './components/Sharing'
 import { StorageSettings } from './components/StorageSettings'
 import { AppearanceSettings, THEMES, isTheme, type Theme } from './components/Appearance'
-import { RetroFrame, ThemeContext, isRetro, useNativeFrame, type Menu } from './components/RetroFrame'
+import { RetroFrame, ThemeContext, isFramed, isRetro, useNativeFrame, type Menu } from './components/RetroFrame'
 import { RetroIcon, type RetroIconName } from './components/RetroIcons'
 import { TransferList, type LocalUpload } from './components/Transfers'
 import { BotBanner, UpdateBanner, checkBot } from './components/Updates'
@@ -140,7 +140,8 @@ function DropButton({
 export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut: () => void }) {
   const [theme, setTheme] = useTheme()
   const retro = isRetro(theme) ? theme : null
-  useNativeFrame(!!retro)
+  const framed = isFramed(theme) ? theme : null
+  useNativeFrame(!!framed)
   /** a period icon in the retro themes, the usual one otherwise */
   const ic = (name: RetroIconName, modern: ReactNode, size = 16) => (retro ? <RetroIcon name={name} size={size} /> : modern)
   const [view, setView] = useState<View>('drive')
@@ -1412,7 +1413,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     </div>
   )
 
-  if (!retro) return <ThemeContext.Provider value={theme}>{app}</ThemeContext.Provider>
+  if (!framed) return <ThemeContext.Provider value={theme}>{app}</ThemeContext.Provider>
   const go = (v: View) => () => setView(v)
   const menus: Menu[] = [
     {
@@ -1455,14 +1456,18 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
   return (
     <ThemeContext.Provider value={theme}>
       <RetroFrame
-        retro={retro}
-        title={`SharD - ${searching ? 'Search' : title}`}
+        retro={framed}
+        title={framed === 'hud' || framed === 'neon' ? `SharD // ${searching ? 'Search' : title}` : `SharD - ${searching ? 'Search' : title}`}
         menus={menus}
         status={status}
-        center={retro === 'aero' || retro === 'skeuo' ? { label: 'Upload files', icon: 'upload', onClick: () => inputRef.current?.click() } : undefined}
+        center={
+          framed === 'classic' || framed === 'luna' || framed === 'hud'
+            ? undefined
+            : { label: 'Upload files', icon: ic('upload', <Upload size={22} aria-hidden />, 22), onClick: () => inputRef.current?.click() }
+        }
         side={[
-          { label: 'New folder', icon: 'newfolder', onClick: () => (setView('drive'), setDialog({ kind: 'new-folder' })) },
-          { label: 'Transfers', icon: 'transfers', onClick: go('transfers') },
+          { label: 'New folder', icon: ic('newfolder', <FolderPlus size={18} aria-hidden />, 18), onClick: () => (setView('drive'), setDialog({ kind: 'new-folder' })) },
+          { label: 'Transfers', icon: ic('transfers', <ArrowUpDown size={18} aria-hidden />, 18), onClick: go('transfers') },
         ]}
       >
         {app}
