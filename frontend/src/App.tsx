@@ -26,6 +26,9 @@ import {
   Palette,
   Trash2,
   Upload,
+  Film,
+  Music2,
+  MonitorPlay,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { api, formatBytes, sharing, updates, type BotCheck, type BulkAction, type Share, type UpdateInfo, type DiscordUser, type FileInfo, type FileKind, type FolderInfo, type Job, type RecentFile, type Usage, type Album, type DuplicateGroup } from './api'
@@ -50,8 +53,13 @@ import { ActivityView } from './components/Activity'
 import { SecurityView } from './components/Security'
 import { FOLDER_MENU, TRASH_MENU, fileMenu, type MenuAction } from './menus'
 import { makeThumbnail, thumbSourceFor } from './previews'
+import { MUSIC_TABS, MusicView, NowPlayingBar, type MusicTab } from './components/Music'
+import { VideosView } from './components/Videos'
+import { ImportView } from './components/Import'
+import { player } from './player'
+import type { Track } from './api'
 
-type View = 'drive' | 'recent' | 'starred' | 'photos' | 'sharing' | 'sync' | 'trash' | 'transfers' | 'security' | 'settings'
+type View = 'drive' | 'recent' | 'starred' | 'photos' | 'videos' | 'music' | 'import' | 'sharing' | 'sync' | 'trash' | 'transfers' | 'security' | 'settings'
 type SecurityTab = 'activity' | 'key'
 
 /** Something a menu or dialog acts on. */
@@ -190,6 +198,9 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
   const [albums, setAlbums] = useState<Album[] | null>(null)
   const [openAlbum, setOpenAlbum] = useState<Album | null>(null)
   const [dupes, setDupes] = useState<DuplicateGroup[] | null>(null)
+  const [tracks, setTracks] = useState<Track[] | null>(null)
+  const [musicPending, setMusicPending] = useState(0)
+  const [musicTab, setMusicTab] = useState<MusicTab>('songs')
   const scrollRef = useRef<HTMLElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const queue = useRef<{ file: File; key: string; ctrl: AbortController; folder: string }[]>([])
@@ -395,6 +406,45 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     if (!f.version_of) void api.opened(f.id).catch(() => undefined)
   }, [])
 
+  // music: the library loads when Music is open (and after uploads), and
+  // is polled while older songs still have their tags read
+  const loadMusic = useCallback(async () => {
+    try {
+      const r = await api.music()
+      setTracks(r.tracks)
+      setMusicPending(r.pending)
+      player.sync(r.tracks)
+    } catch {
+      /* shown when the view has no data */
+    }
+  }, [])
+  useEffect(() => {
+    if (view === 'music') void loadMusic()
+  }, [view, files, loadMusic])
+  useEffect(() => {
+    if (view !== 'music' || !musicPending) return
+    const t = window.setInterval(() => void loadMusic(), 2000)
+    return () => window.clearInterval(t)
+  }, [view, musicPending, loadMusic])
+
+  /** A song opened from Drive, Recent or Starred plays in the music bar, with the songs around it. */
+  const playAudio = useCallback(
+    (f: FileInfo, list: FileInfo[]) => {
+      const lib = new Map((tracks ?? []).map((t) => [t.id, t]))
+      const asTrack = (x: FileInfo): Track =>
+        lib.get(x.id) ?? {
+          id: x.id, name: x.name, mime: x.mime, size: x.size, created_at: x.created_at, folder_id: x.folder_id, path: x.path,
+          starred: x.starred, has_thumbnail: x.has_thumbnail, title: x.name.replace(/\.[^.]+$/, ''), artist: '', album: '',
+          album_artist: '', genre: '', track: 0, disc: 0, year: 0, duration: 0, scanned: false,
+        }
+      const songs = list.filter((x) => x.kind === 'audio')
+      player.playList(songs.map(asTrack), Math.max(0, songs.findIndex((x) => x.id === f.id)), false)
+      if (!f.version_of) void api.opened(f.id).catch(() => undefined)
+      if (!tracks) void loadMusic() // proper tags for what's queued
+    },
+    [tracks, loadMusic],
+  )
+
   const saveZip = useCallback(
     async (fileIds: string[], folderIds: string[], name: string) => {
       try {
@@ -451,7 +501,8 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     const d = t.folder
     const name = f?.name ?? d!.name
     if (action === 'open') {
-      if (f) openFile(f)
+      if (f && f.kind === 'audio' && !f.version_of) playAudio(f, visible)
+      else if (f) openFile(f)
       else {
         setView('drive')
         setFolderId(d!.id)
@@ -747,6 +798,9 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     { id: 'recent', label: 'Recent', Icon: Clock },
     { id: 'starred', label: 'Starred', Icon: Star },
     { id: 'photos', label: 'Photos', Icon: Images },
+    { id: 'videos', label: 'Videos', Icon: Film },
+    { id: 'music', label: 'Music', Icon: Music2 },
+    { id: 'import', label: 'Import', Icon: MonitorPlay },
     { id: 'sharing', label: 'Sharing', Icon: Link2 },
     { id: 'sync', label: 'Folder sync', Icon: FolderSync },
     { id: 'trash', label: 'Trash', Icon: Trash2 },
@@ -755,7 +809,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     { id: 'settings', label: 'Settings', Icon: Settings },
   ]
 
-  const title = { drive: 'Drive', recent: 'Recent', starred: 'Starred', photos: 'Photos', sharing: 'Sharing', sync: 'Folder sync', trash: 'Trash', transfers: 'Transfers', security: 'Security', settings: 'Settings' }[view]
+  const title = { drive: 'Drive', recent: 'Recent', starred: 'Starred', photos: 'Photos', videos: 'Videos', music: 'Music', import: 'Import from YouTube', sharing: 'Sharing', sync: 'Folder sync', trash: 'Trash', transfers: 'Transfers', security: 'Security', settings: 'Settings' }[view]
 
   const barBtn = 'flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm hover:bg-surface-2'
   const layoutToggle = (
@@ -959,6 +1013,21 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
               ))}
             </div>
           )}
+          {view === 'music' && (
+            <div role="tablist" aria-label="Music" className="flex gap-1">
+              {MUSIC_TABS.map((t) => (
+                <button
+                  key={t.id}
+                  role="tab"
+                  aria-selected={musicTab === t.id}
+                  onClick={() => setMusicTab(t.id)}
+                  className={`rounded-full px-3 py-1 text-sm ${musicTab === t.id ? 'bg-accent-soft font-medium text-accent' : 'text-fg-2 hover:bg-surface-2 hover:text-fg'}`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          )}
           {view === 'photos' && (
             <div role="tablist" aria-label="Photos" className="order-last flex w-full gap-1">
               {PHOTO_TABS.map((t) => (
@@ -996,7 +1065,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
           )}
           <button
             onClick={() => inputRef.current?.click()}
-            className={`flex items-center gap-2 rounded-lg bg-accent px-3.5 py-1.5 text-sm font-medium text-on-accent hover:bg-accent-hover ${view === 'transfers' || view === 'settings' || view === 'sharing' || view === 'sync' || view === 'security' ? 'ml-auto' : ''}`}
+            className={`flex items-center gap-2 rounded-lg bg-accent px-3.5 py-1.5 text-sm font-medium text-on-accent hover:bg-accent-hover ${view === 'transfers' || view === 'settings' || view === 'sharing' || view === 'sync' || view === 'security' || view === 'music' || view === 'videos' || view === 'import' ? 'ml-auto' : ''}`}
           >
             {ic('upload', <Upload size={16} aria-hidden />)} Upload
           </button>
@@ -1096,7 +1165,13 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
 
         <div className="relative flex min-h-0 flex-1 flex-col">
         <section ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto p-6">
-          {view === 'security' ? (
+          {view === 'import' ? (
+            <ImportView folders={folders} notify={notify} onStored={() => void loadJobs()} />
+          ) : view === 'music' ? (
+            <MusicView tab={musicTab} tracks={tracks} pending={musicPending} notify={notify} onImport={() => setView('import')} />
+          ) : view === 'videos' && files ? (
+            <VideosView files={files} onOpen={openFile} onImport={() => setView('import')} />
+          ) : view === 'security' ? (
             securityTab === 'activity' ? <ActivityView /> : <SecurityView notify={notify} />
           ) : view === 'sharing' ? (
             <SharingView notify={notify} onSaved={trackJob} />
@@ -1263,7 +1338,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
                 onSelect={onSelect}
                 onDropInto={view === 'drive' ? (dest, keys) => moveItems(keys, dest) : undefined}
                 dragFor={view === 'drive' ? dragFor : undefined}
-                onOpen={openFile}
+                onOpen={(f) => (f.kind === 'audio' && !f.version_of ? playAudio(f, visible) : openFile(f))}
                 onMenu={(file, x, y) => setMenu({ target: { file }, x, y })}
                 onOpenFolder={(folder) => {
                   if (view === 'trash') return
@@ -1279,6 +1354,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
         </section>
         {months.length > 1 && <Scrubber months={months} scrollRef={scrollRef} />}
         </div>
+        <NowPlayingBar />
       </main>
 
       {dragging && (
@@ -1378,7 +1454,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
       {viewing && (
         <Viewer
           file={viewing}
-          files={viewing.version_of ? [] : visible}
+          files={viewing.version_of ? [] : view === 'videos' ? (files ?? []).filter((f) => f.kind === 'video') : visible}
           onNavigate={openFile}
           onSave={save}
           onClose={() => setViewing(null)}

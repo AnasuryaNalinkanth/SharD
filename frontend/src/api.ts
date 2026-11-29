@@ -250,6 +250,89 @@ interface DesktopBridge {
   /** null when SharD runs from source (there is no .exe to start) */
   get_autostart?(): Promise<boolean | null>
   set_autostart?(on: boolean): Promise<boolean | null>
+  window_fullscreen?(on: boolean): Promise<null>
+  /** really close the window (the music player does this once it stops while hidden) */
+  window_exit?(): Promise<null>
+  /** while true, closing the window only hides it so music keeps playing */
+  player_playing?(on: boolean): Promise<null>
+}
+
+/** A song in the music library: tags read from the file, or guessed from its name. */
+export interface Track {
+  id: string
+  name: string
+  mime: string
+  size: number
+  created_at: string
+  folder_id: string
+  path: string
+  starred: boolean
+  has_thumbnail: boolean
+  title: string
+  artist: string
+  album: string
+  album_artist: string
+  genre: string
+  track: number
+  disc: number
+  year: number
+  /** seconds; 0 = not known yet */
+  duration: number
+  scanned: boolean
+}
+
+export interface Playlist {
+  id: string
+  name: string
+  count: number
+  cover: string | null
+  created_at: number
+  updated_at: number
+  tracks?: string[]
+}
+
+/** Which pieces of a file the player already holds, and where they came from. */
+export interface PieceMap {
+  count: number
+  chunk_size: number
+  size: number
+  have: number[]
+  loading: number[]
+  /** this PC has an unchanged copy, so pieces are read from disk */
+  local: boolean
+  sources: { local: number; direct: number; storage: number; peer: string }
+}
+
+export interface ToolInfo {
+  path: string
+  own: boolean
+  version?: string | null
+}
+
+export interface ImportTools {
+  ytdlp: ToolInfo | null
+  ffmpeg: ToolInfo | null
+  deno: ToolInfo | null
+  /** Node.js was found and will be used as yt-dlp's JavaScript runtime */
+  node: boolean
+  fetching: { tool: string; done: number; total: number; error: string | null } | null
+  dir: string
+}
+
+export interface ImportJob {
+  id: string
+  url: string
+  mode: 'video' | 'audio'
+  quality: string
+  folder_id: string
+  state: 'queued' | 'downloading' | 'processing' | 'storing' | 'done' | 'failed' | 'cancelled'
+  title: string
+  stage: string
+  progress: number
+  error: string | null
+  transfer_id: string
+  file_id: string
+  created_at: number
 }
 
 declare global {
@@ -382,6 +465,21 @@ export const api = {
   retryTransfer: (id: string) => post<Job>(`/api/transfers/${id}/retry`),
   clearTransfers: () => post<void>('/api/transfers/clear'),
   thumbnailUrl: (id: string) => `/api/files/${id}/thumbnail?t=${encodeURIComponent(token)}`,
+  pieces: (id: string) => request<PieceMap>(`/api/files/${id}/pieces`),
+  music: () => request<{ tracks: Track[]; pending: number; scanning: boolean }>('/api/music'),
+  playlists: () => request<Playlist[]>('/api/playlists'),
+  playlist: (id: string) => request<Playlist>(`/api/playlists/${id}`),
+  createPlaylist: (name: string, files: string[] = []) => post<Playlist>('/api/playlists', { name, files }),
+  renamePlaylist: (id: string, name: string) => send<Playlist>('PATCH', `/api/playlists/${id}`, { name }),
+  deletePlaylist: (id: string) => send<void>('DELETE', `/api/playlists/${id}`),
+  playlistTracks: (id: string, p: { add?: string[]; remove?: string[]; order?: string[] }) => post<Playlist>(`/api/playlists/${id}/tracks`, p),
+  playerState: (p: { title: string; artist: string; playing: boolean; active: boolean }) => post<void>('/api/player/state', p),
+  imports: () => request<{ tools: ImportTools; jobs: ImportJob[] }>('/api/import'),
+  startImport: (url: string, mode: 'video' | 'audio', quality: string, folder_id = '') => post<ImportJob>('/api/import', { url, mode, quality, folder_id }),
+  cancelImport: (id: string) => post<ImportJob>(`/api/import/${id}/cancel`),
+  clearImports: () => post<void>('/api/import/clear'),
+  fetchTool: (key: 'ytdlp' | 'ffmpeg' | 'deno') => post<ImportTools>(`/api/import/tools/${key}`),
+  removeTool: (key: 'ytdlp' | 'ffmpeg' | 'deno') => send<ImportTools>('DELETE', `/api/import/tools/${key}`),
   /** Byte-range streaming: the player or PDF viewer fetches only the pieces it needs. */
   streamUrl: (id: string) => `/api/files/${id}/stream?t=${encodeURIComponent(token)}`,
   /** Hand the backend a thumbnail the app rendered (video frame, PDF page). */
@@ -535,4 +633,13 @@ export function formatBytes(n: number): string {
     i++
   } while (v >= 1000 && i < units.length - 1)
   return `${v.toFixed(v < 10 ? 1 : 0)} ${units[i]}`
+}
+
+/** 3:07, 1:02:33 */
+export function formatTime(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return '–:––'
+  const s = Math.floor(sec % 60)
+  const m = Math.floor(sec / 60) % 60
+  const h = Math.floor(sec / 3600)
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`
 }

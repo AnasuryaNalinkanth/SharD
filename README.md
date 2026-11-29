@@ -12,6 +12,22 @@ updating keeps everything. The full build specification is
 
 ## Status
 
+- **Videos, music and YouTube import (0.7.0, not released yet):**
+  **Videos** lists every video with Continue watching; the new player
+  plays while it streams like a torrent client (pieces under the play head
+  first, about 32 MB read ahead in order, from this PC's own copy, then
+  another of your PCs, then Discord), with a live piece map, seeking,
+  speeds, picture in picture, full screen and resume. **Music** reads
+  titles, artists, albums, track numbers, running time and cover art from
+  MP3 (ID3), M4A, FLAC, Ogg/Opus and WAV, and has Songs, Albums, Artists,
+  Playlists (backed up), a queue, shuffle, repeat and gapless play; closing
+  the window while music plays keeps it playing, with Play/Pause, Next and
+  Previous in the tray. **Import** backs up a YouTube video or song: paste
+  a link, pick quality or audio only (M4A, Opus, MP3), and yt-dlp downloads
+  it on this PC, then SharD stores it like any upload. yt-dlp (and optional
+  FFmpeg and Deno) are separate programs SharD finds on the PC or fetches
+  from their own GitHub releases on request, checked against GitHub's
+  SHA-256; only single YouTube video links are accepted.
 - **Themes (0.6.0):** Settings > Appearance has ten looks: System default,
   Default light, Default dark; Classic, Luna and Aero, which draw their own
   period window (title bar, working menus, status bar, original pixel or
@@ -127,6 +143,7 @@ user adds to their own server.
 | File-list backup and activity log | `rust/src/library/backup.rs`, `activity.rs` |
 | Share links and link keys | `rust/src/sharing/` |
 | Direct PC-to-PC transfers | `rust/src/peer/` |
+| Music tags, playlists, YouTube import (yt-dlp) | `rust/src/media/` |
 | Sign in with Discord, local HTTP API | `rust/src/app/` |
 | Updates | `rust/src/updates.rs` |
 | Tray, window, single instance, Start with Windows | `rust/src/desktop/`, `rust/src/main.rs` |

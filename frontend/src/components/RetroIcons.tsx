@@ -12,6 +12,7 @@ export type RetroIconName =
   | 'drive' | 'recent' | 'starred' | 'photos' | 'sharing' | 'sync' | 'trash' | 'transfers' | 'security' | 'settings'
   | 'folder' | 'image' | 'video' | 'audio' | 'document' | 'archive' | 'file'
   | 'upload' | 'newfolder' | 'app' | 'theme' | 'update' | 'signout'
+  | 'videos' | 'music' | 'import'
 
 const page = <path className="w" d="M7 2.5h13l6 6v21H7z" />
 const fold = <path className="wd" d="M20 2.5v6h6z" />
@@ -216,6 +217,30 @@ const ICONS: Record<RetroIconName, ReactNode> = {
       <rect className="yd" x="4.5" y="3.5" width="14" height="25" />
       <path className="r" d="M30 16l-7-7v4.5h-9v5h9V23z" />
     </>
+  ),
+  // the media sections
+  videos: (
+  <>
+    <rect className="gd" x="2.5" y="6.5" width="27" height="19" />
+    <rect className="bd" x="5" y="9" width="22" height="14" />
+    <path className="w" d="M13 12v8l7-4z" />
+    <rect className="gd" x="11" y="25.5" width="10" height="3" />
+  </>
+  ),
+  music: (
+  <>
+    <path className="bd" d="M11.5 8l15-4v17h-2.6V9.6l-9.8 2.6V25h-2.6z" />
+    <ellipse className="b" cx="9" cy="25" rx="4" ry="3.2" />
+    <ellipse className="b" cx="21.5" cy="21.5" rx="4" ry="3.2" />
+  </>
+  ),
+  import: (
+  <>
+    <rect className="r" x="2.5" y="6.5" width="27" height="19" rx="5" />
+    <path className="w" d="M13 11v10l8.5-5z" />
+    <rect className="n" x="20" y="21" width="9" height="9" />
+    <path className="w" d="M24.5 29l-3-3.2h2v-3.3h2v3.3h2z" />
+  </>
   ),
 }
 

@@ -3,6 +3,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, formatBytes, type FileInfo } from '../api'
 import { makeThumbnail, thumbSourceFor } from '../previews'
 import { FileIcon } from './FileIcon'
+import { VideoPlayer } from './VideoPlayer'
+import { player } from '../player'
 
 interface Props {
   file: FileInfo
@@ -63,17 +65,21 @@ export function Viewer({ file, files, onNavigate, onSave, onClose, onThumbnail }
   }
 
   useEffect(() => closeRef.current?.focus(), [])
+  // one thing plays at a time
+  useEffect(() => {
+    if (mode === 'video' || mode === 'audio') player.pause()
+  }, [file.id, mode])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose()
-      if ((e.target as HTMLElement)?.tagName === 'VIDEO') return // arrows seek
+      if (mode === 'video') return // the player's own keys (arrows seek)
       if (idx >= 0 && e.key === 'ArrowRight' && idx < media.length - 1) onNavigate(media[idx + 1])
       if (idx > 0 && e.key === 'ArrowLeft') onNavigate(media[idx - 1])
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [idx, media, onClose, onNavigate])
+  }, [idx, media, onClose, onNavigate, mode])
 
   // Older files (or ones whose thumbnail couldn't be made at upload) get one
   // the first time they are viewed, once the preview itself has loaded.
@@ -160,23 +166,7 @@ export function Viewer({ file, files, onNavigate, onSave, onClose, onThumbnail }
       </>
     )
   } else if (mode === 'video') {
-    body = (
-      <>
-        {!loaded && spinner('Fetching the first pieces…')}
-        <video
-          key={file.id}
-          src={api.streamUrl(file.id)}
-          poster={file.has_thumbnail ? api.thumbnailUrl(file.id) : undefined}
-          controls
-          autoPlay
-          playsInline
-          onLoadedData={() => setLoaded(true)}
-          onError={() => setFailed(true)}
-          aria-label={file.name}
-          className="max-h-full max-w-full rounded-lg bg-black shadow-2xl"
-        />
-      </>
-    )
+    body = <VideoPlayer file={file} onLoaded={() => setLoaded(true)} onFailed={() => setFailed(true)} />
   } else if (mode === 'audio') {
     body = (
       <div className="flex w-full max-w-md flex-col items-center gap-5 rounded-xl bg-surface p-10 text-fg-2">

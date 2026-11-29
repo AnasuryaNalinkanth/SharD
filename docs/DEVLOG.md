@@ -1282,3 +1282,91 @@ bridge (save dialogs, folder picker, open in app, Start with Windows).
 ### Known limitations
 - The self-drawn frame was checked in the browser, not by hand in the
   desktop window before release.
+
+## 2026-11-29: Videos, music and YouTube import (0.7.0, not released)
+
+### Built
+- **Torrent-style streaming** (`engine/streaming.rs`, `Library::play_reader`):
+  video and audio pieces come from this PC's own unchanged copy first (read
+  from disk, checked against the piece SHA-256; synced folders and earlier
+  downloads count), then from another of the user's PCs over the direct
+  link, then from Discord. The piece under the play head is fetched first
+  and about 32 MB is read ahead in order (2 to 6 pieces, side by side).
+  `GET /api/files/{id}/pieces` is the piece map (in memory, on the way,
+  where pieces came from), drawn above the player's timeline.
+- **Video player** (`VideoPlayer.tsx`): own controls in every theme,
+  buffered ranges and piece map, hover times, 0.5x to 2x, picture in
+  picture, full screen (the window too, through `window_fullscreen`),
+  keyboard (Space/K, J/L, arrows, 0-9, comma/period frame steps, < >, M, F)
+  and resume where you stopped (per PC). **Videos** view: Continue watching
+  and all videos.
+- **Music tags** (`media/tags.rs`): a small reader written for SharD (no new
+  crate): ID3v2.2/2.3/2.4 (unsynchronisation, extended headers, UTF-16,
+  APIC/PIC covers) and ID3v1, MP3 running time (Xing/Info, VBRI, else CBR),
+  MP4/M4A atoms (moov anywhere, mvhd/mehd, ilst, covr), FLAC (STREAMINFO,
+  Vorbis comments, PICTURE), Ogg Vorbis/Opus (comments across pages, last
+  granule) and WAV (fmt/data, LIST INFO). Every size is checked and capped
+  (16 MB of tags, 8 MB cover); a fuzz test mutates samples 1,600 times.
+  Tags are read at upload from the local file; songs stored before 0.7 are
+  read by a background scan that fetches only the pieces holding the tags
+  (at most 6 per file). Tags live in the manifest (`media`, ignored by older
+  builds), so they travel with the encrypted file-list backup; the cover
+  becomes the file's thumbnail.
+- **Music** (`Music.tsx`, `player.ts`): Songs (search, sort), Albums,
+  Artists, Playlists (stored like photo albums in `playlists.json`, backed
+  up as a `playlists` table), queue with reorder, shuffle, repeat all/one,
+  volume, Media Session (media keys). Gapless: the next song is loaded in a
+  second element and started at the end of the current one by a timer
+  aimed 12 ms early, with `ended` as the fallback. Opening a song in Drive
+  plays it in the bar with the songs around it.
+- **Background play from the tray**: while music plays, closing the window
+  hides it (the window process stays; `player_playing` over the bridge).
+  The tray menu shows what is playing with Play/Pause, Next track and
+  Previous track (three named events into the window process). Three
+  minutes after the music stops while hidden, the window closes for real
+  and WebView2 gives its memory back.
+- **YouTube import** (`media/ytdlp.rs`, `Import.tsx`): paste a link, choose
+  Video (best, 4K to 360p) or Audio only (M4A as sent, or Opus/MP3 with
+  FFmpeg) and a folder. yt-dlp runs as a child process (no console window,
+  `--ignore-config --no-playlist`, a size limit, the link after `--`) in a
+  work folder under staging; its progress lines drive the progress bar.
+  The result goes through a normal upload job (resumable, encrypted,
+  "Imported ... from YouTube" in the activity log); the video thumbnail
+  becomes the file's thumbnail (cropped square for songs). Links are
+  rewritten to `https://www.youtube.com/watch?v=ID` from an 11-character
+  id, so nothing else ever reaches yt-dlp.
+- **Helpers**: yt-dlp, FFmpeg (yt-dlp's own Windows builds) and Deno are
+  found in `%LOCALAPPDATA%\SharD\tools` or on PATH (Node.js on PATH also
+  works as the JavaScript runtime), or fetched on request from each
+  project's GitHub releases: GitHub hosts only, size-capped, and checked
+  against the SHA-256 GitHub publishes for the asset; from a zip only the
+  named files are taken out. `--js-runtimes` is passed only to yt-dlp
+  2025.11 or newer.
+
+### Checked
+- Real files made with FFmpeg on this PC (MP3 with ID3v2.3 and a cover, M4A
+  with covr, FLAC, H.264 MP4) through the real server: tags, track numbers,
+  running times and covers all read correctly; the MP4 streamed and played
+  with seeking.
+- UI checked with screenshots in nine looks (`screenshots/media/` has a
+  few); two fixes came out of it (the queue panel is no longer an `aside`,
+  which the retro looks style as the sidebar; helper rows stack in narrow
+  columns).
+
+### Tests
+- `cargo test`: 131 passed (new: tag reader units and fuzz, yt-dlp link and
+  argument rules, output picking and naming, square covers;
+  `tests/media.rs`: tags at upload and by scan, playlists, streaming from
+  the local copy with the piece map, a whole import with a stand-in
+  yt-dlp, and yt-dlp's error coming back readable).
+
+### Known limits
+- Not tried by hand in the desktop window: background play and the tray's
+  music items (SharD has to be quit from the tray and the new build
+  started).
+- No real YouTube download was made while building (a stand-in yt-dlp
+  covers SharD's side). An import isn't resumed after SharD closes (the
+  upload it hands over to is).
+- Gapless is a timed handoff (a few ms), not audio stitched in Web Audio.
+  Resume positions are per PC. Share-link files still stream from Discord
+  only.

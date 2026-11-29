@@ -123,6 +123,15 @@ In priority order. Details and test results in DEVLOG.
     Possible follow-ups: pull from several PCs at once, previews over the
     direct link, IPv6.
 
+11. **0.7.0 (built 2026-11-29, not released): videos, music, YouTube import.**
+    Torrent-style streaming player with a piece map (own copy, then your
+    PCs, then Discord), Videos view with resume; music library from file
+    tags (ID3, MP4, FLAC, Ogg, WAV) with albums, artists, playlists, queue,
+    gapless play and tray controls with background play; YouTube import
+    through yt-dlp for personal backup. Possible follow-ups: subtitles,
+    previews of share-link files over the direct link, sample-accurate
+    gapless (Web Audio), lyrics, importing a whole playlist.
+
 Not in this round: database, Android, iOS.
 
 ## Later
