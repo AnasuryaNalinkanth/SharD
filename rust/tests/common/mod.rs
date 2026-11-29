@@ -112,8 +112,11 @@ pub struct FakeState {
     pub bot_in_guild: bool,
     pub bot_role_permissions: u64,
     pub list_calls: usize,
-    pub oauth_codes: HashMap<String, Value>, // code -> profile
+    pub oauth_codes: HashMap<String, (String, String)>, // code -> (challenge, redirect)
+    pub token_forms: Vec<HashMap<String, String>>,
+    pub live_tokens: std::collections::HashSet<String>,
     pub revoked: Vec<String>,
+    pub oauth_user: Value,
 }
 
 pub struct FakeDiscord {
@@ -129,6 +132,7 @@ impl FakeDiscord {
             can_manage_webhooks: true,
             bot_in_guild: true,
             bot_role_permissions: shard::storage::discord::BOT_PERMISSIONS,
+            oauth_user: json!({"id": "80351110224678912", "username": "nelly", "global_name": "Nelly", "avatar": "abc"}),
             ..Default::default()
         }));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -153,6 +157,17 @@ impl FakeDiscord {
 
     pub fn s(&self) -> std::sync::MutexGuard<'_, FakeState> {
         self.state.lock().unwrap()
+    }
+
+    /// The person pressing Authorize on discord.com: Discord's redirect back.
+    pub fn authorize(&self, url: &str) -> String {
+        let q: HashMap<String, String> = url.split_once('?').unwrap().1.split('&').filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.to_string(), shard::app::api::percent_decode(v))).collect();
+        assert_eq!(q["scope"], "identify");
+        assert_eq!(q["code_challenge_method"], "S256");
+        let mut s = self.s();
+        let code = format!("code{}", s.oauth_codes.len() + s.token_forms.len());
+        s.oauth_codes.insert(code.clone(), (q["code_challenge"].clone(), q["redirect_uri"].clone()));
+        format!("{}?code={code}&state={}&iss=https%3A%2F%2Fdiscord.com", q["redirect_uri"], shard::app::oauth::urlencode(&q["state"]))
     }
 
     pub fn add_channel(&self, name: &str, overwrites: Value) -> String {
@@ -329,24 +344,29 @@ async fn api(State((st, base)): State<(Arc<Mutex<FakeState>>, String)>, method: 
     }
     if path == "oauth2/token" {
         let form: HashMap<String, String> = url_form(&body);
-        return match s.oauth_codes.get(form.get("code").map(|x| x.as_str()).unwrap_or("")) {
-            Some(_) if form.get("code_verifier").is_some_and(|v| v.len() > 40) => j(200, json!({"access_token": format!("acc-{}", form["code"]), "token_type": "Bearer"})),
+        s.token_forms.push(form.clone());
+        let entry = s.oauth_codes.remove(form.get("code").map(|x| x.as_str()).unwrap_or(""));
+        let calc = shard::app::oauth::challenge(form.get("code_verifier").map(|x| x.as_str()).unwrap_or(""));
+        return match entry {
+            Some((challenge, redirect)) if challenge == calc && form.get("redirect_uri") == Some(&redirect) => {
+                let tok = format!("access-{}", s.token_forms.len());
+                s.live_tokens.insert(tok.clone());
+                j(200, json!({"access_token": tok, "token_type": "Bearer", "expires_in": 604800, "refresh_token": "r", "scope": "identify"}))
+            }
             _ => j(400, json!({"error": "invalid_grant"})),
         };
     }
     if path == "oauth2/token/revoke" {
         let form = url_form(&body);
-        s.revoked.push(form.get("token").cloned().unwrap_or_default());
+        let t = form.get("token").cloned().unwrap_or_default();
+        s.live_tokens.remove(&t);
+        s.revoked.push(t);
         return j(200, json!({}));
     }
     let auth = headers.get("authorization").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     if let Some(acc) = auth.strip_prefix("Bearer ") {
         if path == "users/@me" {
-            let code = acc.trim_start_matches("acc-");
-            return match s.oauth_codes.get(code) {
-                Some(p) => j(200, p.clone()),
-                None => j(401, json!({})),
-            };
+            return if s.live_tokens.contains(acc) { j(200, s.oauth_user.clone()) } else { j(401, json!({"message": "401: Unauthorized"})) };
         }
     }
     if auth != format!("Bot {TOKEN}") {
