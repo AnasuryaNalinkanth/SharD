@@ -1,7 +1,7 @@
 param([string]$Which, [int]$Port, [int]$SizeMB = 400)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$root = (Resolve-Path "$PSScriptRoot....").Path
+$root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $sd = Join-Path $env:TEMP "shard-bench-$Which"
 Remove-Item -Recurse -Force $sd -ErrorAction SilentlyContinue
 $uid = "123456789012345678"
