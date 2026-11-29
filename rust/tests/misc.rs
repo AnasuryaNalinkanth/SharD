@@ -375,7 +375,6 @@ async fn date_taken_from_exif() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "known gap: similar-picture hash differs from Pillow for re-encoded JPEGs"]
 async fn duplicates_identical_and_similar() {
     let (_d, s) = app().await;
     let same = blocks(1, 360, 320, None);
@@ -569,3 +568,4 @@ async fn updates_check_install_and_refuse_bad_downloads() {
     assert!(!exe.with_file_name("SharD.old.exe").exists());
     assert!(updater(&gh, "0.6.0", Some(exe.clone()), restarted.clone()).install().await.unwrap_err().to_string().contains("latest"));
 }
+

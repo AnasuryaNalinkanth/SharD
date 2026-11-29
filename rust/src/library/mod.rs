@@ -884,8 +884,10 @@ impl Library {
                 let mut cache = self.dhash.lock().unwrap();
                 *cache.entry(f.id.clone()).or_insert_with(|| self.thumbs.dhash(&f.id))
             };
-            if let Some(h) = h.filter(|h| *h != 0 && *h != u64::MAX) {
-                match by_hash.iter_mut().find(|(x, _)| *x == h) {
+            // flat images (one colour) say nothing
+            if let Some(h) = h.filter(|h| (3..=61).contains(&h.count_ones())) {
+                // near-equal hashes (a bit or two flipped by re-encoding) are the same picture
+                match by_hash.iter_mut().find(|(x, _)| (*x ^ h).count_ones() <= 2) {
                     Some((_, v)) => v.push(f.clone()),
                     None => by_hash.push((h, vec![f.clone()])),
                 }
