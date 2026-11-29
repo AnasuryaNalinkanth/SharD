@@ -9,7 +9,7 @@ export const THEMES: { id: Theme; label: string; blurb: string }[] = [
   { id: 'classic', label: 'Classic', blurb: 'Grey bevels and navy title bars, mid-90s desktop' },
   { id: 'luna', label: 'Luna', blurb: 'Glossy blue panels and a green go button, early-2000s' },
   { id: 'aero', label: 'Aero', blurb: 'Dark glass and blue glow, late-2000s media player' },
-  { id: 'skeuo', label: 'Skeuo', blurb: 'Brushed metal and linen, early-2010s tablet' },
+  { id: 'skeuo', label: 'Skeuo', blurb: 'Slate, metal toolbar and silver buttons, early-2010s tablet' },
 ]
 
 export function isTheme(v: string | null): v is Theme {
