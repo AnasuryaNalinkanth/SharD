@@ -1442,3 +1442,9 @@ by `build.ps1`.
   one, and started the installed SharD, which opened the existing data
   signed in. Not tried: the interactive wizard pages, uninstall, the
   media-tools download, and a real update from a GitHub release.
+- Testing note: commands run from the Claude desktop app's shell live inside
+  its MSIX package, so their HKCU registry writes are virtualized (files are
+  not). The first test installs registered the uninstaller only in that
+  private hive, so Settings > Apps didn't list SharD. The wizard started
+  through `explorer.exe` (outside the package) registered it for real, and
+  SharD 0.7.0 then showed in Settings > Apps > Installed apps.
