@@ -1378,7 +1378,7 @@ bridge (save dialogs, folder picker, open in app, Start with Windows).
   GitHub release v0.7.0 (asset `SharD.exe`, SHA-256
   `5b6ed9b266c3aece9d96c15971732be87be31b3b120a6fad9b4f57355dbe20de`).
 
-## 2026-11-29: setup wizard (not released)
+## 2026-11-29: setup wizard (0.8.0)
 
 Releases move from a bare `SharD.exe` to a standard Windows setup,
 `SharD-Setup.exe`, built with Inno Setup (free) from `installer/SharD.iss`
@@ -1448,3 +1448,14 @@ by `build.ps1`.
   private hive, so Settings > Apps didn't list SharD. The wizard started
   through `explorer.exe` (outside the package) registered it for real, and
   SharD 0.7.0 then showed in Settings > Apps > Installed apps.
+
+## 2026-11-29: release v0.8.0
+
+- Version 0.8.0 in `rust/Cargo.toml`; `cargo test` 132 passed; built with
+  `build.ps1`. Published as GitHub release v0.8.0 with two assets:
+  `SharD-Setup.exe` (SHA-256
+  `8c4d5343b29519493da137adda9dd828648c716f25f5562c80664f557fcb8ad5`) and,
+  for this release only, `SharD.exe` so 0.7.0 copies can update
+  (`673ea95f81d67734da950642ebc74b9bfb1480e061edf96ade1d0d4739783e86`).
+- The old `SharD.exe` versions stay in git history on purpose (the user's
+  choice); the exe is just no longer in the tree.
