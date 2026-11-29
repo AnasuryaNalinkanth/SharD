@@ -64,7 +64,7 @@ impl LocalStorage {
         self
     }
 
-    fn path(&self, r: &str) -> Result<PathBuf> {
+    pub fn path(&self, r: &str) -> Result<PathBuf> {
         if !util::is_id(r) {
             return Err(Error::Storage(format!("Invalid storage reference: {r:?}")));
         }

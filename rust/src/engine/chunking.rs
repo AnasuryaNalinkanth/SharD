@@ -21,7 +21,6 @@ use crate::util;
 
 pub type OnChunk<'a> = &'a (dyn Fn(&[ChunkEntry]) -> Result<()> + Send + Sync);
 
-#[derive(Default)]
 pub struct SplitOpts<'a> {
     pub chunk_size: u64,
     pub original_filename: Option<String>,
@@ -39,6 +38,23 @@ pub struct SplitOpts<'a> {
     pub on_chunk: Option<OnChunk<'a>>,
     /// Keep stored pieces when the split fails, so the job can resume.
     pub keep_on_error: bool,
+}
+
+impl Default for SplitOpts<'_> {
+    fn default() -> Self {
+        SplitOpts {
+            chunk_size: 0,
+            original_filename: None,
+            skip_verify: false,
+            retry: super::NO_RETRY,
+            master: None,
+            file_uid: String::new(),
+            done: vec![],
+            wrapped_key: None,
+            on_chunk: None,
+            keep_on_error: false,
+        }
+    }
 }
 
 async fn store_piece(adapter: DynStorage, retry: RetryPolicy, verify: bool, entry: ChunkEntry, blob: Bytes, blob_digest: String) -> Result<ChunkEntry> {
