@@ -341,6 +341,31 @@ impl PeerService {
         out
     }
 
+    pub fn has_link(&self, scope: &str) -> bool {
+        self.inner.lock().unwrap().links.get(scope).is_some_and(|l| l.alive())
+    }
+
+    pub fn link(&self, scope: &str) -> Option<Arc<PeerLink>> {
+        self.inner.lock().unwrap().links.get(scope).cloned()
+    }
+
+    pub fn connecting(&self) -> bool {
+        !self.inner.lock().unwrap().connecting.is_empty()
+    }
+
+    pub fn last_error(&self) -> String {
+        self.inner.lock().unwrap().last_error.clone()
+    }
+
+    pub fn stat(&self, k: &str) -> u64 {
+        self.inner.lock().unwrap().stats.get(k).and_then(|v| v.as_u64()).unwrap_or(0)
+    }
+
+    /// Serve one piece request as the protocol would (tests check the scope rules).
+    pub fn read_piece_for(&self, ctx: &Value, req: &Map<String, Value>) -> Option<Vec<u8>> {
+        self.read_piece(ctx, req)
+    }
+
     fn count(&self, dir: &str, n: u64, peer: &str) {
         let mut inner = self.inner.lock().unwrap();
         let k = if dir == "in" { "received_bytes" } else { "sent_bytes" };
