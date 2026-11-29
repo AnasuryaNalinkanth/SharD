@@ -8,16 +8,17 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import type { Theme } from './Appearance'
 import { RetroIcon, RetroIconDefs } from './RetroIcons'
 
-/** looks that draw their own window: the retro ones and the futuristic ones */
-export type Framed = 'classic' | 'luna' | 'aero' | 'skeuo' | 'neon' | 'hud' | 'holo'
-export type Retro = 'classic' | 'luna' | 'aero' | 'skeuo'
-const FRAMED: readonly Theme[] = ['classic', 'luna', 'aero', 'skeuo', 'neon', 'hud', 'holo']
-const RETRO: readonly Theme[] = ['classic', 'luna', 'aero', 'skeuo']
+/** looks that draw their own window (every one but the three defaults) */
+export type Framed = 'classic' | 'luna' | 'aero' | 'minimal' | 'apple' | 'mono' | 'discord'
+export type Retro = 'classic' | 'luna' | 'aero'
+const FRAMED: readonly Theme[] = ['classic', 'luna', 'aero', 'minimal', 'apple', 'mono', 'discord']
+const RETRO: readonly Theme[] = ['classic', 'luna', 'aero']
 export const isFramed = (t: Theme): t is Framed => FRAMED.includes(t)
 /** the period looks, which also swap in period icons */
 export const isRetro = (t: Theme): t is Retro => RETRO.includes(t)
-/** a menu bar suits these; the tablet and the futuristic looks go without */
-const MENUBAR: readonly Framed[] = ['classic', 'luna', 'aero', 'hud']
+/** a menu bar and a status bar are period furniture; Apple keeps a dock instead */
+const MENUBAR: readonly Framed[] = ['classic', 'luna', 'aero']
+const BOTTOM: readonly Framed[] = ['classic', 'luna', 'aero', 'apple']
 
 export const ThemeContext = createContext<Theme>('system')
 /** The period theme in use (for icons), or null. */
@@ -160,7 +161,7 @@ export function RetroFrame({
   const desktop = !!bridge()
   return (
     <div className={`retro-window retro-${retro}`}>
-      {(retro === 'luna' || retro === 'aero' || retro === 'skeuo') && <RetroIconDefs />}
+      {(retro === 'luna' || retro === 'aero') && <RetroIconDefs />}
       {desktop &&
         EDGES.map((d) => (
           <div key={d} className={`retro-edge retro-edge-${d}`} onMouseDown={(e) => e.button === 0 && win('window_resize', d)} aria-hidden />
@@ -176,6 +177,7 @@ export function RetroFrame({
       </div>
       {MENUBAR.includes(retro) && <MenuBar menus={menus} />}
       <div className="retro-client">{children}</div>
+      {BOTTOM.includes(retro) && (
       <div className="retro-statusbar" role="status">
         {status.map((s, i) => (
           <span key={i} className="retro-status-cell">
@@ -192,6 +194,7 @@ export function RetroFrame({
           </div>
         )}
       </div>
+      )}
     </div>
   )
 }

@@ -1,20 +1,20 @@
 import { Check } from 'lucide-react'
 
-export type Theme = 'system' | 'light' | 'dark' | 'classic' | 'luna' | 'aero' | 'skeuo' | 'neon' | 'hud' | 'holo'
+export type Theme = 'system' | 'light' | 'dark' | 'classic' | 'luna' | 'aero' | 'minimal' | 'apple' | 'mono' | 'discord'
 
-export type ThemeGroup = 'Modern' | 'Retro' | 'Futuristic'
+export type ThemeGroup = 'Default' | 'Retro' | 'Future' | 'Other'
 
 export const THEMES: { id: Theme; label: string; blurb: string; group: ThemeGroup }[] = [
-  { id: 'system', label: 'Windows', blurb: 'Light or dark, following Windows', group: 'Modern' },
-  { id: 'light', label: 'Light', blurb: 'The everyday SharD look', group: 'Modern' },
-  { id: 'dark', label: 'Dark', blurb: 'Easy on the eyes at night', group: 'Modern' },
-  { id: 'classic', label: 'Classic', blurb: 'Grey bevels, navy title bar and pixel icons, mid-90s desktop', group: 'Retro' },
-  { id: 'luna', label: 'Luna', blurb: 'Blue title bar, task pane and beige toolbars, early-2000s', group: 'Retro' },
-  { id: 'aero', label: 'Aero', blurb: 'Light glass frame and a media-player control bar, late-2000s', group: 'Retro' },
-  { id: 'skeuo', label: 'Skeuo', blurb: 'Slate, silver buttons and stacked covers, early-2010s tablet', group: 'Retro' },
-  { id: 'neon', label: 'Neon', blurb: 'Synthwave night: hot pink and cyan glow over a horizon grid', group: 'Futuristic' },
-  { id: 'hud', label: 'HUD', blurb: 'Sci-fi control screen: cyan line work, brackets and scanlines', group: 'Futuristic' },
-  { id: 'holo', label: 'Holo', blurb: 'Floating frosted panels on a soft pastel glow', group: 'Futuristic' },
+  { id: 'system', label: 'System default', blurb: 'Light or dark, following Windows', group: 'Default' },
+  { id: 'light', label: 'Default light', blurb: 'The everyday SharD look', group: 'Default' },
+  { id: 'dark', label: 'Default dark', blurb: 'Easy on the eyes at night', group: 'Default' },
+  { id: 'classic', label: 'Classic', blurb: 'Grey bevels, navy title bar and pixel icons', group: 'Retro' },
+  { id: 'luna', label: 'Luna', blurb: 'Blue title bar, task pane and beige toolbars', group: 'Retro' },
+  { id: 'aero', label: 'Aero', blurb: 'Light glass frame and a media-player control bar', group: 'Retro' },
+  { id: 'minimal', label: 'Minimalistic', blurb: 'Soft graphite cards, one lime accent, smooth motion', group: 'Future' },
+  { id: 'apple', label: 'Apple', blurb: 'Liquid-glass buttons and panels that flow and spring', group: 'Future' },
+  { id: 'mono', label: 'Monochrome', blurb: 'True black with white and greys, nothing else', group: 'Future' },
+  { id: 'discord', label: 'Discord', blurb: 'Dark greys, blurple and a channel-list sidebar', group: 'Other' },
 ]
 
 export function isTheme(v: string | null): v is Theme {
@@ -30,9 +30,9 @@ export function AppearanceSettings({ theme, onChange }: { theme: Theme; onChange
       </h2>
       <p className="mt-1 text-sm text-fg-2">Changes only how SharD looks on this PC.</p>
       <div role="radiogroup" aria-labelledby="appearance-h" className="mt-2 space-y-4">
-        {(['Modern', 'Retro', 'Futuristic'] as const).map((group) => (
+        {(['Default', 'Retro', 'Future', 'Other'] as const).map((group) => (
           <div key={group}>
-            <h3 className="mb-2 text-xs font-medium text-fg-2">{group}</h3>
+            <h3 className="mb-2 text-xs font-medium text-fg-2">{group === 'Other' ? 'Inspired by' : group}</h3>
             <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3">
               {THEMES.filter((t) => t.group === group).map((t) => {
                 const on = theme === t.id

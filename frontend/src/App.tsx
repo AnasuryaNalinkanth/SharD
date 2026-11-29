@@ -1457,11 +1457,11 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     <ThemeContext.Provider value={theme}>
       <RetroFrame
         retro={framed}
-        title={framed === 'hud' || framed === 'neon' ? `SharD // ${searching ? 'Search' : title}` : `SharD - ${searching ? 'Search' : title}`}
+        title={retro ? `SharD - ${searching ? 'Search' : title}` : 'SharD'}
         menus={menus}
         status={status}
         center={
-          framed === 'classic' || framed === 'luna' || framed === 'hud'
+          framed !== 'aero' && framed !== 'apple'
             ? undefined
             : { label: 'Upload files', icon: ic('upload', <Upload size={22} aria-hidden />, 22), onClick: () => inputRef.current?.click() }
         }
