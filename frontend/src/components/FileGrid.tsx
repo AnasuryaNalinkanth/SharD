@@ -1,8 +1,8 @@
-import { Check, Folder, Play, Star } from 'lucide-react'
+import { Check, Play, Star } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from 'react'
 import { api, formatBytes, type FileInfo, type FolderInfo } from '../api'
 import { DRAG_TYPE, fileKey, folderKey, useDropTarget } from '../selection'
-import { FileIcon } from './FileIcon'
+import { FileIcon, FolderIcon } from './FileIcon'
 
 /** Lists longer than this draw only the rows near the screen. */
 const WINDOW_AT = 150
@@ -172,7 +172,7 @@ function FolderCard({
         target.over || isSel ? 'border-accent bg-accent-soft' : 'border-line hover:bg-surface'
       }`}
     >
-      <Folder size={18} strokeWidth={1.7} className="shrink-0 text-fg-2" aria-hidden />
+      <FolderIcon size={18} />
       <span className="min-w-0 flex-1">
         <span className="block truncate">{f.name}</span>
         {showPath && <span className="block truncate text-xs text-fg-2">{where(parentPath(f))}</span>}

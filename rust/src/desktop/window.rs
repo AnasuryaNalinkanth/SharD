@@ -30,7 +30,8 @@ const BRIDGE: &str = r#"
     window.ipc.postMessage(JSON.stringify({ id, method, args }));
   });
   const api = {};
-  for (const m of ['save_file', 'save_zip', 'pick_folder', 'open_in_app', 'get_autostart', 'set_autostart', 'open_discord_link'])
+  for (const m of ['save_file', 'save_zip', 'pick_folder', 'open_in_app', 'get_autostart', 'set_autostart', 'open_discord_link',
+                   'window_frame', 'window_min', 'window_max', 'window_close', 'window_drag', 'window_resize'])
     api[m] = (...args) => call(m, args);
   window.pywebview = { api };
   const ready = () => window.dispatchEvent(new Event('pywebviewready'));
@@ -41,6 +42,8 @@ const BRIDGE: &str = r#"
 #[derive(Debug)]
 enum UserEvent {
     Reply(u64, Value),
+    /// window chrome for the retro themes (they draw their own title bar)
+    Chrome(u64, String, Value),
     Front,
     Gone,
 }
@@ -158,6 +161,42 @@ fn handle(cfg: &Cfg, method: &str, args: &[Value]) -> Value {
     }
 }
 
+/// The retro themes hide the Windows frame and draw a period one; these are
+/// its caption buttons, title-bar drag and edge resizing.
+/// Returns true when the window should close.
+fn chrome(window: &tao::window::Window, method: &str, arg: &Value) -> bool {
+    use tao::window::ResizeDirection as D;
+    match method {
+        "window_frame" => {
+            let native = arg.as_bool().unwrap_or(true);
+            window.set_decorations(native);
+            winapi::square_corners(window, !native);
+        }
+        "window_min" => window.set_minimized(true),
+        "window_max" => window.set_maximized(!window.is_maximized()),
+        "window_close" => return true,
+        "window_drag" => {
+            let _ = window.drag_window();
+        }
+        "window_resize" => {
+            let d = match arg.as_str().unwrap_or("") {
+                "n" => D::North,
+                "s" => D::South,
+                "e" => D::East,
+                "w" => D::West,
+                "ne" => D::NorthEast,
+                "nw" => D::NorthWest,
+                "se" => D::SouthEast,
+                "sw" => D::SouthWest,
+                _ => return false,
+            };
+            let _ = window.drag_resize_window(d);
+        }
+        _ => {}
+    }
+    false
+}
+
 /// Settings come on stdin, so the access token stays off the command line.
 pub fn run() {
     let mut line = String::new();
@@ -225,6 +264,11 @@ pub fn run() {
             let id = msg["id"].as_u64().unwrap_or(0);
             let method = msg["method"].as_str().unwrap_or("").to_string();
             let args = msg["args"].as_array().cloned().unwrap_or_default();
+            if method.starts_with("window_") {
+                // must run on the event loop thread
+                let _ = ipc_proxy.send_event(UserEvent::Chrome(id, method, args.first().cloned().unwrap_or(Value::Null)));
+                return;
+            }
             let (p, c) = (ipc_proxy.clone(), ipc_cfg.clone());
             // dialogs and server calls (rebuilding a big file) must not freeze the window
             std::thread::spawn(move || {
@@ -240,6 +284,13 @@ pub fn run() {
         match event {
             Event::UserEvent(UserEvent::Reply(id, v)) => {
                 let _ = webview.evaluate_script(&format!("window.__shardReply({id}, {v})"));
+            }
+            Event::UserEvent(UserEvent::Chrome(id, method, arg)) => {
+                if chrome(&window, &method, &arg) {
+                    *flow = ControlFlow::Exit;
+                    return;
+                }
+                let _ = webview.evaluate_script(&format!("window.__shardReply({id}, null)"));
             }
             Event::UserEvent(UserEvent::Front) => {
                 window.set_visible(true);

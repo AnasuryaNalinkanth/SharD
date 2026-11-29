@@ -28,7 +28,7 @@ import {
   Upload,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
-import { api, sharing, updates, type BotCheck, type BulkAction, type Share, type UpdateInfo, type DiscordUser, type FileInfo, type FileKind, type FolderInfo, type Job, type RecentFile, type Usage, type Album, type DuplicateGroup } from './api'
+import { api, formatBytes, sharing, updates, type BotCheck, type BulkAction, type Share, type UpdateInfo, type DiscordUser, type FileInfo, type FileKind, type FolderInfo, type Job, type RecentFile, type Usage, type Album, type DuplicateGroup } from './api'
 import { ContextMenu } from './components/ContextMenu'
 import { MoveDialog, NameDialog } from './components/Dialogs'
 import { FileGrid } from './components/FileGrid'
@@ -41,6 +41,8 @@ import { SyncView } from './components/Sync'
 import { ShareDialog, SharingView } from './components/Sharing'
 import { StorageSettings } from './components/StorageSettings'
 import { AppearanceSettings, THEMES, isTheme, type Theme } from './components/Appearance'
+import { RetroFrame, ThemeContext, isRetro, useNativeFrame, type Menu } from './components/RetroFrame'
+import { RetroIcon, type RetroIconName } from './components/RetroIcons'
 import { TransferList, type LocalUpload } from './components/Transfers'
 import { BotBanner, UpdateBanner, checkBot } from './components/Updates'
 import { Viewer } from './components/Viewer'
@@ -137,6 +139,10 @@ function DropButton({
 
 export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut: () => void }) {
   const [theme, setTheme] = useTheme()
+  const retro = isRetro(theme) ? theme : null
+  useNativeFrame(!!retro)
+  /** a period icon in the retro themes, the usual one otherwise */
+  const ic = (name: RetroIconName, modern: ReactNode, size = 16) => (retro ? <RetroIcon name={name} size={size} /> : modern)
   const [view, setView] = useState<View>('drive')
   const [securityTab, setSecurityTab] = useState<SecurityTab>('activity')
   const [files, setFiles] = useState<FileInfo[] | null>(null)
@@ -767,7 +773,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     </div>
   )
 
-  return (
+  const app = (
     <div
       className="flex h-full"
       onDragOver={(e) => {
@@ -803,7 +809,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
                   : 'text-fg-2 hover:bg-surface-2 hover:text-fg'
               }`}
             >
-              <Icon size={18} strokeWidth={1.7} aria-hidden className={view === id ? 'text-accent' : ''} />
+              {ic(id as RetroIconName, <Icon size={18} strokeWidth={1.7} aria-hidden className={view === id ? 'text-accent' : ''} />, 18)}
               <span className="flex-1 text-left max-md:hidden">{label}</span>
               {!!badge && (
                 <span className="num rounded-full bg-accent px-1.5 text-xs text-on-accent max-md:hidden">{badge}</span>
@@ -838,7 +844,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
               title="Sign out"
               className="rounded-lg p-1.5 text-fg-2 hover:bg-surface-2 hover:text-fg"
             >
-              <LogOut size={16} aria-hidden />
+              {ic('signout', <LogOut size={16} aria-hidden />)}
             </button>
           </div>
           <button
@@ -847,7 +853,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
             title="Change theme"
             className="flex items-center gap-2 rounded-lg p-1.5 text-fg-2 hover:bg-surface-2 hover:text-fg"
           >
-            <Palette size={18} aria-hidden />
+            {ic('theme', <Palette size={18} aria-hidden />, 18)}
             <span className="text-left max-md:hidden">{THEMES.find((t) => t.id === theme)?.label} theme</span>
           </button>
           <button
@@ -856,7 +862,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
             aria-label="Check for updates"
             className="flex items-center gap-2 rounded-lg p-1.5 text-fg-2 hover:bg-surface-2 hover:text-fg disabled:opacity-60"
           >
-            <RefreshCw size={18} className={checkingUpdate ? 'animate-spin' : ''} aria-hidden />
+            {ic('update', <RefreshCw size={18} className={checkingUpdate ? 'animate-spin' : ''} aria-hidden />, 18)}
             <span className="max-md:hidden">Check for updates</span>
           </button>
         </div>
@@ -975,7 +981,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
               onClick={() => setDialog({ kind: 'new-folder' })}
               className="flex items-center gap-2 rounded-lg border border-line px-3 py-1.5 text-sm hover:bg-surface-2"
             >
-              <FolderPlus size={16} aria-hidden /> New folder
+              {ic('newfolder', <FolderPlus size={16} aria-hidden />)} New folder
             </button>
           )}
           {view === 'trash' && (
@@ -991,7 +997,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
             onClick={() => inputRef.current?.click()}
             className={`flex items-center gap-2 rounded-lg bg-accent px-3.5 py-1.5 text-sm font-medium text-on-accent hover:bg-accent-hover ${view === 'transfers' || view === 'settings' || view === 'sharing' || view === 'sync' || view === 'security' ? 'ml-auto' : ''}`}
           >
-            <Upload size={16} aria-hidden /> Upload
+            {ic('upload', <Upload size={16} aria-hidden />)} Upload
           </button>
           <input
             ref={inputRef}
@@ -1404,5 +1410,63 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
         </div>
       )}
     </div>
+  )
+
+  if (!retro) return <ThemeContext.Provider value={theme}>{app}</ThemeContext.Provider>
+  const go = (v: View) => () => setView(v)
+  const menus: Menu[] = [
+    {
+      label: 'File',
+      items: [
+        { label: 'Upload files…', onSelect: () => inputRef.current?.click() },
+        { label: 'New folder…', onSelect: () => setDialog({ kind: 'new-folder' }), disabled: view !== 'drive' },
+        '-',
+        { label: 'Sign out', onSelect: () => confirm('Sign out of SharD? Your files stay on this PC for when you sign back in.') && onSignOut() },
+        { label: 'Close', onSelect: () => (window as unknown as { pywebview?: { api: { window_close?: () => void } } }).pywebview?.api.window_close?.() },
+      ],
+    },
+    {
+      label: 'View',
+      items: [
+        ...nav.slice(0, 8).map((n) => ({ label: n.label, onSelect: go(n.id), checked: view === n.id })),
+        '-',
+        { label: 'Large icons', onSelect: () => setLayout('grid'), checked: layout === 'grid' },
+        { label: 'Details', onSelect: () => setLayout('list'), checked: layout === 'list' },
+      ],
+    },
+    {
+      label: 'Tools',
+      items: [
+        { label: 'Folder sync', onSelect: go('sync') },
+        { label: 'Sharing', onSelect: go('sharing') },
+        { label: 'Security', onSelect: go('security') },
+        '-',
+        { label: 'Settings…', onSelect: go('settings') },
+      ],
+    },
+    { label: 'Help', items: [{ label: 'Check for updates', onSelect: () => void checkForUpdates() }] },
+  ]
+  const count = view === 'drive' || view === 'recent' || view === 'starred' || view === 'trash' ? visible.length + visibleFolders.length : null
+  const status = [
+    count === null ? title : `${count} object(s)`,
+    usage ? `${formatBytes(usage.total)} used` : '',
+    storage?.provider === 'discord' ? `Discord: ${storage.server_name || 'your server'}` : 'This PC',
+  ]
+  return (
+    <ThemeContext.Provider value={theme}>
+      <RetroFrame
+        retro={retro}
+        title={`SharD - ${searching ? 'Search' : title}`}
+        menus={menus}
+        status={status}
+        center={retro === 'aero' || retro === 'skeuo' ? { label: 'Upload files', icon: 'upload', onClick: () => inputRef.current?.click() } : undefined}
+        side={[
+          { label: 'New folder', icon: 'newfolder', onClick: () => (setView('drive'), setDialog({ kind: 'new-folder' })) },
+          { label: 'Transfers', icon: 'transfers', onClick: go('transfers') },
+        ]}
+      >
+        {app}
+      </RetroFrame>
+    </ThemeContext.Provider>
   )
 }

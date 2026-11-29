@@ -189,3 +189,14 @@ pub fn refresh_autostart() {
         }
     }
 }
+
+/// Windows 11 rounds window corners; the retro frames are square.
+pub fn square_corners(window: &tao::window::Window, square: bool) {
+    use tao::platform::windows::WindowExtWindows;
+    use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE};
+    window.set_undecorated_shadow(square);
+    let pref: i32 = if square { 1 } else { 0 }; // DWMWCP_DONOTROUND : DWMWCP_DEFAULT
+    unsafe {
+        DwmSetWindowAttribute(window.hwnd() as _, DWMWA_WINDOW_CORNER_PREFERENCE as u32, &pref as *const i32 as _, 4);
+    }
+}

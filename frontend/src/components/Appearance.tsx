@@ -6,10 +6,10 @@ export const THEMES: { id: Theme; label: string; blurb: string }[] = [
   { id: 'system', label: 'Windows', blurb: 'Light or dark, following Windows' },
   { id: 'light', label: 'Light', blurb: 'The everyday SharD look' },
   { id: 'dark', label: 'Dark', blurb: 'Easy on the eyes at night' },
-  { id: 'classic', label: 'Classic', blurb: 'Grey bevels and navy title bars, mid-90s desktop' },
-  { id: 'luna', label: 'Luna', blurb: 'Glossy blue panels and a green go button, early-2000s' },
-  { id: 'aero', label: 'Aero', blurb: 'Dark glass and blue glow, late-2000s media player' },
-  { id: 'skeuo', label: 'Skeuo', blurb: 'Slate, metal toolbar and silver buttons, early-2010s tablet' },
+  { id: 'classic', label: 'Classic', blurb: 'Grey bevels, navy title bar and pixel icons, mid-90s desktop' },
+  { id: 'luna', label: 'Luna', blurb: 'Blue title bar, task pane and beige toolbars, early-2000s' },
+  { id: 'aero', label: 'Aero', blurb: 'Light glass frame and a media-player control bar, late-2000s' },
+  { id: 'skeuo', label: 'Skeuo', blurb: 'Slate, silver buttons and stacked covers, early-2010s tablet' },
 ]
 
 export function isTheme(v: string | null): v is Theme {
