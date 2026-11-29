@@ -52,6 +52,13 @@ impl LocalStorage {
         })
     }
 
+    /// Local storage under another provider name (tests stand it in for Discord).
+    pub fn named(root: &Path, max_object_bytes: usize, name: &str) -> Result<LocalStorage> {
+        let mut s = LocalStorage::new(root, max_object_bytes)?;
+        s.caps.name = name.to_string();
+        Ok(s)
+    }
+
     pub fn with_faults(self, plan: FaultPlan) -> Self {
         *self.faults.lock().unwrap() = plan;
         self
