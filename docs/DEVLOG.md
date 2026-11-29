@@ -1205,3 +1205,10 @@ pulling from the sharer's PC while it's online.
   their PC (and the other way round); the second switch turns that off.
 - Links made before this version: plain links work (their key is kept);
   password and one-person links have no peer key and stay Discord-only.
+
+## 2026-11-29: release v0.4.0
+
+- Root `SharD.exe` replaced with the 0.4.0 build (the running 0.3.1 copy was
+  renamed aside to `.SharD-0.3.1-old.exe`); `main` pushed and published as
+  GitHub release v0.4.0 (asset `SharD.exe`, SHA-256
+  `6637e51e06bc747a8334d019e6af2c0c973332c84b2636f08a0bcb764a7c9e2c`).
