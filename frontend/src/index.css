@@ -34,7 +34,7 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) {
+  :root:not([data-theme]) {
     --paper: #11171b;
     --paper-raised: #172025;
     --stone: #1f2a30;

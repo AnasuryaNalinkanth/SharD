@@ -20,12 +20,10 @@ import {
   List,
   LogOut,
   RefreshCw,
-  Monitor,
-  Moon,
   Search,
   Settings,
   ShieldCheck,
-  Sun,
+  Palette,
   Trash2,
   Upload,
 } from 'lucide-react'
@@ -42,6 +40,7 @@ import { VersionDialog } from './components/Versions'
 import { SyncView } from './components/Sync'
 import { ShareDialog, SharingView } from './components/Sharing'
 import { StorageSettings } from './components/StorageSettings'
+import { AppearanceSettings, THEMES, isTheme, type Theme } from './components/Appearance'
 import { TransferList, type LocalUpload } from './components/Transfers'
 import { BotBanner, UpdateBanner, checkBot } from './components/Updates'
 import { Viewer } from './components/Viewer'
@@ -52,7 +51,6 @@ import { makeThumbnail, thumbSourceFor } from './previews'
 
 type View = 'drive' | 'recent' | 'starred' | 'photos' | 'sharing' | 'sync' | 'trash' | 'transfers' | 'security' | 'settings'
 type SecurityTab = 'activity' | 'key'
-type Theme = 'system' | 'light' | 'dark'
 
 /** Something a menu or dialog acts on. */
 type Target = { file: FileInfo; folder?: undefined } | { folder: FolderInfo; file?: undefined }
@@ -103,11 +101,11 @@ function sinceDays(days: string): string | undefined {
 const selectCls =
   'rounded-lg border border-line bg-surface px-2 py-1.5 text-sm text-fg outline-none focus:border-accent'
 
-/** Follows Windows (light or dark) unless the person picks one; the choice is remembered. */
+/** Follows Windows (light or dark) unless the person picks a look in Settings; the choice is remembered. */
 function useTheme() {
   const [theme, setTheme] = useState<Theme>(() => {
     const t = localStorage.getItem('shard-theme')
-    return t === 'light' || t === 'dark' ? t : 'system'
+    return isTheme(t) ? t : 'system'
   })
   useEffect(() => {
     const root = document.documentElement
@@ -119,11 +117,8 @@ function useTheme() {
       localStorage.setItem('shard-theme', theme)
     }
   }, [theme])
-  const next: Record<Theme, Theme> = { system: 'light', light: 'dark', dark: 'system' }
-  return [theme, () => setTheme((t) => next[t])] as const
+  return [theme, setTheme] as const
 }
-
-const THEME_LABEL: Record<Theme, string> = { system: 'Windows theme', light: 'Light theme', dark: 'Dark theme' }
 
 /** A place items can be dropped on to move them there (breadcrumb, Drive). */
 function DropButton({
@@ -141,7 +136,7 @@ function DropButton({
 }
 
 export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut: () => void }) {
-  const [theme, toggleTheme] = useTheme()
+  const [theme, setTheme] = useTheme()
   const [view, setView] = useState<View>('drive')
   const [securityTab, setSecurityTab] = useState<SecurityTab>('activity')
   const [files, setFiles] = useState<FileInfo[] | null>(null)
@@ -750,10 +745,10 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     { id: 'trash', label: 'Trash', Icon: Trash2 },
     { id: 'transfers', label: 'Transfers', Icon: ArrowUpDown, badge: activeTransfers },
     { id: 'security', label: 'Security', Icon: ShieldCheck },
-    { id: 'settings', label: 'Storage', Icon: Settings },
+    { id: 'settings', label: 'Settings', Icon: Settings },
   ]
 
-  const title = { drive: 'Drive', recent: 'Recent', starred: 'Starred', photos: 'Photos', sharing: 'Sharing', sync: 'Folder sync', trash: 'Trash', transfers: 'Transfers', security: 'Security', settings: 'Storage' }[view]
+  const title = { drive: 'Drive', recent: 'Recent', starred: 'Starred', photos: 'Photos', sharing: 'Sharing', sync: 'Folder sync', trash: 'Trash', transfers: 'Transfers', security: 'Security', settings: 'Settings' }[view]
 
   const barBtn = 'flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm hover:bg-surface-2'
   const layoutToggle = (
@@ -847,13 +842,13 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
             </button>
           </div>
           <button
-            onClick={toggleTheme}
-            aria-label={`${THEME_LABEL[theme]}. Change theme`}
+            onClick={() => setView('settings')}
+            aria-label={`Theme: ${THEMES.find((t) => t.id === theme)?.label}. Change in Settings`}
             title="Change theme"
             className="flex items-center gap-2 rounded-lg p-1.5 text-fg-2 hover:bg-surface-2 hover:text-fg"
           >
-            {theme === 'system' ? <Monitor size={18} aria-hidden /> : theme === 'light' ? <Sun size={18} aria-hidden /> : <Moon size={18} aria-hidden />}
-            <span className="text-left max-md:hidden">{THEME_LABEL[theme]}</span>
+            <Palette size={18} aria-hidden />
+            <span className="text-left max-md:hidden">{THEMES.find((t) => t.id === theme)?.label} theme</span>
           </button>
           <button
             onClick={() => void checkForUpdates()}
@@ -1109,6 +1104,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
             />
           ) : view === 'settings' ? (
             <>
+              <AppearanceSettings theme={theme} onChange={setTheme} />
               <UsagePanel usage={usage} provider={storage?.provider} channelId={storage?.channel_id} serverName={storage?.server_name} />
               <StorageSettings onChanged={(s) => setStorage(s)} onLibraryChanged={() => void refresh()} />
             </>
