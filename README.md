@@ -12,7 +12,7 @@ updating keeps everything. The full build specification is
 
 ## Status
 
-- **Albums and playlists from YouTube (next release, not released yet):**
+- **Albums and playlists from YouTube (0.9.0):**
   Import now takes a YouTube Music album link (`music.youtube.com/playlist?list=OLAK5uy_…`
   or `/browse/MPREb_…`), any YouTube playlist, or a single song or video.
   A whole album downloads one song after another (up to 300 items; songs
@@ -40,8 +40,8 @@ updating keeps everything. The full build specification is
   it on this PC, then SharD stores it like any upload. yt-dlp (and optional
   FFmpeg and Deno) are separate programs SharD finds on the PC or fetches
   from their own GitHub releases on request, checked against GitHub's
-  SHA-256; only YouTube links are accepted (videos, and since the next
-  release playlists and albums).
+  SHA-256; only YouTube links are accepted (videos, and since 0.9.0
+  playlists and albums).
 - **Themes (0.6.0):** Settings > Appearance has ten looks: System default,
   Default light, Default dark; Classic, Luna and Aero, which draw their own
   period window (title bar, working menus, status bar, original pixel or

@@ -1460,7 +1460,7 @@ by `build.ps1`.
 - The old `SharD.exe` versions stay in git history on purpose (the user's
   choice); the exe is just no longer in the tree.
 
-## 2026-12-07: albums and playlists from YouTube (not released)
+## 2026-12-07: albums and playlists from YouTube (0.9.0)
 
 **Ask:** paste a YouTube Music album or track link and have it backed up in
 SharD, organized.
@@ -1523,3 +1523,9 @@ SharD, organized.
   without junctions, symlinks or folders it can't open (`usable_path`);
   FFmpeg and the JS runtime are passed by full path, so nothing needed is
   lost. New unit test `path_without_links`.
+
+## 2026-12-07: release v0.9.0
+
+- Version 0.9.0 in `rust/Cargo.toml`; media tests pass; built with
+  `build.ps1`. Published as GitHub release v0.9.0 with `SharD-Setup.exe`
+  (SHA-256 `74ff537a4b8278fa536f15bb0a4a9d792e3178ff931342f73d58943268e86f28`).

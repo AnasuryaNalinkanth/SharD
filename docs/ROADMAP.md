@@ -140,7 +140,7 @@ In priority order. Details and test results in DEVLOG.
     so 0.7.0 copies can update once). The exe is no longer kept in
     git. Possible follow-up: code signing (costs money, so not now).
 
-13. **Next release (built 2026-12-07, not released): albums and playlists
+13. **0.9.0 (released 2026-12-07): albums and playlists
     from YouTube.** Paste a YouTube Music album, a playlist or a song; songs
     are filed into Music/Artist/Album, tagged (album, artist, track number,
     year, cover) and backed up one by one as they finish. Possible
