@@ -325,6 +325,9 @@ export interface ImportJob {
   mode: 'video' | 'audio'
   quality: string
   folder_id: string
+  /** one video or song, a playlist, or a YouTube Music album */
+  kind: 'video' | 'playlist' | 'album'
+  organize: boolean
   state: 'queued' | 'downloading' | 'processing' | 'storing' | 'done' | 'failed' | 'cancelled'
   title: string
   stage: string
@@ -332,6 +335,11 @@ export interface ImportJob {
   error: string | null
   transfer_id: string
   file_id: string
+  /** playlist or album: its songs, and how many were handed to Transfers */
+  total: number
+  stored: number
+  /** where the files went, such as "Music/Artist/Album" */
+  folder_path: string
   created_at: number
 }
 
@@ -475,7 +483,8 @@ export const api = {
   playlistTracks: (id: string, p: { add?: string[]; remove?: string[]; order?: string[] }) => post<Playlist>(`/api/playlists/${id}/tracks`, p),
   playerState: (p: { title: string; artist: string; playing: boolean; active: boolean }) => post<void>('/api/player/state', p),
   imports: () => request<{ tools: ImportTools; jobs: ImportJob[] }>('/api/import'),
-  startImport: (url: string, mode: 'video' | 'audio', quality: string, folder_id = '') => post<ImportJob>('/api/import', { url, mode, quality, folder_id }),
+  startImport: (url: string, mode: 'video' | 'audio', quality: string, folder_id = '', organize = true) =>
+    post<ImportJob>('/api/import', { url, mode, quality, folder_id, organize }),
   cancelImport: (id: string) => post<ImportJob>(`/api/import/${id}/cancel`),
   clearImports: () => post<void>('/api/import/clear'),
   fetchTool: (key: 'ytdlp' | 'ffmpeg' | 'deno') => post<ImportTools>(`/api/import/tools/${key}`),

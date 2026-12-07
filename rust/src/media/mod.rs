@@ -38,6 +38,21 @@ pub fn to_media(t: &Tags) -> MediaTags {
     }
 }
 
+/// What an import knows wins over what the file says (YouTube files often
+/// carry no album or track number); the file's running time stays.
+pub fn merge_hint(m: &mut MediaTags, h: MediaTags) {
+    for (to, from) in [(&mut m.title, h.title), (&mut m.artist, h.artist), (&mut m.album, h.album), (&mut m.album_artist, h.album_artist), (&mut m.genre, h.genre)] {
+        if !from.is_empty() {
+            *to = from;
+        }
+    }
+    for (to, from) in [(&mut m.track, h.track), (&mut m.disc, h.disc), (&mut m.year, h.year)] {
+        if from != 0 {
+            *to = from;
+        }
+    }
+}
+
 /// A stored file read piece by piece (on a blocking thread), remembering
 /// the last piece so the small reads of a tag parser don't refetch it.
 struct StoredSource {
@@ -109,7 +124,10 @@ pub fn square(bytes: &[u8]) -> Option<Vec<u8>> {
 
 impl Library {
     fn apply_tags(&self, id: &str, t: &Tags) {
-        let media = to_media(t);
+        let mut media = to_media(t);
+        if let Some(h) = self.tag_hints.lock().unwrap().remove(id) {
+            merge_hint(&mut media, h);
+        }
         if let Err(e) = self.set_meta(id, |m| m.media = Some(media)) {
             crate::log_warn!("Could not save music tags for {id}: {e}");
         }

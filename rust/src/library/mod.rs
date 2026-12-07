@@ -208,6 +208,9 @@ pub struct Library {
     /// music playlists: same shape as photo albums, in playlists.json
     pub playlists: Arc<AlbumStore>,
     pub music_scanning: std::sync::atomic::AtomicBool,
+    /// tags an import already knows (album, track number…), applied over the
+    /// file's own tags once its upload is stored
+    pub tag_hints: Mutex<HashMap<String, crate::manifest::MediaTags>>,
     /// where streamed pieces came from, per file (the last few played)
     pub stream_stats: Mutex<Vec<(String, Arc<crate::engine::streaming::SourceStats>)>>,
     pub recents: RecentStore,
@@ -263,6 +266,7 @@ impl Library {
             albums: Arc::new(AlbumStore::open(&base.join("albums.json"))),
             playlists: Arc::new(AlbumStore::open(&base.join("playlists.json"))),
             music_scanning: Default::default(),
+            tag_hints: Default::default(),
             stream_stats: Mutex::new(Vec::new()),
             recents: RecentStore { path: base.join("recents.json"), lock: Mutex::new(()) },
             activity: activity.clone(),
@@ -1046,6 +1050,36 @@ impl Library {
         let id = self.folders.create(&clean_filename(name), parent)?;
         self.backup_table(FOLDERS_KEY).await;
         Ok(self.folder_value(&id))
+    }
+
+    /// The folder `parent/names[0]/names[1]/…`, reusing folders of the same
+    /// name (not in the trash) and making the missing ones.
+    pub async fn folder_path(&self, parent: &str, names: &[String]) -> Result<String> {
+        self.check_upload_folder(parent)?;
+        let mut cur = parent.to_string();
+        let mut made = false;
+        for n in names {
+            let name = clean_filename(&n.replace(['/', '\\'], "_"));
+            let key = util::fold(&name);
+            let found = self
+                .folders
+                .export()
+                .into_iter()
+                .filter(|(_, f)| f.trashed_at.is_none() && util::fold(&f.name) == key)
+                .find(|(_, f)| self.folders.resolve(&f.parent) == cur)
+                .map(|(id, _)| id);
+            cur = match found {
+                Some(id) => id,
+                None => {
+                    made = true;
+                    self.folders.create(&name, &cur)?
+                }
+            };
+        }
+        if made {
+            self.backup_table(FOLDERS_KEY).await;
+        }
+        Ok(cur)
     }
 
     pub async fn update_folder(&self, id: &str, name: Option<&str>, parent: Option<&str>) -> Result<Value> {

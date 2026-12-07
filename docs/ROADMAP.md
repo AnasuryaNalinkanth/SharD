@@ -130,7 +130,7 @@ In priority order. Details and test results in DEVLOG.
     gapless play and tray controls with background play; YouTube import
     through yt-dlp for personal backup. Possible follow-ups: subtitles,
     previews of share-link files over the direct link, sample-accurate
-    gapless (Web Audio), lyrics, importing a whole playlist.
+    gapless (Web Audio), lyrics, importing a whole playlist (done, item 13).
 
 12. **0.8.0 (released 2026-11-29): setup wizard.** `SharD-Setup.exe`
     (Inno Setup, per user, no admin) with Start menu and optional desktop
@@ -139,6 +139,13 @@ In priority order. Details and test results in DEVLOG.
     and opens the wizard for portable ones (0.8.0 also carries `SharD.exe`
     so 0.7.0 copies can update once). The exe is no longer kept in
     git. Possible follow-up: code signing (costs money, so not now).
+
+13. **Next release (built 2026-12-07, not released): albums and playlists
+    from YouTube.** Paste a YouTube Music album, a playlist or a song; songs
+    are filed into Music/Artist/Album, tagged (album, artist, track number,
+    year, cover) and backed up one by one as they finish. Possible
+    follow-ups: skip songs already in the library before downloading,
+    multi-disc numbering, a Music "Import album" shortcut.
 
 Not in this round: database, Android, iOS.
 

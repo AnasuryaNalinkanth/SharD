@@ -186,6 +186,96 @@ fn fake_ytdlp(dir: &std::path::Path, fail: bool) -> std::path::PathBuf {
     p
 }
 
+/// A stand-in yt-dlp for an album: two songs, each announced with the
+/// after-move line (a real file path and its tags) and a cover picture.
+fn fake_album_ytdlp(dir: &std::path::Path) -> std::path::PathBuf {
+    let p = dir.join("fake-yt-dlp-album.cmd");
+    let cover = dir.join("cover.png");
+    image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(64, 36, image::Rgb([200, 10, 10]))).save(&cover).unwrap();
+    let mut lines: Vec<String> = vec![
+        "@echo off".into(),
+        r#"if "%~1"=="--version" (echo 2025.11.12& exit /b 0)"#.into(),
+        r#"set "W=%CD:\=/%""#.into(),
+        "echo [download] Downloading playlist: Album - Record".into(),
+    ];
+    for (n, song) in [(1, "One"), (2, "Two")] {
+        lines.extend([
+            format!("echo [download] Downloading item {n} of 3"),
+            format!(r#"echo SHARDI "140" "{song}""#),
+            "echo SHARDP 100 100 NA".into(),
+            format!(r#"echo song {song} song {song} song {song}> "0{n} - {song}.m4a""#),
+            format!(r#"copy /y "{}" "0{n} - {song}.png" >nul"#, cover.display()),
+            format!(
+                r#"echo SHARDF {{"filepath": "%W%/0{n} - {song}.m4a", "id": "dQw4w9WgXc{n}", "title": "{song} (Official Audio)", "track": "{song}", "artists": ["Band"], "album": "Record", "release_year": 2015, "playlist_index": {n}, "playlist_title": "Album - Record", "n_entries": 3}}"#
+            ),
+        ]);
+    }
+    lines.extend(["echo ERROR: [youtube] dQw4w9WgXc3: Video unavailable 1>&2".into(), "exit /b 1".into()]);
+    std::fs::write(&p, lines.join("\r\n") + "\r\n").unwrap();
+    p
+}
+
+async fn wait_stored(lib: &shard::library::Library, ids: &[String]) {
+    for _ in 0..3000 {
+        if ids.iter().all(|f| lib.store().exists(f)) && lib.tag_hints.lock().unwrap().is_empty() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let states: Vec<String> = lib.transfers.list().iter().map(|t| format!("{} {} {}/{}", t["state"], t["name"], t["done_chunks"], t["total_chunks"])).collect();
+    panic!("imports weren't stored: {states:?}, hints left {}", lib.tag_hints.lock().unwrap().len());
+}
+
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn youtube_album_import_is_filed_and_tagged() {
+    let (d, s) = app().await;
+    let imp = s.state.importer.clone();
+    let lib = s.state.library().unwrap();
+    lib.transfers.start();
+    *imp.tools.ytdlp_override.lock().unwrap() = Some(fake_album_ytdlp(d.path()));
+    let link = "https://music.youtube.com/playlist?list=OLAK5uy_l1m0thk3g31NmIIz_vMIbWtyv7eZixlH0";
+    let (code, v) = s.json(s.post("/api/import").json(&json!({"url": link, "mode": "audio", "quality": "m4a"}))).await;
+    assert_eq!(code, 202, "{v}");
+    assert_eq!(v["kind"], "album");
+    let j = wait_import(&s, v["id"].as_str().unwrap()).await;
+    // one song was unavailable: the other two are kept
+    assert_eq!(j["state"], "done", "{j}");
+    assert_eq!((j["stored"].as_u64(), j["total"].as_u64()), (Some(2), Some(3)), "{j}");
+    assert_eq!(j["title"], "Record");
+    assert_eq!(j["folder_path"], "Music/Band/Record");
+    assert!(j["stage"].as_str().unwrap().contains("1 unavailable"), "{j}");
+
+    let in_folder = |name: &str| lib.list().into_iter().find(|f| f.name == name).map(|f| lib.folders.path_of(&f.folder_id));
+    let ids: Vec<String> = lib.transfers.list().iter().map(|t| t["file_id"].as_str().unwrap_or("").to_string()).filter(|x| !x.is_empty()).collect();
+    wait_stored(&lib, &ids).await;
+    assert_eq!(in_folder("01 - One.m4a").as_deref(), Some("Music/Band/Record"));
+    assert_eq!(in_folder("02 - Two.m4a").as_deref(), Some("Music/Band/Record"));
+    let tracks = lib.music_tracks();
+    let one = tracks.iter().find(|t| t["name"] == "01 - One.m4a").unwrap();
+    assert_eq!((one["title"].as_str(), one["artist"].as_str(), one["album"].as_str(), one["album_artist"].as_str()), (Some("One"), Some("Band"), Some("Record"), Some("Band")));
+    assert_eq!((one["track"].as_u64(), one["year"].as_u64()), (Some(1), Some(2015)));
+    assert!(one["has_thumbnail"].as_bool().unwrap(), "{one}");
+
+    // importing it again reuses the folders (the songs become new versions)
+    let (_, v) = s.json(s.post("/api/import").json(&json!({"url": link, "mode": "audio", "quality": "m4a"}))).await;
+    wait_import(&s, v["id"].as_str().unwrap()).await;
+    assert_eq!(lib.folder_list().iter().filter(|f| f["name"] == "Record").count(), 1);
+
+    // a playlist: its own folder and a SharD playlist in Music
+    let (_, v) = s.json(s.post("/api/import").json(&json!({"url": "https://www.youtube.com/playlist?list=PLabc", "mode": "audio", "quality": "m4a"}))).await;
+    assert_eq!(v["kind"], "playlist");
+    let j = wait_import(&s, v["id"].as_str().unwrap()).await;
+    assert_eq!(j["folder_path"], "Music/Record", "{j}");
+    let p = lib.playlists.export().into_values().find(|p| p.name == "Record").expect("playlist made");
+    assert_eq!(p.files.len(), 2);
+
+    // organize off: straight into the chosen place
+    let (_, v) = s.json(s.post("/api/import").json(&json!({"url": link, "mode": "audio", "quality": "m4a", "organize": false}))).await;
+    let j = wait_import(&s, v["id"].as_str().unwrap()).await;
+    assert_eq!(j["folder_path"], "", "{j}");
+}
+
 async fn wait_import(s: &Server, id: &str) -> Value {
     for _ in 0..200 {
         let (_, v) = s.json(s.get("/api/import")).await;
@@ -210,8 +300,8 @@ async fn youtube_import_with_a_stand_in_ytdlp() {
     assert_eq!(code, 400, "{v}");
     assert!(v["detail"].as_str().unwrap().contains("yt-dlp"));
     *imp.tools.ytdlp_override.lock().unwrap() = Some(fake_ytdlp(d.path(), false));
-    // only single YouTube video links
-    for bad in ["https://example.com/v.mp4", "--exec calc", "https://www.youtube.com/playlist?list=PLx"] {
+    // only YouTube videos, playlists and albums
+    for bad in ["https://example.com/v.mp4", "--exec calc", "https://www.youtube.com/playlist?list=RDdQw4w9WgXcQ"] {
         let (code, v) = s.json(s.post("/api/import").json(&json!({"url": bad}))).await;
         assert_eq!(code, 400, "{bad}: {v}");
     }
@@ -246,4 +336,55 @@ async fn youtube_import_with_a_stand_in_ytdlp() {
     let j = wait_import(&s, v["id"].as_str().unwrap()).await;
     assert_eq!(j["state"], "failed");
     assert!(j["error"].as_str().unwrap().contains("private"), "{j}");
+}
+
+/// The real yt-dlp on this PC against a real YouTube Music album (network,
+/// so not run by default: `cargo test --test media -- --ignored real_album`).
+/// Stops after three songs, which also checks that a cancel keeps them.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn real_album_import() {
+    let (_d, s) = app().await;
+    let imp = s.state.importer.clone();
+    let lib = s.state.library().unwrap();
+    lib.transfers.start();
+    assert!(imp.tools.find(&shard::media::ytdlp::YTDLP).is_some(), "needs yt-dlp on PATH");
+    let link = "https://music.youtube.com/browse/MPREb_gTAcphH99wE";
+    let (code, v) = s.json(s.post("/api/import").json(&json!({"url": link, "mode": "audio", "quality": "m4a"}))).await;
+    assert_eq!(code, 202, "{v}");
+    let id = v["id"].as_str().unwrap().to_string();
+    let mut last = Value::Null;
+    for _ in 0..1200 {
+        let (_, v) = s.json(s.get("/api/import")).await;
+        last = v["jobs"].as_array().unwrap().iter().find(|j| j["id"] == id).unwrap().clone();
+        if last["stored"].as_u64().unwrap_or(0) >= 3 || last["state"] == "failed" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    eprintln!("{last}");
+    assert!(last["stored"].as_u64().unwrap_or(0) >= 3, "{last}");
+    s.json(s.post(&format!("/api/import/{id}/cancel"))).await;
+    let j = wait_import(&s, &id).await;
+    eprintln!("{j}");
+    assert_eq!(j["state"], "cancelled");
+    // the test storage uses tiny pieces, so only wait for the first song
+    let first_id: Vec<String> = lib.transfers.list().iter().filter(|t| t["name"].as_str().is_some_and(|n| n.starts_with("01 - "))).map(|t| t["file_id"].as_str().unwrap().to_string()).collect();
+    for _ in 0..3000 {
+        if lib.store().exists(&first_id[0]) && !lib.tag_hints.lock().unwrap().contains_key(&first_id[0]) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    eprintln!("media: {:?}", lib.store().load(&first_id[0]).unwrap().media);
+    let tracks = lib.music_tracks();
+    for t in &tracks {
+        eprintln!("{} | {} | {} | {} | #{} | {} | {}s | cover {}", t["path"], t["name"], t["title"], t["artist"], t["track"], t["album"], t["duration"], t["has_thumbnail"]);
+    }
+    let first = tracks.iter().find(|t| t["track"] == 1).expect("track 1");
+    assert_eq!(first["album"], "Royalty Free Music Library V2 (50 Songs)");
+    assert_eq!(first["path"], "Music/Royalty Free Music/Royalty Free Music Library V2 (50 Songs)");
+    assert!(first["has_thumbnail"].as_bool().unwrap() && first["duration"].as_f64().unwrap() > 10.0, "{first}");
 }

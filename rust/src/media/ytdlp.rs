@@ -6,9 +6,11 @@
 //! tags) and Deno (the JavaScript runtime newer yt-dlp needs for YouTube),
 //! are found on this PC (SharD's tools folder, then PATH) or fetched on the
 //! user's request from the projects' own GitHub releases, checked against
-//! the SHA-256 GitHub publishes. Only single YouTube video links are
-//! accepted, rewritten to a canonical form before they reach yt-dlp, and
-//! passed after `--`, so a link can never become an option.
+//! the SHA-256 GitHub publishes. Only YouTube links are accepted (one video,
+//! a playlist, or a YouTube Music album), rewritten to a canonical form
+//! before they reach yt-dlp, and passed after `--`, so a link can never
+//! become an option. Songs from an album or playlist are filed into
+//! Music/Artist/Album folders and tagged with album, artist and track number.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -88,6 +90,54 @@ pub fn youtube_url(input: &str) -> Option<String> {
     is_video_id(&id).then(|| format!("https://www.youtube.com/watch?v={id}"))
 }
 
+fn is_list_id(s: &str) -> bool {
+    (2..=80).contains(&s.len()) && s.as_bytes()[0].is_ascii_alphanumeric() && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+}
+
+/// A YouTube link SharD accepts, in canonical form.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Link {
+    /// one video or song
+    Video(String),
+    /// a playlist; `album` for a YouTube Music album (OLAK5uy_ playlist or MPREb browse page)
+    List { url: String, album: bool },
+}
+
+/// A single video (see `youtube_url`), a playlist (`/playlist?list=`) or a
+/// YouTube Music album page (`/browse/MPREb_…`). A watch link that also
+/// names a playlist is the one track. Mixes (RD…) and private lists (WL, LL)
+/// aren't accepted: they're endless or need a signed-in YouTube.
+pub fn youtube_link(input: &str) -> Option<Link> {
+    if let Some(v) = youtube_url(input) {
+        return Some(Link::Video(v));
+    }
+    let t = input.trim();
+    let t = if t.contains("://") { t.to_string() } else { format!("https://{t}") };
+    let u = reqwest::Url::parse(&t).ok()?;
+    if u.scheme() != "https" && u.scheme() != "http" {
+        return None;
+    }
+    let host = u.host_str()?.to_lowercase();
+    if !matches!(host.as_str(), "youtube.com" | "www.youtube.com" | "m.youtube.com" | "music.youtube.com") {
+        return None;
+    }
+    let segs: Vec<&str> = u.path_segments().map(|s| s.filter(|x| !x.is_empty()).collect()).unwrap_or_default();
+    match segs.as_slice() {
+        ["playlist"] => {
+            let id = u.query_pairs().find(|(k, _)| k == "list").map(|(_, v)| v.to_string())?;
+            if !is_list_id(&id) || id.starts_with("RD") || id == "WL" || id == "LL" || id == "LM" {
+                return None;
+            }
+            let album = id.starts_with("OLAK5uy_");
+            Some(Link::List { url: format!("https://www.youtube.com/playlist?list={id}"), album })
+        }
+        ["browse", id] if host == "music.youtube.com" && id.starts_with("MPREb_") && is_list_id(id) => {
+            Some(Link::List { url: format!("https://music.youtube.com/browse/{id}"), album: true })
+        }
+        _ => None,
+    }
+}
+
 /// What the person asked for.
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct Want {
@@ -111,27 +161,42 @@ impl Want {
 
 pub const TEMPLATE_VIDEO: &str = "%(title).150B [%(id)s].%(ext)s";
 pub const TEMPLATE_AUDIO: &str = "%(artist,creator,uploader).80B - %(track,title).150B.%(ext)s";
+pub const TEMPLATE_ALBUM: &str = "%(playlist_index)02d - %(track,title).150B.%(ext)s";
+/// At most this many items of one playlist.
+pub const MAX_LIST: usize = 300;
+/// After each file is finished, the fields SharD files and tags it by (one JSON object).
+pub const PRINT_FILE: &str = "after_move:SHARDF %(.{filepath,id,title,track,artist,artists,album,album_artist,album_artists,release_year,playlist_index,playlist_title,playlist_uploader,playlist_channel,n_entries})j";
 
 /// yt-dlp's arguments (the link goes after `--`, added by the caller).
-pub fn build_args(want: &Want, ffmpeg: Option<&Path>, js: Option<&str>, max_bytes: u64) -> Vec<String> {
+/// `list`: None for one video, Some(album?) for a playlist.
+pub fn build_args(want: &Want, ffmpeg: Option<&Path>, js: Option<&str>, max_bytes: u64, list: Option<bool>) -> Vec<String> {
     let mut a: Vec<String> = [
-        "--ignore-config", "--no-playlist", "--newline", "--no-mtime", "--windows-filenames", "--no-simulate", "--write-thumbnail",
+        "--ignore-config", "--newline", "--no-quiet", "--no-mtime", "--windows-filenames", "--no-simulate", "--write-thumbnail",
         "--progress-template", "download:SHARDP %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s",
-        "--print", "before_dl:SHARDI %(format_id)j %(title)j",
+        "--print", "before_dl:SHARDI %(format_id)j %(title)j", "--print", PRINT_FILE,
     ]
     .iter()
     .map(|s| s.to_string())
     .collect();
+    match list {
+        None => a.push("--no-playlist".into()),
+        // one unavailable song doesn't stop the rest
+        Some(_) => a.extend(["--yes-playlist".into(), "--ignore-errors".into(), "--no-write-playlist-metafiles".into(), "-I".into(), format!(":{MAX_LIST}")]),
+    }
     a.extend(["--max-filesize".into(), max_bytes.to_string()]);
     if let Some(f) = ffmpeg {
         a.extend(["--ffmpeg-location".into(), f.to_string_lossy().to_string(), "--convert-thumbnails".into(), "jpg".into(), "--embed-metadata".into()]);
+        if list == Some(true) && want.mode == "audio" {
+            // the track number goes inside the file too
+            a.extend(["--parse-metadata".into(), "playlist_index:%(track_number)s".into()]);
+        }
     }
     if let Some(j) = js {
         a.extend(["--js-runtimes".into(), j.to_string()]);
     }
     let mut push = |x: &[&str]| a.extend(x.iter().map(|s| s.to_string()));
     if want.mode == "audio" {
-        push(&["-o", TEMPLATE_AUDIO]);
+        push(&["-o", if list == Some(true) { TEMPLATE_ALBUM } else { TEMPLATE_AUDIO }]);
         match (want.quality.as_str(), ffmpeg.is_some()) {
             ("m4a", false) => push(&["-f", "ba[ext=m4a]/b[ext=mp4]"]),
             ("m4a", true) => push(&["-f", "ba[ext=m4a]/ba", "-x", "--audio-format", "m4a", "--embed-thumbnail"]),
@@ -457,6 +522,10 @@ pub struct Import {
     pub mode: String,
     pub quality: String,
     pub folder_id: String,
+    /// "video" (one video or song), "playlist" or "album"
+    pub kind: String,
+    /// songs go into Music/Artist/Album, a playlist into a folder of its own
+    pub organize: bool,
     /// queued, downloading, processing, storing, done, failed, cancelled
     pub state: String,
     pub title: String,
@@ -464,9 +533,14 @@ pub struct Import {
     /// 0..1 of the download
     pub progress: f64,
     pub error: Option<String>,
-    /// the upload job that stores it, once handed over
+    /// the upload job that stores it (the last one, for a list), once handed over
     pub transfer_id: String,
     pub file_id: String,
+    /// for a playlist or album: its items, and how many were handed to Transfers
+    pub total: usize,
+    pub stored: usize,
+    /// where the files went, such as "Music/Artist/Album"
+    pub folder_path: String,
     pub created_at: f64,
 }
 
@@ -485,6 +559,86 @@ pub struct Importer {
 }
 
 const ACTIVE: [&str; 4] = ["queued", "downloading", "processing", "storing"];
+
+/// What yt-dlp's output told SharD so far.
+#[derive(Default)]
+struct Seen {
+    parts: usize,
+    part: usize,
+    /// the list item being downloaded (1-based) and how many there are
+    item: usize,
+    items: usize,
+    errors: Vec<String>,
+}
+
+/// Where an import's files go, worked out from the first one.
+struct Place {
+    folder_id: String,
+    album_artist: String,
+}
+
+fn text(v: &Value, k: &str) -> String {
+    v.get(k).and_then(|x| x.as_str()).map(|s| s.chars().filter(|c| !c.is_control()).take(200).collect::<String>().trim().to_string()).unwrap_or_default()
+}
+
+fn first_text(v: &Value, k: &str) -> String {
+    v.get(k).and_then(|x| x.as_array()).and_then(|a| a.first()).map(|x| text(&json!({"x": x}), "x")).unwrap_or_default()
+}
+
+/// "Album - Name" (YouTube Music's album playlists) -> "Name".
+pub fn list_title(t: &str) -> String {
+    let t = t.trim();
+    for p in ["Album - ", "EP - ", "Single - "] {
+        if let Some(rest) = t.strip_prefix(p) {
+            return rest.trim().to_string();
+        }
+    }
+    t.to_string()
+}
+
+/// The album's artist: the album artist yt-dlp found, else the first artist,
+/// else the channel ("Band - Topic" -> "Band").
+pub fn artist_of(info: &Value) -> String {
+    let mut a = first_text(info, "album_artists");
+    if a.is_empty() {
+        a = text(info, "album_artist");
+    }
+    if a.is_empty() {
+        a = first_text(info, "artists");
+    }
+    if a.is_empty() {
+        a = text(info, "artist").split(", ").next().unwrap_or("").to_string();
+    }
+    for k in ["playlist_uploader", "playlist_channel", "uploader", "channel"] {
+        if a.is_empty() {
+            a = text(info, k).trim_end_matches(" - Topic").to_string();
+        }
+    }
+    a
+}
+
+/// The tags SharD keeps for an imported song (over whatever is in the file).
+pub fn hint_for(info: &Value, kind: &str, album_artist: &str) -> crate::manifest::MediaTags {
+    let mut t = crate::manifest::MediaTags::default();
+    t.title = text(info, "track");
+    if t.title.is_empty() {
+        t.title = text(info, "title");
+    }
+    let artists: Vec<String> = info.get("artists").and_then(|a| a.as_array()).map(|a| a.iter().filter_map(|x| x.as_str()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).take(10).collect()).unwrap_or_default();
+    t.artist = if artists.is_empty() { text(info, "artist") } else { artists.join(", ") };
+    t.album = text(info, "album");
+    if t.album.is_empty() && kind == "album" {
+        t.album = list_title(&text(info, "playlist_title"));
+    }
+    if !t.album.is_empty() {
+        t.album_artist = album_artist.to_string();
+    }
+    if kind == "album" {
+        t.track = info.get("playlist_index").and_then(|x| x.as_u64()).filter(|n| *n < 10_000).unwrap_or(0) as u32;
+    }
+    t.year = info.get("release_year").and_then(|x| x.as_u64()).filter(|y| (1000..3000).contains(y)).unwrap_or(0) as u32;
+    t
+}
 
 impl Importer {
     pub fn new(tools: Arc<Tools>) -> Importer {
@@ -508,8 +662,11 @@ impl Importer {
         }
     }
 
-    pub fn start(self: &Arc<Self>, lib: &Arc<Library>, link: &str, want: Want, folder_id: &str) -> Result<Import> {
-        let url = youtube_url(link).ok_or_else(|| Error::User("That isn't a link to one YouTube video".into()))?;
+    pub fn start(self: &Arc<Self>, lib: &Arc<Library>, link: &str, want: Want, folder_id: &str, organize: bool) -> Result<Import> {
+        let (url, kind) = match youtube_link(link).ok_or_else(|| Error::User("That isn't a link to a YouTube video, playlist or album".into()))? {
+            Link::Video(u) => (u, "video"),
+            Link::List { url, album } => (url, if album { "album" } else { "playlist" }),
+        };
         if self.tools.find(&YTDLP).is_none() {
             return Err(Error::User("yt-dlp isn't on this PC yet. Choose Get yt-dlp first.".into()));
         }
@@ -521,6 +678,8 @@ impl Importer {
             mode: want.mode,
             quality: want.quality,
             folder_id: folder_id.into(),
+            kind: kind.into(),
+            organize,
             state: "queued".into(),
             title: String::new(),
             stage: "Waiting".into(),
@@ -528,6 +687,9 @@ impl Importer {
             error: None,
             transfer_id: String::new(),
             file_id: String::new(),
+            total: 0,
+            stored: 0,
+            folder_path: String::new(),
             created_at: util::now(),
         };
         {
@@ -601,14 +763,14 @@ impl Importer {
                     Ok(()) => {}
                     Err(Error::Cancelled) => me.update(&job.id, |j| {
                         j.state = "cancelled".into();
-                        j.stage = "Cancelled".into();
+                        j.stage = if j.stored > 0 { format!("Cancelled; {} already handed to Transfers", plural(j.stored, "track")) } else { "Cancelled".into() };
                     }),
                     Err(e) => {
                         crate::log_warn!("YouTube import failed: {e}");
                         me.update(&job.id, |j| {
                             j.state = "failed".into();
                             j.stage = "Failed".into();
-                            j.error = Some(e.to_string());
+                            j.error = Some(if j.stored > 0 { format!("{e} ({} already handed to Transfers)", plural(j.stored, "track")) } else { e.to_string() });
                         })
                     }
                 }
@@ -633,12 +795,16 @@ impl Importer {
             }
         }
         let _cleanup = Cleanup(work.clone());
-        let (free_total, free) = util::disk_free(&lib.engine.staging_root);
-        let _ = free_total;
+        let (_, free) = util::disk_free(&lib.engine.staging_root);
         let max = (5u64 << 30).min(free.saturating_sub(1 << 30) / 2).max(1);
+        let list = match job.kind.as_str() {
+            "album" => Some(true),
+            "playlist" => Some(false),
+            _ => None,
+        };
 
         let mut cmd = tokio::process::Command::new(&exe);
-        cmd.args(build_args(&want, ffmpeg.as_deref(), js.as_deref(), max))
+        cmd.args(build_args(&want, ffmpeg.as_deref(), js.as_deref(), max, list))
             .arg("--")
             .arg(&job.url)
             .current_dir(&work)
@@ -674,16 +840,29 @@ impl Importer {
             }
         }
         drop(tx);
-        let mut parts = 1usize;
-        let mut part = 0usize;
-        let mut errors: Vec<String> = Vec::new();
+        let mut seen = Seen { parts: 1, ..Default::default() };
+        let mut place: Option<Place> = None;
+        let mut files: Vec<String> = Vec::new();
+        let mut list_name = String::new();
         let status = loop {
             tokio::select! {
                 line = rx.recv() => {
                     let Some((is_err, l)) = line else {
                         break child.wait().await?;
                     };
-                    self.parse_line(&job.id, &l, is_err, &mut parts, &mut part, &mut errors);
+                    match l.trim().strip_prefix("SHARDF ").filter(|_| !is_err) {
+                        Some(rest) => {
+                            let Ok(info) = serde_json::from_str::<Value>(rest) else { continue };
+                            if list_name.is_empty() {
+                                list_name = list_title(&text(&info, "playlist_title"));
+                            }
+                            if let Err(e) = self.store_item(lib, job, &info, &work, &mut place, &mut files).await {
+                                let _ = child.kill().await;
+                                return Err(e);
+                            }
+                        }
+                        None => self.parse_line(job, &l, is_err, &mut seen),
+                    }
                 }
                 _ = cancel.notified() => {
                     if cancelled.load(Ordering::SeqCst) {
@@ -696,25 +875,118 @@ impl Importer {
         if cancelled.load(Ordering::SeqCst) {
             return Err(Error::Cancelled);
         }
-        if !status.success() {
-            let msg = errors.last().cloned().unwrap_or_else(|| format!("yt-dlp stopped ({status})"));
-            return Err(Error::User(friendly(&msg)));
+        if files.is_empty() {
+            if !status.success() {
+                let msg = seen.errors.last().cloned().unwrap_or_else(|| format!("yt-dlp stopped ({status})"));
+                return Err(Error::User(friendly(&msg)));
+            }
+            if list.is_some() {
+                return Err(Error::User("Nothing in that list could be downloaded".into()));
+            }
+            // an older yt-dlp that printed no file: take what it left
+            let (media, _) = pick_outputs(&work).ok_or_else(|| Error::User("yt-dlp finished but left no file (it may be over the size limit)".into()))?;
+            self.store_item(lib, job, &json!({"filepath": media.to_string_lossy()}), &work, &mut place, &mut files).await?;
+        }
+        let mut playlist_note = String::new();
+        if job.kind == "playlist" && job.mode == "audio" && !files.is_empty() {
+            let name = clean_filename(if list_name.is_empty() { "YouTube playlist" } else { &list_name });
+            match lib.playlists.create(&name, &files) {
+                Ok(_) => {
+                    lib.backup_table(crate::library::backup::PLAYLISTS_KEY).await;
+                    playlist_note = format!("; playlist \u{201c}{name}\u{201d} made in Music");
+                }
+                Err(e) => crate::log_warn!("Could not make a playlist for an import: {e}"),
+            }
         }
         self.update(&job.id, |j| {
-            j.state = "storing".into();
-            j.stage = "Storing in SharD".into();
+            j.state = "done".into();
             j.progress = 1.0;
+            if list.is_some() {
+                let total = j.total.max(j.stored);
+                j.total = total;
+                let missed = total - j.stored;
+                j.stage = if missed == 0 {
+                    format!("{} handed to Transfers{playlist_note}", plural(j.stored, if j.mode == "audio" { "track" } else { "video" }))
+                } else {
+                    format!("{} of {} handed to Transfers ({missed} unavailable){playlist_note}", j.stored, total)
+                };
+                if !list_name.is_empty() {
+                    j.title = list_name.clone();
+                }
+            } else {
+                j.stage = "Uploading (see Transfers)".into();
+            }
         });
-        let (media, thumb) = pick_outputs(&work).ok_or_else(|| Error::User("yt-dlp finished but left no file (it may be over the size limit)".into()))?;
-        let name = final_name(media.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default().as_str(), &job.mode);
-        let size = std::fs::metadata(&media)?.len();
-        lib.check_disk_space(size)?;
-        let (tid, recv) = lib.transfers.new_upload_path();
-        if util::replace(&media, &recv).is_err() {
-            std::fs::copy(&media, &recv)?;
+        Ok(())
+    }
+
+    /// Where this import's files go (worked out once, from the first file).
+    async fn place_for(&self, lib: &Arc<Library>, job: &Import, info: &Value) -> Result<Place> {
+        let artist = artist_of(info);
+        if !job.organize {
+            return Ok(Place { folder_id: job.folder_id.clone(), album_artist: artist });
         }
-        let started = lib.transfers.upload(&tid, &recv, &name, size, &job.folder_id, "youtube")?;
+        let mut names: Vec<String> = Vec::new();
+        if job.mode == "audio" {
+            if job.folder_id.is_empty() {
+                names.push("Music".into());
+            }
+            let album = match text(info, "album") {
+                a if a.is_empty() && job.kind == "album" => list_title(&text(info, "playlist_title")),
+                a => a,
+            };
+            let by = if artist.is_empty() { "Unknown artist".to_string() } else { artist.clone() };
+            if job.kind == "playlist" {
+                names.push(list_title(&text(info, "playlist_title")));
+            } else if !album.is_empty() {
+                names.extend([by, album]);
+            } else if !artist.is_empty() {
+                names.push(by);
+            }
+        } else if job.kind != "video" {
+            names.push(list_title(&text(info, "playlist_title")));
+        }
+        names.retain(|n| !n.trim().is_empty());
+        let folder_id = if names.is_empty() { job.folder_id.clone() } else { lib.folder_path(&job.folder_id, &names).await? };
+        Ok(Place { folder_id, album_artist: artist })
+    }
+
+    /// Hand one finished file to Transfers, with its cover and tags.
+    async fn store_item(&self, lib: &Arc<Library>, job: &Import, info: &Value, work: &Path, place: &mut Option<Place>, files: &mut Vec<String>) -> Result<()> {
+        let path = PathBuf::from(text(info, "filepath"));
+        let inside = match (std::fs::canonicalize(&path), std::fs::canonicalize(work)) {
+            (Ok(p), Ok(w)) => p.starts_with(&w) && p.is_file(),
+            _ => false,
+        };
+        if !inside {
+            crate::log_warn!("yt-dlp named a file SharD didn't expect; skipped");
+            return Ok(());
+        }
+        let file_name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let ext = path.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if SKIP_EXT.contains(&ext.as_str()) || THUMB_EXT.contains(&ext.as_str()) {
+            return Ok(());
+        }
+        if place.is_none() {
+            *place = Some(self.place_for(lib, job, info).await?);
+        }
+        let p = place.as_ref().expect("place");
+        // the folder may have gone to the trash meanwhile
+        let folder_id = lib.check_upload_folder(&p.folder_id).unwrap_or_default();
+        let name = final_name(&file_name, &job.mode);
+        let size = std::fs::metadata(&path)?.len();
+        lib.check_disk_space(size)?;
+        let thumb = THUMB_EXT.iter().map(|e| path.with_extension(e)).find(|t| t.is_file());
+        let (tid, recv) = lib.transfers.new_upload_path();
+        if util::replace(&path, &recv).is_err() {
+            std::fs::copy(&path, &recv)?;
+            let _ = std::fs::remove_file(&path);
+        }
+        let started = lib.transfers.upload(&tid, &recv, &name, size, &folder_id, "youtube")?;
         let file_id = util::as_str(started.get("file_id")).to_string();
+        if job.mode == "audio" && info.get("id").is_some() {
+            lib.tag_hints.lock().unwrap().insert(file_id.clone(), hint_for(info, &job.kind, &p.album_artist));
+        }
         if let Some(t) = thumb {
             if let Ok(b) = std::fs::read(&t) {
                 let audio = job.mode == "audio";
@@ -725,37 +997,66 @@ impl Importer {
                 })
                 .await;
             }
+            let _ = std::fs::remove_file(&t);
         }
+        files.push(file_id.clone());
+        let n_entries = info.get("n_entries").and_then(|x| x.as_u64()).unwrap_or(0) as usize;
+        let where_ = lib.folders.path_of(&folder_id);
         self.update(&job.id, |j| {
-            j.state = "done".into();
-            j.stage = "Uploading (see Transfers)".into();
+            j.stored += 1;
+            j.total = j.total.max(n_entries);
             j.transfer_id = tid.clone();
             j.file_id = file_id.clone();
-            if j.title.is_empty() {
-                j.title = name.clone();
+            j.folder_path = where_;
+            if j.kind == "video" {
+                j.state = "storing".into();
+                j.stage = "Storing in SharD".into();
+                if j.title.is_empty() {
+                    j.title = name.clone();
+                }
             }
         });
         Ok(())
     }
 
-    fn parse_line(&self, id: &str, l: &str, is_err: bool, parts: &mut usize, part: &mut usize, errors: &mut Vec<String>) {
+    fn parse_line(&self, job: &Import, l: &str, is_err: bool, s: &mut Seen) {
+        let id = job.id.as_str();
+        let list = job.kind != "video";
         let l = l.trim();
         if is_err {
             if l.starts_with("ERROR:") {
-                errors.push(l.trim_start_matches("ERROR:").trim().chars().take(400).collect());
+                s.errors.push(l.trim_start_matches("ERROR:").trim().chars().take(400).collect());
             }
             return;
         }
-        if let Some(rest) = l.strip_prefix("SHARDI ") {
+        if let Some(rest) = l.strip_prefix("[download] Downloading item ") {
+            // "3 of 12"
+            let n: Vec<usize> = rest.split(" of ").filter_map(|x| x.trim().parse().ok()).collect();
+            if let [item, items] = n[..] {
+                (s.item, s.items, s.part, s.parts) = (item, items.max(1), 0, 1);
+                self.update(id, |j| {
+                    j.total = j.total.max(items);
+                    j.stage = format!("{} {item} of {items}", if j.mode == "audio" { "Track" } else { "Video" });
+                });
+            }
+        } else if let Some(rest) = l.strip_prefix("[download] Downloading playlist: ") {
+            let t: String = list_title(rest).chars().filter(|c| !c.is_control()).take(300).collect();
+            self.update(id, |j| j.title = t);
+        } else if let Some(rest) = l.strip_prefix("SHARDI ") {
             // two JSON strings: format id, title
             let mut de = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
             let fmt = de.next().and_then(|v| v.ok()).and_then(|v| v.as_str().map(String::from)).unwrap_or_default();
             let title = de.next().and_then(|v| v.ok()).and_then(|v| v.as_str().map(String::from)).unwrap_or_default();
-            *parts = fmt.matches('+').count() + 1;
+            s.parts = fmt.matches('+').count() + 1;
             let title: String = title.chars().filter(|c| !c.is_control()).take(300).collect();
+            let (item, items, parts) = (s.item, s.items, s.parts);
             self.update(id, |j| {
-                j.title = title;
-                j.stage = if *parts > 1 { "Downloading video".into() } else { "Downloading".into() };
+                if list && items > 0 {
+                    j.stage = format!("{} {item} of {items}: {title}", if j.mode == "audio" { "Track" } else { "Video" });
+                } else {
+                    j.title = title;
+                    j.stage = if parts > 1 { "Downloading video".into() } else { "Downloading".into() };
+                }
             });
         } else if let Some(rest) = l.strip_prefix("SHARDP ") {
             let n: Vec<Option<f64>> = rest.split_whitespace().map(|x| x.parse::<f64>().ok()).collect();
@@ -763,22 +1064,33 @@ impl Importer {
             let total = n.get(1).copied().flatten().or(n.get(2).copied().flatten()).unwrap_or(0.0);
             if total > 0.0 {
                 let frac = (done / total).clamp(0.0, 1.0);
-                let p = (part.saturating_sub(1).min(*parts - 1) as f64 + frac) / *parts as f64;
+                let mut p = (s.part.saturating_sub(1).min(s.parts - 1) as f64 + frac) / s.parts as f64;
+                if list && s.items > 0 {
+                    p = (s.item.saturating_sub(1) as f64 + p) / s.items as f64;
+                }
                 self.update(id, |j| j.progress = (p * 0.96).max(j.progress));
             }
         } else if l.starts_with("[download] Destination:") {
-            *part += 1; // the n-th file being downloaded
-            if *parts > 1 {
-                let second = *part >= 2;
+            s.part += 1; // the n-th file being downloaded
+            if s.parts > 1 && !list {
+                let second = s.part >= 2;
                 self.update(id, |j| j.stage = if second { "Downloading audio".into() } else { "Downloading video".into() });
             }
-        } else if l.starts_with("[Merger]") || l.starts_with("[ExtractAudio]") || l.starts_with("[EmbedThumbnail]") || l.starts_with("[Metadata]") || l.starts_with("[VideoConvertor]") {
+        } else if !list && (l.starts_with("[Merger]") || l.starts_with("[ExtractAudio]") || l.starts_with("[EmbedThumbnail]") || l.starts_with("[Metadata]") || l.starts_with("[VideoConvertor]")) {
             self.update(id, |j| {
                 j.state = "processing".into();
                 j.stage = if l.starts_with("[Merger]") { "Joining video and sound".into() } else { "Finishing".into() };
                 j.progress = j.progress.max(0.97);
             });
         }
+    }
+}
+
+fn plural(n: usize, what: &str) -> String {
+    if n == 1 {
+        format!("1 {what}")
+    } else {
+        format!("{n} {what}s")
     }
 }
 
@@ -867,20 +1179,70 @@ mod tests {
     #[test]
     fn arguments() {
         let v = |q: &str| Want { mode: "video".into(), quality: q.into() };
-        let a = build_args(&v("720"), None, None, 1000);
+        let a = build_args(&v("720"), None, None, 1000, None);
         assert!(a.windows(2).any(|w| w[0] == "-f" && w[1] == "b[height<=720][ext=mp4]/b[height<=720]/b"));
         assert!(a.contains(&"--ignore-config".to_string()) && a.contains(&"--no-playlist".to_string()));
         assert!(!a.iter().any(|x| x == "--exec"));
-        let a = build_args(&v("1080"), Some(Path::new("C:/ff")), Some("deno:C:/d/deno.exe"), 1000);
+        let a = build_args(&v("1080"), Some(Path::new("C:/ff")), Some("deno:C:/d/deno.exe"), 1000, None);
         assert!(a.windows(2).any(|w| w[0] == "-S" && w[1] == "res:1080,vcodec:h264,acodec:aac"));
         assert!(a.windows(2).any(|w| w[0] == "--merge-output-format" && w[1] == "mp4"));
         assert!(a.windows(2).any(|w| w[0] == "--js-runtimes" && w[1] == "deno:C:/d/deno.exe"));
         let au = Want { mode: "audio".into(), quality: "m4a".into() };
-        assert!(build_args(&au, None, None, 1).windows(2).any(|w| w[0] == "-f" && w[1] == "ba[ext=m4a]/b[ext=mp4]"));
+        assert!(build_args(&au, None, None, 1, None).windows(2).any(|w| w[0] == "-f" && w[1] == "ba[ext=m4a]/b[ext=mp4]"));
         assert!(Want { mode: "audio".into(), quality: "mp3".into() }.check(false).is_err());
         assert!(Want { mode: "audio".into(), quality: "mp3".into() }.check(true).is_ok());
         assert!(v("999").check(true).is_err());
         assert!(knows_js_runtimes("2025.11.12") && knows_js_runtimes("2026.01.02") && !knows_js_runtimes("2024.12.23") && !knows_js_runtimes("x"));
+    }
+
+    #[test]
+    fn list_links() {
+        let list = |u: &str, album| Some(Link::List { url: u.to_string(), album });
+        assert_eq!(
+            youtube_link("https://music.youtube.com/playlist?list=OLAK5uy_l1m0thk3g31NmIIz_vMIbWtyv7eZixlH0&si=x"),
+            list("https://www.youtube.com/playlist?list=OLAK5uy_l1m0thk3g31NmIIz_vMIbWtyv7eZixlH0", true)
+        );
+        assert_eq!(youtube_link("music.youtube.com/browse/MPREb_gTAcphH99wE"), list("https://music.youtube.com/browse/MPREb_gTAcphH99wE", true));
+        assert_eq!(youtube_link("https://www.youtube.com/playlist?list=PLabc-_123"), list("https://www.youtube.com/playlist?list=PLabc-_123", false));
+        // a song opened from an album is that one song
+        assert_eq!(youtube_link("https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=OLAK5uy_x"), Some(Link::Video("https://www.youtube.com/watch?v=dQw4w9WgXcQ".into())));
+        for bad in [
+            "https://www.youtube.com/playlist?list=RDdQw4w9WgXcQ",
+            "https://www.youtube.com/playlist?list=WL",
+            "https://www.youtube.com/playlist?list=--exec",
+            "https://www.youtube.com/playlist?list=a%20b",
+            "https://www.youtube.com/browse/MPREb_x",
+            "https://music.youtube.com/browse/FEmusic_home",
+            "https://evil.example/playlist?list=PL1",
+            "https://www.youtube.com/channel/UC123",
+        ] {
+            assert_eq!(youtube_link(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn list_arguments_and_tags() {
+        let au = Want { mode: "audio".into(), quality: "m4a".into() };
+        let a = build_args(&au, Some(Path::new("C:/ff")), None, 1, Some(true));
+        assert!(a.contains(&"--yes-playlist".to_string()) && a.contains(&"--ignore-errors".to_string()) && !a.contains(&"--no-playlist".to_string()));
+        assert!(a.windows(2).any(|w| w[0] == "-o" && w[1] == TEMPLATE_ALBUM));
+        assert!(a.windows(2).any(|w| w[0] == "-I" && w[1] == ":300"));
+        assert!(a.windows(2).any(|w| w[0] == "--parse-metadata" && w[1] == "playlist_index:%(track_number)s"));
+        let a = build_args(&au, None, None, 1, Some(false));
+        assert!(a.windows(2).any(|w| w[0] == "-o" && w[1] == TEMPLATE_AUDIO) && !a.contains(&"--parse-metadata".to_string()));
+
+        assert_eq!(list_title("Album - Royalty Free Music Library V2"), "Royalty Free Music Library V2");
+        assert_eq!(list_title("My mix"), "My mix");
+        let info = json!({"title": "Song (Official)", "track": "Song", "artists": ["Band", "Guest"], "artist": "Band, Guest",
+                          "album": "Record", "release_year": 2015, "playlist_index": 3, "playlist_title": "Album - Record"});
+        assert_eq!(artist_of(&info), "Band");
+        assert_eq!(artist_of(&json!({"playlist_uploader": "Band - Topic"})), "Band");
+        let t = hint_for(&info, "album", "Band");
+        assert_eq!((t.title.as_str(), t.artist.as_str(), t.album.as_str(), t.album_artist.as_str(), t.track, t.year), ("Song", "Band, Guest", "Record", "Band", 3, 2015));
+        // in a playlist the position isn't a track number
+        assert_eq!(hint_for(&info, "playlist", "Band").track, 0);
+        // album name from the list when the song doesn't say
+        assert_eq!(hint_for(&json!({"title": "X", "playlist_title": "EP - Small"}), "album", "").album, "Small");
     }
 
     #[test]

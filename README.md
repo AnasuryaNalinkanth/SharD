@@ -12,6 +12,19 @@ updating keeps everything. The full build specification is
 
 ## Status
 
+- **Albums and playlists from YouTube (next release, not released yet):**
+  Import now takes a YouTube Music album link (`music.youtube.com/playlist?list=OLAK5uy_…`
+  or `/browse/MPREb_…`), any YouTube playlist, or a single song or video.
+  A whole album downloads one song after another (up to 300 items; songs
+  that aren't available are skipped) and each song goes to Transfers as
+  soon as it's ready, so it's backed up to your Discord while the rest
+  download. Songs are filed into `Music/Artist/Album` folders (or the
+  chosen folder), named `01 - Song.m4a`, and tagged with title, artists,
+  album, album artist, track number and year, with the album cover; the
+  tags go in the file list backup and, with FFmpeg, inside the files too.
+  A playlist gets its own folder and a SharD playlist in Music. Importing
+  the same album again reuses its folders and adds new versions. Turn off
+  "File songs into Music › Artist › Album" to keep the old behaviour.
 - **Videos, music and YouTube import (0.7.0):**
   **Videos** lists every video with Continue watching; the new player
   plays while it streams like a torrent client (pieces under the play head
@@ -27,7 +40,8 @@ updating keeps everything. The full build specification is
   it on this PC, then SharD stores it like any upload. yt-dlp (and optional
   FFmpeg and Deno) are separate programs SharD finds on the PC or fetches
   from their own GitHub releases on request, checked against GitHub's
-  SHA-256; only single YouTube video links are accepted.
+  SHA-256; only YouTube links are accepted (videos, and since the next
+  release playlists and albums).
 - **Themes (0.6.0):** Settings > Appearance has ten looks: System default,
   Default light, Default dark; Classic, Luna and Aero, which draw their own
   period window (title bar, working menus, status bar, original pixel or

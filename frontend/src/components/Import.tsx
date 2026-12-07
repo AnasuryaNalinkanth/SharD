@@ -1,4 +1,4 @@
-import { CheckCircle2, Download, Film, LoaderCircle, MonitorPlay, Music2, RefreshCw, Trash2, X } from 'lucide-react'
+import { CheckCircle2, Disc3, Download, Film, ListMusic, LoaderCircle, MonitorPlay, Music2, RefreshCw, Trash2, X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { api, formatBytes, type FolderInfo, type ImportJob, type ImportTools } from '../api'
 import { treeOrder } from '../menus'
@@ -19,6 +19,21 @@ const AUDIO_Q = [
 ]
 
 const ACTIVE = ['queued', 'downloading', 'processing', 'storing']
+
+/** What a pasted link points at (the backend checks it again). */
+function linkKind(url: string): 'album' | 'playlist' | 'video' | null {
+  const u = url.trim()
+  if (!u) return null
+  if (/[?&]v=|youtu\.be\/|\/(shorts|live|embed)\//.test(u)) return 'video'
+  if (/list=OLAK5uy_|\/browse\/MPREb_/.test(u)) return 'album'
+  if (/[?&]list=/.test(u)) return 'playlist'
+  return null
+}
+
+function JobIcon({ j }: { j: ImportJob }) {
+  const Icon = j.kind === 'album' ? Disc3 : j.kind === 'playlist' ? ListMusic : j.mode === 'audio' ? Music2 : Film
+  return <Icon size={18} className="shrink-0 text-fg-2" aria-hidden />
+}
 
 function ToolRow({
   name,
@@ -93,6 +108,7 @@ export function ImportView({ folders, notify, onStored }: { folders: FolderInfo[
   const [vq, setVq] = useState(() => localStorage.getItem('shard-import-vq') ?? '1080')
   const [aq, setAq] = useState(() => localStorage.getItem('shard-import-aq') ?? 'm4a')
   const [folder, setFolder] = useState('')
+  const [organize, setOrganize] = useState(() => localStorage.getItem('shard-import-organize') !== 'off')
   const [busy, setBusy] = useState(false)
 
   const load = useCallback(async () => {
@@ -123,7 +139,15 @@ export function ImportView({ folders, notify, onStored }: { folders: FolderInfo[
     localStorage.setItem('shard-import-mode', mode)
     localStorage.setItem('shard-import-vq', vq)
     localStorage.setItem('shard-import-aq', aq)
-  }, [mode, vq, aq])
+    localStorage.setItem('shard-import-organize', organize ? 'on' : 'off')
+  }, [mode, vq, aq, organize])
+
+  // a YouTube Music link or an album is almost always wanted as songs
+  const kind = linkKind(url)
+  const onUrl = (v: string) => {
+    setUrl(v)
+    if (/music\.youtube\.com/.test(v) || linkKind(v) === 'album') setMode('audio')
+  }
 
   const ff = !!tools?.ffmpeg
   const quality = mode === 'video' ? vq : aq
@@ -132,7 +156,7 @@ export function ImportView({ folders, notify, onStored }: { folders: FolderInfo[
   const start = async () => {
     setBusy(true)
     try {
-      await api.startImport(url.trim(), mode, quality, folder)
+      await api.startImport(url.trim(), mode, quality, folder, organize)
       setUrl('')
       void load()
     } catch (e) {
@@ -171,9 +195,11 @@ export function ImportView({ folders, notify, onStored }: { folders: FolderInfo[
       <div className="space-y-6">
         <section className="rounded-xl border border-line bg-surface p-5">
           <h2 className="flex items-center gap-2 font-semibold">
-            <MonitorPlay size={18} className="text-accent" aria-hidden /> Back up a YouTube video
+            <MonitorPlay size={18} className="text-accent" aria-hidden /> Back up from YouTube
           </h2>
-          <p className="mt-1 text-sm text-fg-2">Paste a link. SharD downloads it with yt-dlp on this PC, then stores it in your SharD like any upload, so you can play it any time, even if it leaves YouTube.</p>
+          <p className="mt-1 text-sm text-fg-2">
+            Paste a link to a video, a song, a playlist or a whole YouTube Music album. SharD downloads it with yt-dlp on this PC, files songs by artist and album with their covers and track numbers, then stores everything in your SharD like any upload, so it plays any time, even if it leaves YouTube.
+          </p>
           <form
             className="mt-4 space-y-3"
             onSubmit={(e) => {
@@ -183,8 +209,8 @@ export function ImportView({ folders, notify, onStored }: { folders: FolderInfo[
           >
             <input
               value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              placeholder="https://www.youtube.com/watch?v=…"
+              onChange={(e) => onUrl(e.target.value)}
+              placeholder="Link to a video, song, playlist or album"
               aria-label="YouTube link"
               spellCheck={false}
               className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm outline-none focus:border-accent"
@@ -228,6 +254,20 @@ export function ImportView({ folders, notify, onStored }: { folders: FolderInfo[
                 {busy ? <LoaderCircle size={16} className="animate-spin" aria-hidden /> : <Download size={16} aria-hidden />} Import
               </button>
             </div>
+            {(mode === 'audio' || (kind && kind !== 'video')) && (
+              <label className="flex items-center gap-2 text-sm text-fg-2">
+                <input type="checkbox" checked={organize} onChange={(e) => setOrganize(e.target.checked)} className="accent-[var(--accent)]" />
+                {mode === 'audio' ? (
+                  <span>
+                    File songs into <span className="text-fg">{folder ? 'Artist › Album' : 'Music › Artist › Album'}</span>
+                    {kind === 'playlist' ? ' (a playlist gets its own folder and a playlist in Music)' : ''}
+                  </span>
+                ) : (
+                  <span>Put a playlist's videos in a folder of its own</span>
+                )}
+              </label>
+            )}
+            {kind && kind !== 'video' && <p className="text-xs text-fg-2">{kind === 'album' ? 'Whole album' : 'Whole playlist'}: up to 300 items, one after another. Anything unavailable is skipped.</p>}
             {!tools.ytdlp && <p className="text-sm text-warning">Get yt-dlp first (on the right). It's a separate free program; SharD runs it, it isn't built in.</p>}
             {mode === 'video' && !ff && tools.ytdlp && <p className="text-xs text-fg-2">Without FFmpeg, YouTube only offers files up to about 360p that hold both picture and sound. Get FFmpeg for 720p, 1080p and higher.</p>}
             {needsFf && <p className="text-xs text-warning">This format needs FFmpeg.</p>}
@@ -250,11 +290,12 @@ export function ImportView({ folders, notify, onStored }: { folders: FolderInfo[
               {jobs.map((j) => (
                 <li key={j.id} className="rounded-xl border border-line bg-surface px-4 py-3">
                   <div className="flex items-center gap-3">
-                    {j.mode === 'audio' ? <Music2 size={18} className="shrink-0 text-fg-2" aria-hidden /> : <Film size={18} className="shrink-0 text-fg-2" aria-hidden />}
+                    <JobIcon j={j} />
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-sm font-medium">{j.title || j.url}</div>
                       <div className={`text-xs ${j.state === 'failed' ? 'text-danger' : 'text-fg-2'}`}>
-                        {j.state === 'failed' ? j.error : j.state === 'done' ? 'Handed to Transfers; it appears in your library when stored' : j.stage}
+                        {j.state === 'failed' ? j.error : j.state === 'done' && j.kind === 'video' ? 'Handed to Transfers; it appears in your library when stored' : j.stage}
+                        {j.folder_path && j.state !== 'failed' ? ` · in ${j.folder_path}` : ''}
                         {' · '}
                         {j.mode === 'audio' ? j.quality.toUpperCase() : j.quality === 'best' ? 'best' : `${j.quality}p`}
                       </div>
@@ -294,7 +335,7 @@ export function ImportView({ folders, notify, onStored }: { folders: FolderInfo[
             onRemove={() => void removeTool('deno')}
           />
         </section>
-        <p className="px-1 text-xs text-fg-2">For your own backups of videos you're allowed to keep. Only single YouTube video links are accepted; playlists and other sites aren't.</p>
+        <p className="px-1 text-xs text-fg-2">For your own backups of videos and music you're allowed to keep. YouTube and YouTube Music links only (videos, playlists, albums); mixes and other sites aren't accepted.</p>
       </aside>
     </div>
   )

@@ -1459,3 +1459,62 @@ by `build.ps1`.
   (`673ea95f81d67734da950642ebc74b9bfb1480e061edf96ade1d0d4739783e86`).
 - The old `SharD.exe` versions stay in git history on purpose (the user's
   choice); the exe is just no longer in the tree.
+
+## 2026-12-07: albums and playlists from YouTube (not released)
+
+**Ask:** paste a YouTube Music album or track link and have it backed up in
+SharD, organized.
+
+### Built
+- `media/ytdlp.rs`: `youtube_link` accepts a single video (as before), a
+  playlist (`/playlist?list=`) or a YouTube Music album (`OLAK5uy_`
+  playlist or `music.youtube.com/browse/MPREb_…`), rewritten to a canonical
+  link. A watch link that also names a list is that one song. Mixes (`RD…`)
+  and private lists (`WL`, `LL`, `LM`) are refused, as are ids starting
+  with `-`. The link still goes after `--`.
+- One yt-dlp run per list: `--yes-playlist --ignore-errors -I :300
+  --no-write-playlist-metafiles`. A new `--print after_move:SHARDF
+  %(.{…})j` line hands SharD each finished file with its tags, so every
+  song goes to Transfers (and so to Discord) as soon as it's ready, while
+  the rest download. The file path must be inside the import's work folder.
+- `--no-quiet` added for every import: `--print` implies quiet, so the
+  0.7.0 importer never saw yt-dlp's progress lines (the bar sat at 0 until
+  the end). Found while testing with the real yt-dlp.
+- Organizing (on by default, "File songs into Music › Artist › Album"):
+  album songs go to `Music/<album artist>/<album>` (or under the chosen
+  folder), named `01 - Song.m4a`; a playlist goes to `Music/<playlist>` and
+  also becomes a SharD playlist; a single song with an album goes to its
+  album folder. `Library::folder_path` reuses folders of the same name, so
+  a second import of an album adds new versions instead of duplicates.
+- Tags: `Library::tag_hints` holds what yt-dlp knew (title, artists, album,
+  album artist, track number = album position, year); they are merged over
+  the file's own tags when the upload is stored, so they reach the
+  #shard-index backup even without FFmpeg. With FFmpeg the track number is
+  also written into the file (`--parse-metadata playlist_index:%(track_number)s`).
+  The song's square-cropped thumbnail is its cover.
+- Import view: one box for videos, songs, playlists and albums; a YouTube
+  Music or album link switches to Audio only; album/playlist jobs show
+  "Track 3 of 12: Song", where the files went, and "11 of 12 handed to
+  Transfers (1 unavailable)". Cancelling keeps the songs already handed over.
+
+### Tests
+- `cargo test`: all suites pass (lib 39, media 5 + 1 ignored). New:
+  `list_links`, `list_arguments_and_tags` (unit) and
+  `youtube_album_import_is_filed_and_tagged` (stand-in yt-dlp: album with
+  one unavailable song, folders, tags, cover, re-import reuses folders,
+  playlist import makes a SharD playlist, organizing off).
+  The `sync` suite hung once in the full run (file watcher under load) and
+  passed on its own in 6 s; it doesn't touch this change.
+- Ignored `real_album_import` against the real yt-dlp 2026.08.19 and a real
+  YouTube Music album page (a royalty-free library album): three songs
+  downloaded in about 30 s, filed in `Music/Royalty Free Music/Royalty Free
+  Music Library V2 (50 Songs)`, cancel kept them, and the stored song read
+  back as title "The Chill Zone", artist and album artist "Royalty Free
+  Music", track 1, year 2015, 267 s, with a cover.
+- `npm run build` and `build.ps1`: `dist\SharD.exe` 13.9 MB, `dist\SharD-Setup.exe` 7.7 MB.
+
+### Known limits
+- Not tried in the desktop window yet, and not against real Discord.
+- A re-import downloads every song again (they become new versions).
+- Multi-disc albums are numbered straight through (YouTube gives no disc number).
+

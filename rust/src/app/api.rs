@@ -1748,6 +1748,9 @@ struct ImportIn {
     quality: String,
     #[serde(default)]
     folder_id: String,
+    /// file songs into Music/Artist/Album (on unless turned off)
+    #[serde(default = "yes")]
+    organize: bool,
 }
 fn video_mode() -> String {
     "video".into()
@@ -1762,7 +1765,7 @@ async fn start_import(State(api): S, b: Bytes) -> R {
     len_ok(&b.folder_id, 0, 32)?;
     let lib = api.lib()?;
     let want = crate::media::ytdlp::Want { mode: b.mode, quality: b.quality };
-    status(202, api.state.importer.start(&lib, &b.url, want, &b.folder_id)?)
+    status(202, api.state.importer.start(&lib, &b.url, want, &b.folder_id, b.organize)?)
 }
 
 async fn cancel_import(State(api): S, P(id): P<String>) -> R {
