@@ -1517,4 +1517,9 @@ SharD, organized.
 - Not tried in the desktop window yet, and not against real Discord.
 - A re-import downloads every song again (they become new versions).
 - Multi-disc albums are numbered straight through (YouTube gives no disc number).
-
+- First try in the app failed with "yt-dlp: [WinError 448] ... untrusted
+  mount point: ...\OpenAI\Codex\bin": a junction on the Windows PATH that
+  Windows won't let yt-dlp's process open. SharD now hands yt-dlp a PATH
+  without junctions, symlinks or folders it can't open (`usable_path`);
+  FFmpeg and the JS runtime are passed by full path, so nothing needed is
+  lost. New unit test `path_without_links`.

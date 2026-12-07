@@ -253,6 +253,31 @@ pub struct Tools {
     versions: Mutex<HashMap<PathBuf, (i128, String)>>,
 }
 
+/// PATH for yt-dlp without folders that are links (junctions, symlinks) or
+/// can't be opened. Windows refuses some junctions in some processes
+/// ("WinError 448 ... untrusted mount point", seen with Codex's bin folder)
+/// and yt-dlp stops on the first one while it looks for helper programs.
+/// SharD passes FFmpeg and the JavaScript runtime by full path, so nothing
+/// it needs is lost.
+pub fn usable_path() -> Option<std::ffi::OsString> {
+    let path = std::env::var_os("PATH")?;
+    let keep: Vec<PathBuf> = std::env::split_paths(&path).filter(|d| !d.as_os_str().is_empty() && plain_dir(d)).collect();
+    std::env::join_paths(keep).ok()
+}
+
+fn plain_dir(d: &Path) -> bool {
+    let Ok(m) = std::fs::symlink_metadata(d) else { return false };
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const REPARSE_POINT: u32 = 0x400;
+        if m.file_attributes() & REPARSE_POINT != 0 {
+            return false;
+        }
+    }
+    m.is_dir() && std::fs::read_dir(d).is_ok()
+}
+
 fn on_path(exe: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path).map(|d| d.join(exe)).find(|p| p.is_file())
@@ -813,6 +838,9 @@ impl Importer {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true);
+        if let Some(p) = usable_path() {
+            cmd.env("PATH", p);
+        }
         no_window(&mut cmd);
         let cancel = Arc::new(Notify::new());
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -1193,6 +1221,23 @@ mod tests {
         assert!(Want { mode: "audio".into(), quality: "mp3".into() }.check(true).is_ok());
         assert!(v("999").check(true).is_err());
         assert!(knows_js_runtimes("2025.11.12") && knows_js_runtimes("2026.01.02") && !knows_js_runtimes("2024.12.23") && !knows_js_runtimes("x"));
+    }
+
+    #[test]
+    fn path_without_links() {
+        let d = tempfile::tempdir().unwrap();
+        let real = d.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        assert!(plain_dir(&real));
+        assert!(!plain_dir(&d.path().join("missing")));
+        #[cfg(windows)]
+        {
+            let link = d.path().join("link");
+            let ok = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&real).output().is_ok_and(|o| o.status.success());
+            if ok {
+                assert!(!plain_dir(&link));
+            }
+        }
     }
 
     #[test]
