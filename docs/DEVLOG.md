@@ -1532,3 +1532,11 @@ SharD, organized.
 - 2026-12-08: the user tested 0.9.0 on their PC (installed copy, real
   Discord) after the PATH fix and confirmed the YouTube Music album import
   works.
+
+## 2026-12-08: plans recorded
+
+- Next up (ROADMAP item 6): make the Windows setup self-contained, bundling
+  the WebView2 runtime and the yt-dlp, FFmpeg and Deno tools that are now
+  downloaded on demand.
+- After Windows is semi-polished (ROADMAP item 7): Linux, macOS, iOS and
+  Android.

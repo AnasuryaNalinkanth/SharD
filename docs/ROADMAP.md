@@ -149,9 +149,27 @@ In priority order. Details and test results in DEVLOG.
 
 Not in this round: database, Android, iOS.
 
+## 6. Next: a self-contained Windows installer (recorded 2026-12-08)
+
+Before any cross-platform work, `SharD-Setup.exe` should carry everything the
+app needs to run, so a fresh PC works right after setup with nothing fetched
+on demand:
+
+- **WebView2 runtime:** today the setup installs it only if missing, from the
+  bootstrapper; ship it so setup works offline too.
+- **yt-dlp, FFmpeg and Deno:** today they are an optional, unchecked setup
+  task or are downloaded later from Import; bundle them in the setup instead.
+- Keep the updater working with the bigger setup, and keep the tools
+  updatable (yt-dlp in particular goes stale fast).
+
+## 7. Later: other platforms (recorded 2026-12-08)
+
+Once SharD is semi-polished on Windows: Linux, macOS, iOS and Android, in
+that order of thinking but not yet planned in detail.
+
 ## Later
 
-Database instead of JSON manifests, Android, iOS.
+Database instead of JSON manifests.
 
 ## Rules that stay
 
