@@ -1529,3 +1529,6 @@ SharD, organized.
 - Version 0.9.0 in `rust/Cargo.toml`; media tests pass; built with
   `build.ps1`. Published as GitHub release v0.9.0 with `SharD-Setup.exe`
   (SHA-256 `74ff537a4b8278fa536f15bb0a4a9d792e3178ff931342f73d58943268e86f28`).
+- 2026-12-08: the user tested 0.9.0 on their PC (installed copy, real
+  Discord) after the PATH fix and confirmed the YouTube Music album import
+  works.
