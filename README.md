@@ -278,3 +278,43 @@ environment variables. The defaults are what the app needs.
 
 See `docs/DEVLOG.md`. Setup: `docs/SETUP.md`. Recovery: `docs/RECOVERY.md`.
 What's next: `docs/ROADMAP.md`. File sharing plan: `docs/SHARING_PLAN.md`.
+
+## License
+
+SharD is open source under the [MIT License](LICENSE).
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io),
+certificate by [SignPath Foundation](https://signpath.org).
+(Applied for in December 2026. Until it is granted, releases are unsigned
+and Windows SmartScreen warns about them.)
+
+- Releases are built from this repository's source by the
+  [Release build](.github/workflows/release-build.yml) GitHub Actions workflow;
+  only those builds are submitted for signing.
+- Committers and reviewers:
+  [AnasuryaNalinkanth](https://github.com/AnasuryaNalinkanth)
+- Approvers (every signed release is approved by hand):
+  [AnasuryaNalinkanth](https://github.com/AnasuryaNalinkanth)
+- SharD's own code is MIT; it signs nothing built by others. yt-dlp, FFmpeg
+  and Deno are never bundled or signed: they are optional, downloaded from
+  their own projects' GitHub releases on request.
+
+### Privacy
+
+SharD has no account with us, no telemetry and no analytics. It talks only to:
+
+- **Discord** (`discord.com`, `cdn.discordapp.com`): sign-in through
+  Discord's own OAuth page and your own bot, server and webhooks, which hold
+  your files as encrypted pieces. Nothing is readable without your keys.
+- **GitHub** (`api.github.com`, `github.com`): checking for and downloading
+  SharD updates, and, when you ask, yt-dlp, FFmpeg and Deno.
+- **YouTube**, only through yt-dlp when you import a link you pasted.
+- **Your other PCs and share-link recipients**, directly, for direct
+  transfers, with public STUN servers (`stun.cloudflare.com`,
+  `stun.l.google.com`) used only to learn the PC's public address.
+
+Everything else (files, keys, settings, logs) stays on your PC in
+`%LOCALAPPDATA%\SharD`. Setup asks before installing anything and comes with
+an uninstaller in Settings > Apps.

@@ -1561,3 +1561,21 @@ SharD, organized.
   fetched only yt-dlp (23.6 MB, checksum verified) into a scratch data
   folder; `cargo test` 136 passed. The wizard page itself not clicked
   through yet.
+
+## 2026-12-09: MIT license, CI build, code signing policy
+
+- Added `LICENSE` (MIT, the user's choice) and `license = "MIT"` in
+  `rust/Cargo.toml` and `frontend/package.json`. The repo was public but had
+  no license, so it wasn't legally open source.
+- `.github/workflows/release-build.yml`: on a `v*` tag or by hand, GitHub's
+  Windows runner runs the tests and `build.ps1` (Inno Setup from
+  Chocolatey) and uploads `SharD.exe` and `SharD-Setup.exe` as an artifact.
+  Publishing stays manual.
+- README: License, Code signing policy (SignPath Foundation's required wording,
+  roles, marked as applied-for) and a privacy statement listing every host
+  SharD talks to.
+- Why: SmartScreen's "Unknown publisher" warning. SignPath Foundation signs
+  OSI-licensed projects for free; the certificate names "SignPath Foundation"
+  as publisher. Still to do: the user enables 2FA on GitHub and SignPath,
+  applies at signpath.org/apply, and once accepted the workflow gets the
+  SignPath signing step (their GitHub Action) with an approval per release.
