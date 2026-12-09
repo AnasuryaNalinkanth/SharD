@@ -1,0 +1,5 @@
+# Link the Microsoft C runtime into SharD.exe, so it never needs the
+# Visual C++ Redistributable (VCRUNTIME140.dll) on the user's PC. The
+# Universal CRT ships with Windows 10 and 11, so nothing else is required.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

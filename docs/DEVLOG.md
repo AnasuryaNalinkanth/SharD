@@ -1532,3 +1532,17 @@ SharD, organized.
 - 2026-12-08: the user tested 0.9.0 on their PC (installed copy, real
   Discord) after the PATH fix and confirmed the YouTube Music album import
   works.
+
+## 2026-12-09: no Visual C++ Redistributable needed
+
+- SharD.exe (0.9.0 and older) imported `VCRUNTIME140.dll` and
+  `VCRUNTIME140_1.dll`, so a PC without the Visual C++ Redistributable
+  couldn't start it. `rust/.cargo/config.toml` now links the C runtime
+  statically (`+crt-static`): the exe imports only Windows' own DLLs (the
+  Universal CRT is part of Windows 10 and 11). No redistributable to ship,
+  download or install; the exe grew from 13.8 to 14.0 MB.
+- Checked: import table of the release build, a headless start answering
+  HTTP 200, `cargo test` 136 passed (1 ignored).
+- With WebView2 already handled by the setup, SharD itself needs nothing
+  else installed. yt-dlp, FFmpeg and Deno stay optional (ROADMAP item 6
+  plans bundling them).
