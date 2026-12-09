@@ -178,11 +178,19 @@ choose **More info**, then **Run anyway**.
   `%LOCALAPPDATA%\Programs\SharD`, with no admin prompt (that is also why
   updates install without one).
 - Adds SharD to the Start menu, and to the desktop if you tick the box.
-- Installs the Microsoft Edge WebView2 Runtime if the PC lacks it (Windows 11
-  and up-to-date Windows 10 already have it).
-- Optionally downloads yt-dlp, FFmpeg and Deno for YouTube import (about
-  200 MB, from their own GitHub releases, SHA-256 checked). SharD can also
-  get them later, in Import.
+- **Select Components** lists what SharD needs and can use. Choose **Full**
+  (default), **SharD only**, or **Custom** to tick items one by one:
+  - **SharD** (always).
+  - **Microsoft Edge WebView2 Runtime** (always; the only requirement): the
+    label says whether this PC already has it (Windows 11 and up-to-date
+    Windows 10 do); setup installs it only if missing.
+  - **YouTube import tools**, each optional: yt-dlp (about 24 MB), FFmpeg
+    (about 150 MB) and Deno (about 45 MB), downloaded from their own GitHub
+    releases and SHA-256 checked. One already on the PC is skipped. SharD can
+    also get them later, in Import.
+- Needs Windows 10 (1809 or newer) or 11, 64-bit. No Visual C++
+  Redistributable, .NET, Python or Node: the C runtime is built into
+  SharD.exe.
 - Uninstall from **Settings > Apps > Installed apps > SharD**. Your data in
   `%LOCALAPPDATA%\SharD` is never touched by setup or the uninstaller, so a
   reinstall picks up where you left off.

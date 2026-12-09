@@ -6,8 +6,9 @@
 //!   SharD.exe --tray     start hidden (what "Start with Windows" runs)
 //!   SharD.exe --browser  open the app in the default browser instead
 //!   SharD.exe --headless server only (prints the URL)
-//!   SharD.exe --get-media-tools  fetch missing yt-dlp/FFmpeg/Deno, then exit
-//!                        (the setup wizard's optional step)
+//!   SharD.exe --get-media-tools [ytdlp,ffmpeg,deno]  fetch the missing ones
+//!                        (all three if no list), then exit; the setup wizard's
+//!                        optional components
 //!
 //! Installed by the setup wizard (installer/SharD.iss) to
 //! %LOCALAPPDATA%\Programs\SharD, or run as a bare portable SharD.exe.
@@ -57,7 +58,10 @@ fn main() {
         util::set_log_file(&data_dir().join("logs").join("shard.log"));
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("runtime");
         let tools = shard::media::ytdlp::Tools::new(&data_dir().join("tools"));
-        std::process::exit(if rt.block_on(tools.fetch_missing()).is_ok() { 0 } else { 1 });
+        // an optional list after the flag, e.g. "ytdlp,ffmpeg"; unknown keys are ignored
+        let list = args.iter().skip_while(|a| *a != "--get-media-tools").nth(1).filter(|a| !a.starts_with("--")).cloned();
+        let keys: Option<Vec<&str>> = list.as_deref().map(|l| l.split(',').map(str::trim).filter(|k| !k.is_empty()).collect());
+        std::process::exit(if rt.block_on(tools.fetch_missing(keys.as_deref())).is_ok() { 0 } else { 1 });
     }
     // every SharD process holds this while it runs, so setup can wait for it
     #[cfg(windows)]

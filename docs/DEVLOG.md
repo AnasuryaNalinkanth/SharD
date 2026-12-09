@@ -1546,3 +1546,18 @@ SharD, organized.
 - With WebView2 already handled by the setup, SharD itself needs nothing
   else installed. yt-dlp, FFmpeg and Deno stay optional (ROADMAP item 6
   plans bundling them).
+
+## 2026-12-09: requirements as setup components
+
+- The setup's tick box for media tools became a **Select Components** page
+  (Inno `[Types]`/`[Components]`): SharD (fixed), Microsoft Edge WebView2
+  Runtime (fixed; its label, `{code:WebView2Label}`, says "already on this
+  PC" or "will be installed"), and YouTube import tools with yt-dlp, FFmpeg
+  and Deno as separate ticks. Types: Full (default), SharD only, Custom.
+- `SharD.exe --get-media-tools ytdlp,ffmpeg` fetches only the listed tools
+  (no list = all three; ones already present, own copy or PATH, are
+  skipped). Setup passes the ticked ones and skips the step on `/UPDATE`.
+- Checked: setup compiles; with PATH cleared, `--get-media-tools ytdlp`
+  fetched only yt-dlp (23.6 MB, checksum verified) into a scratch data
+  folder; `cargo test` 136 passed. The wizard page itself not clicked
+  through yet.

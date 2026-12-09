@@ -405,10 +405,11 @@ impl Tools {
     /// wizard's optional "media tools" step runs this through
     /// `SharD.exe --get-media-tools`). A failed tool doesn't stop the others;
     /// the first error is returned.
-    pub async fn fetch_missing(&self) -> Result<()> {
+    /// `only` limits it to these tool keys (ytdlp, ffmpeg, deno); None = all.
+    pub async fn fetch_missing(&self, only: Option<&[&str]>) -> Result<()> {
         let mut first = None;
         for t in TOOLS {
-            if self.find(t).is_none() {
+            if only.is_none_or(|k| k.contains(&t.key)) && self.find(t).is_none() {
                 match self.fetch(t).await {
                     Ok(()) => crate::log_info!("Fetched {} into {}", t.label, self.dir.display()),
                     Err(e) => {

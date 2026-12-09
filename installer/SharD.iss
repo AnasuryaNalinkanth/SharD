@@ -5,10 +5,15 @@
 ;   the auto-updater can replace files there without one.
 ; - Start Menu entry always, desktop shortcut optional.
 ; - Registers an uninstaller in Settings > Apps (HKCU).
-; - Installs the Microsoft Edge WebView2 Runtime only if it is missing (the
-;   Microsoft bootstrapper bundled here, signature checked by build.ps1).
-; - Optionally fetches yt-dlp, FFmpeg and Deno for YouTube import through
-;   SharD itself (GitHub releases, SHA-256 checked, see media/ytdlp.rs).
+; - "Select Components" page lists what SharD needs and can use:
+;   - SharD itself (fixed). It needs no Visual C++ Redistributable: the C
+;     runtime is linked in (rust/.cargo/config.toml).
+;   - Microsoft Edge WebView2 Runtime (fixed, the only requirement): installed
+;     only if missing, from the Microsoft bootstrapper bundled here
+;     (signature checked by build.ps1); the label says which.
+;   - YouTube import tools, each one optional: yt-dlp, FFmpeg, Deno, fetched
+;     through SharD itself (GitHub releases, SHA-256 checked, media/ytdlp.rs).
+;   Types: Full (default, with the tools), SharD only, Custom.
 ; - Never touches the data folder (%LOCALAPPDATA%\SharD), not even on uninstall.
 ; - Waits for (or asks you to quit) a running SharD: every SharD process
 ;   holds the Local\SharD-running mutex.
@@ -64,9 +69,21 @@ ShowLanguageDialog=no
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
+[Types]
+Name: "full"; Description: "Full: SharD, what it needs, and the YouTube import tools"
+Name: "compact"; Description: "SharD only (the YouTube tools can be added later, in Import)"
+Name: "custom"; Description: "Custom"; Flags: iscustom
+
+[Components]
+Name: "main"; Description: "SharD"; Types: full compact custom; Flags: fixed
+Name: "webview2"; Description: "{code:WebView2Label}"; Types: full compact custom; Flags: fixed
+Name: "youtube"; Description: "YouTube import tools (downloaded from their own GitHub releases, SHA-256 checked)"; Types: full
+Name: "youtube\ytdlp"; Description: "yt-dlp: downloads the videos and songs (about 24 MB)"; Types: full; ExtraDiskSpaceRequired: 25165824
+Name: "youtube\ffmpeg"; Description: "FFmpeg: best video quality, MP3 and Opus, embedded tags (about 150 MB download)"; Types: full; ExtraDiskSpaceRequired: 262144000
+Name: "youtube\deno"; Description: "Deno: needed by newer yt-dlp for YouTube (about 45 MB download)"; Types: full; ExtraDiskSpaceRequired: 125829120
+
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-Name: "mediatools"; Description: "Download the YouTube import tools now: yt-dlp, FFmpeg and Deno, about 200 MB from their own GitHub releases, checked against GitHub's SHA-256 (SharD can also get them later, in Import)"; GroupDescription: "Optional:"; Flags: unchecked
 
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "SharD.exe"; Flags: ignoreversion
@@ -82,7 +99,7 @@ Name: "{autodesktop}\SharD"; Filename: "{app}\SharD.exe"; Tasks: desktopicon; Ch
 #ifdef WebView2Setup
 Filename: "{tmp}\MicrosoftEdgeWebview2Setup.exe"; Parameters: "/silent /install"; StatusMsg: "Installing the Microsoft Edge WebView2 Runtime..."; Check: NeedsWebView2; Flags: waituntilterminated
 #endif
-Filename: "{app}\SharD.exe"; Parameters: "--get-media-tools"; StatusMsg: "Downloading yt-dlp, FFmpeg and Deno from GitHub..."; Tasks: mediatools; Check: not IsUpdate; Flags: runhidden waituntilterminated
+Filename: "{app}\SharD.exe"; Parameters: "--get-media-tools {code:MediaTools}"; StatusMsg: "Downloading the YouTube import tools from GitHub..."; Check: WantsMediaTools and not IsUpdate; Flags: runhidden waituntilterminated
 Filename: "{app}\SharD.exe"; Description: "{cm:LaunchProgram,SharD}"; Flags: nowait postinstall skipifsilent
 ; an update started by SharD's own updater: bring SharD back
 Filename: "{app}\SharD.exe"; Check: IsUpdate and WizardSilent; Flags: nowait
@@ -112,6 +129,21 @@ begin
       Result := True;
 end;
 
+{ The tools ticked under YouTube import tools, as SharD's list (ytdlp,ffmpeg,deno). }
+function MediaTools(Param: String): String;
+begin
+  Result := '';
+  if WizardIsComponentSelected('youtube\ytdlp') then Result := Result + ',ytdlp';
+  if WizardIsComponentSelected('youtube\ffmpeg') then Result := Result + ',ffmpeg';
+  if WizardIsComponentSelected('youtube\deno') then Result := Result + ',deno';
+  if Result <> '' then Delete(Result, 1, 1);
+end;
+
+function WantsMediaTools: Boolean;
+begin
+  Result := MediaTools('') <> '';
+end;
+
 function HasWebView2(Root: Integer; Key: String): Boolean;
 var
   V: String;
@@ -124,6 +156,14 @@ begin
   Result := not (HasWebView2(HKLM32, 'SOFTWARE\' + WebView2Client) or
                  HasWebView2(HKLM64, 'SOFTWARE\' + WebView2Client) or
                  HasWebView2(HKCU, 'Software\' + WebView2Client));
+end;
+
+function WebView2Label(Param: String): String;
+begin
+  if NeedsWebView2 then
+    Result := 'Microsoft Edge WebView2 Runtime: required, not on this PC yet, will be installed'
+  else
+    Result := 'Microsoft Edge WebView2 Runtime: required, already on this PC';
 end;
 
 { Wait up to Seconds for every SharD process to exit. }
