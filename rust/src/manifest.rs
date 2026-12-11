@@ -2,9 +2,11 @@
 //! folder of manifest JSON files. The JSON is byte-for-byte the shape the
 //! Python build writes and reads (`Manifest.to_json`), field order included.
 //!
-//! Unlike the Python store, which parses every manifest file on every list,
-//! this one keeps parsed manifests (and their upload times) in memory. Only
-//! this process writes the folder, so the cache is updated on every save.
+//! Since 0.10.0 the store keeps them in a SQLite file index
+//! (`index_db.rs`); profiles that still have the JSON folder keep using it
+//! until they are moved over. Either way the store keeps parsed manifests (and
+//! their upload times) in memory. Only this process writes the index, so the
+//! cache is updated on every save.
 
 use std::collections::HashMap;
 use std::fs;
@@ -14,6 +16,7 @@ use std::sync::{Arc, RwLock};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
+use crate::index_db::IndexDb;
 use crate::util;
 
 pub const MANIFEST_VERSION: i64 = 1;
@@ -216,34 +219,96 @@ impl Manifest {
     }
 }
 
-/// One cached manifest with its upload time (the file's modification time).
+/// One cached manifest with its upload time (`created_at` in the database;
+/// the file's modification time in the old JSON folder).
 #[derive(Clone)]
 pub struct Stored {
     pub manifest: Arc<Manifest>,
     pub mtime: f64,
 }
 
+/// Where the manifests live: the SQLite file index, or (older profiles not
+/// yet moved over) one JSON file per manifest.
+enum Backend {
+    Db(IndexDb),
+    Json,
+}
+
 pub struct ManifestStore {
+    /// The `manifests` folder (JSON backend), or where it used to be. Its
+    /// parent is the user's data folder.
     pub root: PathBuf,
+    backend: Backend,
     cache: RwLock<Option<HashMap<String, Stored>>>,
 }
 
+/// The database that belongs to a manifests folder: `index.db` next to
+/// `manifests`, or `<name>.index.db` for any other folder name (tests keep
+/// several stores side by side).
+pub fn db_path_for(root: &Path) -> PathBuf {
+    let name = root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let file = if name == "manifests" || name.is_empty() { "index.db".to_string() } else { format!("{name}.index.db") };
+    root.parent().unwrap_or(root).join(file)
+}
+
+/// How many `<id>.json` manifest files a folder holds.
+pub fn json_manifest_count(root: &Path) -> usize {
+    match fs::read_dir(root) {
+        Ok(rd) => rd
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().strip_suffix(".json").is_some_and(util::is_id))
+            .count(),
+        Err(_) => 0,
+    }
+}
+
 impl ManifestStore {
+    /// Open the store for a `manifests` folder. Uses the SQLite index; JSON
+    /// manifests still in the folder are moved into it first (see
+    /// `migrate_json`). If that fails the profile keeps using JSON for this
+    /// run and the move is tried again next start.
     pub fn open(root: &Path) -> Result<ManifestStore> {
-        fs::create_dir_all(root)?;
-        let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-        let root = strip_verbatim(root);
-        Ok(ManifestStore { root, cache: RwLock::new(None) })
+        let parent = root.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        fs::create_dir_all(parent)?;
+        let parent = strip_verbatim(parent.canonicalize().unwrap_or_else(|_| parent.to_path_buf()));
+        let root = match root.file_name() {
+            Some(n) => parent.join(n),
+            None => parent,
+        };
+        let backend = open_backend(&root)?;
+        Ok(ManifestStore { root, backend, cache: RwLock::new(None) })
     }
 
-    pub fn path(&self, file_id: &str) -> Result<PathBuf> {
+    /// True when this store reads and writes the SQLite index.
+    pub fn uses_db(&self) -> bool {
+        matches!(self.backend, Backend::Db(_))
+    }
+
+    pub fn db(&self) -> Option<&IndexDb> {
+        match &self.backend {
+            Backend::Db(db) => Some(db),
+            Backend::Json => None,
+        }
+    }
+
+    fn check_id(file_id: &str) -> Result<()> {
         if !util::is_id(file_id) {
             return Err(Error::Invalid(format!("Invalid file id: {file_id:?}")));
         }
+        Ok(())
+    }
+
+    /// The JSON file for a manifest (JSON backend only; the id is checked).
+    pub fn path(&self, file_id: &str) -> Result<PathBuf> {
+        Self::check_id(file_id)?;
         Ok(self.root.join(format!("{file_id}.json")))
     }
 
     fn read_one(&self, file_id: &str) -> Result<Stored> {
+        if let Backend::Db(db) = &self.backend {
+            Self::check_id(file_id)?;
+            return db.get(file_id)?.ok_or_else(|| Error::UnknownFile(file_id.into()));
+        }
         let path = self.path(file_id)?;
         let text = match fs::read_to_string(&path) {
             Ok(t) => t,
@@ -259,33 +324,46 @@ impl ManifestStore {
         if self.cache.read().unwrap().is_some() {
             return;
         }
-        let mut map = HashMap::new();
-        if let Ok(rd) = fs::read_dir(&self.root) {
-            for e in rd.flatten() {
-                let name = e.file_name().to_string_lossy().to_string();
-                if let Some(id) = name.strip_suffix(".json") {
-                    if util::is_id(id) {
-                        match self.read_one(id) {
-                            Ok(s) => {
-                                map.insert(id.to_string(), s);
-                            }
-                            Err(err) => crate::log_warn!("Skipping unreadable manifest {id}: {err}"),
-                        }
-                    }
-                }
-            }
-        }
+        let map = match &self.backend {
+            Backend::Db(db) => db.load_all().unwrap_or_else(|e| {
+                crate::log_warn!("Could not read the file index: {e}");
+                HashMap::new()
+            }),
+            Backend::Json => read_json_folder(&self.root).into_iter().collect(),
+        };
         let mut w = self.cache.write().unwrap();
         if w.is_none() {
             *w = Some(map);
         }
     }
 
+    /// Write a manifest. Its upload time becomes now (as rewriting a JSON
+    /// file did); use `save_keep_time` to keep the old one.
     pub fn save(&self, file_id: &str, manifest: &Manifest) -> Result<()> {
+        self.save_at(file_id, manifest, None)
+    }
+
+    fn save_at(&self, file_id: &str, manifest: &Manifest, ts: Option<f64>) -> Result<()> {
         manifest.validate()?;
-        let path = self.path(file_id)?;
-        util::atomic_write(&path, manifest.to_json().as_bytes(), true)?;
-        let mtime = util::mtime_secs(&path).unwrap_or_else(|_| util::now());
+        Self::check_id(file_id)?;
+        let mtime = match &self.backend {
+            Backend::Db(db) => {
+                let t = ts.unwrap_or_else(util::now);
+                db.put(file_id, manifest, t)?;
+                t
+            }
+            Backend::Json => {
+                let path = self.path(file_id)?;
+                util::atomic_write(&path, manifest.to_json().as_bytes(), true)?;
+                match ts {
+                    Some(t) => {
+                        util::set_mtime(&path, t)?;
+                        t
+                    }
+                    None => util::mtime_secs(&path).unwrap_or_else(|_| util::now()),
+                }
+            }
+        };
         self.remember(file_id, manifest.clone(), mtime);
         Ok(())
     }
@@ -293,12 +371,49 @@ impl ManifestStore {
     /// Rewrite a manifest but keep its upload time.
     pub fn save_keep_time(&self, file_id: &str, manifest: &Manifest) -> Result<()> {
         let mtime = self.get(file_id)?.mtime;
-        self.save(file_id, manifest)?;
-        self.set_mtime(file_id, mtime)
+        self.save_at(file_id, manifest, Some(mtime))
+    }
+
+    /// Write many manifests with their upload times (0 = now). With the
+    /// SQLite index this is one transaction: all of them land, or none.
+    pub fn save_many(&self, items: &[(String, Manifest, f64)]) -> Result<()> {
+        for (id, m, _) in items {
+            Self::check_id(id)?;
+            m.validate()?;
+        }
+        let now = util::now();
+        let when = |t: f64| if t != 0.0 { t } else { now };
+        match &self.backend {
+            Backend::Db(db) => {
+                db.transaction(|tx| {
+                    for (id, m, t) in items {
+                        crate::index_db::put(tx, id, m, when(*t))?;
+                    }
+                    Ok(())
+                })?;
+                for (id, m, t) in items {
+                    self.remember(id, m.clone(), when(*t));
+                }
+            }
+            Backend::Json => {
+                for (id, m, t) in items {
+                    self.save_at(id, m, (*t != 0.0).then_some(*t))?;
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn set_mtime(&self, file_id: &str, ts: f64) -> Result<()> {
-        util::set_mtime(&self.path(file_id)?, ts)?;
+        match &self.backend {
+            Backend::Db(db) => {
+                Self::check_id(file_id)?;
+                if !db.set_created(file_id, ts)? {
+                    return Err(Error::UnknownFile(file_id.into()));
+                }
+            }
+            Backend::Json => util::set_mtime(&self.path(file_id)?, ts)?,
+        }
         if let Some(map) = self.cache.write().unwrap().as_mut() {
             if let Some(s) = map.get_mut(file_id) {
                 s.mtime = ts;
@@ -314,7 +429,7 @@ impl ManifestStore {
     }
 
     pub fn get(&self, file_id: &str) -> Result<Stored> {
-        self.path(file_id)?;
+        Self::check_id(file_id)?;
         self.ensure_loaded();
         if let Some(s) = self.cache.read().unwrap().as_ref().and_then(|m| m.get(file_id).cloned()) {
             return Ok(s);
@@ -339,11 +454,14 @@ impl ManifestStore {
     }
 
     pub fn delete(&self, file_id: &str) -> Result<()> {
-        let path = self.path(file_id)?;
-        match fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.into()),
+        Self::check_id(file_id)?;
+        match &self.backend {
+            Backend::Db(db) => db.delete(file_id)?,
+            Backend::Json => match fs::remove_file(self.path(file_id)?) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            },
         }
         if let Some(map) = self.cache.write().unwrap().as_mut() {
             map.remove(file_id);
@@ -377,6 +495,8 @@ impl ManifestStore {
         *self.cache.write().unwrap() = None;
     }
 
+    /// Leftover `*.json.tmp` files from an interrupted JSON write (the
+    /// database itself needs no such clean-up).
     pub fn remove_stale_temp_files(&self) -> usize {
         let mut n = 0;
         if let Ok(rd) = fs::read_dir(&self.root) {
@@ -388,6 +508,154 @@ impl ManifestStore {
         }
         n
     }
+}
+
+/// Where the JSON folder goes once its manifests are in the database:
+/// `manifests.pre-sqlite-0.10.0` (renamed, never deleted).
+pub const MIGRATED_SUFFIX: &str = ".pre-sqlite-0.10.0";
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: make the read-back check fail, as a migration bug would.
+    pub static FAIL_READBACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn open_backend(root: &Path) -> Result<Backend> {
+    let db_path = db_path_for(root);
+    let json = json_manifest_count(root);
+    if json == 0 {
+        return Ok(Backend::Db(IndexDb::open(&db_path)?));
+    }
+    let db_existed = db_path.exists();
+    let db = match IndexDb::open(&db_path) {
+        Ok(db) => db,
+        Err(e) => {
+            crate::log_warn!("Could not open the file index, using the JSON manifests for now: {e}");
+            return Ok(Backend::Json);
+        }
+    };
+    match migrate_json(&db, root) {
+        Ok(r) => {
+            crate::log_info!(
+                "Moved {} file manifests into the file index ({} already there, {} unreadable kept in {})",
+                r.added,
+                r.already,
+                r.unreadable,
+                r.kept_in.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "manifests".into())
+            );
+            Ok(Backend::Db(db))
+        }
+        Err(e) => {
+            crate::log_warn!("Moving the file manifests into the file index failed, nothing was changed: {e}");
+            if db.file_count().unwrap_or(0) > 0 {
+                // the index already holds files: keep it, leave the JSON folder for the next try
+                return Ok(Backend::Db(db));
+            }
+            drop(db);
+            if !db_existed {
+                for ext in ["", "-wal", "-shm"] {
+                    let _ = fs::remove_file(format!("{}{ext}", db_path.display()));
+                }
+            }
+            Ok(Backend::Json)
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct MigrationReport {
+    pub added: usize,
+    pub already: usize,
+    pub unreadable: usize,
+    /// where the JSON folder was moved (None: the rename failed and is retried next start)
+    pub kept_in: Option<PathBuf>,
+}
+
+/// Move every JSON manifest in `root` into the database: one transaction,
+/// read back and compared field by field before it commits (any difference
+/// rolls it all back). Upload times come from the files' modification
+/// times. Files already in the database are left as they are (a crash after
+/// the commit but before the rename, or files saved by an older SharD after
+/// a downgrade). Then the folder is renamed to `<name>.pre-sqlite-0.10.0`,
+/// unreadable files included, so nothing is ever deleted.
+pub fn migrate_json(db: &IndexDb, root: &Path) -> Result<MigrationReport> {
+    let total = json_manifest_count(root);
+    let parsed = read_json_folder(root);
+    let mut report = MigrationReport { unreadable: total.saturating_sub(parsed.len()), ..Default::default() };
+    db.transaction(|tx| {
+        let mut added = Vec::new();
+        for (id, s) in &parsed {
+            if crate::index_db::get(tx, id).ok().flatten().is_some() {
+                report.already += 1;
+                continue;
+            }
+            crate::index_db::put(tx, id, &s.manifest, s.mtime)?;
+            added.push((id, s));
+        }
+        for (id, s) in &added {
+            let back = crate::index_db::get(tx, id)?.ok_or_else(|| Error::Manifest(format!("{id} missing after insert")))?;
+            #[cfg(test)]
+            if FAIL_READBACK.with(|f| f.get()) {
+                return Err(Error::Manifest(format!("{id} read back differently (test)")));
+            }
+            if *back.manifest != *s.manifest || back.mtime.to_bits() != s.mtime.to_bits() {
+                return Err(Error::Manifest(format!("{id} read back differently from its JSON file")));
+            }
+        }
+        let n: i64 = tx.query_row("SELECT count(*) FROM files", [], |r| r.get(0))?;
+        if (n as usize) < parsed.len() {
+            return Err(Error::Manifest(format!("index holds {n} files, expected at least {}", parsed.len())));
+        }
+        let prev: usize = crate::index_db::meta_get(tx, "migrated_count")?.and_then(|v| v.parse().ok()).unwrap_or(0);
+        crate::index_db::meta_set(tx, "migrated_from_json_at", &util::now().to_string())?;
+        crate::index_db::meta_set(tx, "migrated_count", &(prev + added.len()).to_string())?;
+        crate::index_db::meta_set(tx, "migrated_unreadable", &report.unreadable.to_string())?;
+        report.added = added.len();
+        Ok(())
+    })?;
+    report.kept_in = move_aside(root);
+    Ok(report)
+}
+
+/// Rename the JSON folder out of the way (`manifests.pre-sqlite-0.10.0`,
+/// then `-2`, `-3`... if that name is taken).
+fn move_aside(root: &Path) -> Option<PathBuf> {
+    let name = root.file_name()?.to_string_lossy().to_string();
+    let parent = root.parent()?;
+    for i in 1..1000 {
+        let dest = parent.join(if i == 1 { format!("{name}{MIGRATED_SUFFIX}") } else { format!("{name}{MIGRATED_SUFFIX}-{i}") });
+        if dest.exists() {
+            continue;
+        }
+        return match fs::rename(root, &dest) {
+            Ok(()) => Some(dest),
+            Err(e) => {
+                crate::log_warn!("Could not rename {} (will retry next start): {e}", root.display());
+                None
+            }
+        };
+    }
+    None
+}
+
+/// Every readable `<id>.json` manifest in a folder, with the file's
+/// modification time as its upload time. Unreadable ones are logged and left
+/// out (and left on disk).
+pub fn read_json_folder(root: &Path) -> Vec<(String, Stored)> {
+    let mut out = Vec::new();
+    let Ok(rd) = fs::read_dir(root) else { return out };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        let Some(id) = name.strip_suffix(".json").filter(|id| util::is_id(id)) else { continue };
+        let path = e.path();
+        let parsed = fs::read_to_string(&path).map_err(Error::from).and_then(|t| Manifest::from_json(&t));
+        match parsed {
+            Ok(m) => out.push((id.to_string(), Stored { manifest: Arc::new(m), mtime: util::mtime_secs(&path).unwrap_or(0.0) })),
+            Err(err) => crate::log_warn!("Skipping unreadable manifest {id}: {err}"),
+        }
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
 }
 
 /// `\\?\C:\...` from canonicalize() confuses some Windows APIs and
@@ -451,17 +719,136 @@ mod tests {
     #[test]
     fn store_keeps_upload_time() {
         let dir = tempfile::tempdir().unwrap();
-        let s = ManifestStore::open(dir.path()).unwrap();
+        let root = dir.path().join("manifests");
+        let s = ManifestStore::open(&root).unwrap();
+        assert!(s.uses_db() && dir.path().join("index.db").is_file() && !root.exists());
         let id = util::new_id();
         s.save(&id, &sample()).unwrap();
         s.set_mtime(&id, 1_000_000.0).unwrap();
         let mut m = (*s.load(&id).unwrap()).clone();
         m.original_filename = "b.txt".into();
         s.save_keep_time(&id, &m).unwrap();
-        let fresh = ManifestStore::open(dir.path()).unwrap();
+        let fresh = ManifestStore::open(&root).unwrap();
         assert_eq!(fresh.load(&id).unwrap().original_filename, "b.txt");
         assert!((fresh.mtime(&id).unwrap() - 1_000_000.0).abs() < 1.0);
         assert!(matches!(fresh.load(&util::new_id()), Err(Error::UnknownFile(_))));
         assert!(fresh.path("../x").is_err());
+    }
+
+    #[test]
+    fn json_folder_keeps_working_and_save_many() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("manifests");
+        fs::create_dir_all(&root).unwrap();
+        let id = util::new_id();
+        fs::write(root.join(format!("{id}.json")), sample().to_json()).unwrap();
+        FAIL_READBACK.with(|f| f.set(true)); // stay on JSON
+        let s = ManifestStore::open(&root).unwrap();
+        assert!(!s.uses_db());
+        assert_eq!(s.ids(), vec![id.clone()]);
+        let (a, b) = (util::new_id(), util::new_id());
+        s.save_many(&[(a.clone(), sample(), 5_000_000.0), (b.clone(), sample(), 0.0)]).unwrap();
+        let again = ManifestStore::open(&root).unwrap();
+        FAIL_READBACK.with(|f| f.set(false));
+        assert!(!again.uses_db());
+        assert_eq!(again.ids().len(), 3);
+        assert!((again.mtime(&a).unwrap() - 5_000_000.0).abs() < 1.0);
+        assert!(again.mtime(&b).unwrap() > 1_700_000_000.0);
+    }
+
+    #[test]
+    fn save_many_is_all_or_nothing_in_the_db() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = ManifestStore::open(&dir.path().join("manifests")).unwrap();
+        let mut bad = sample();
+        bad.chunks.pop();
+        assert!(s.save_many(&[(util::new_id(), sample(), 0.0), (util::new_id(), bad, 0.0)]).is_err());
+        assert!(s.ids().is_empty());
+        assert!(s.set_mtime(&util::new_id(), 1.0).is_err());
+    }
+
+    fn json_profile(n: usize) -> (tempfile::TempDir, PathBuf, Vec<String>) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("manifests");
+        fs::create_dir_all(&root).unwrap();
+        let mut ids = vec![];
+        for i in 0..n {
+            let id = util::new_id();
+            let mut m = sample();
+            m.original_filename = format!("f{i}.txt");
+            m.media = Some(MediaTags { title: format!("t{i}"), duration: 1.5, ..Default::default() });
+            let p = root.join(format!("{id}.json"));
+            fs::write(&p, m.to_json()).unwrap();
+            util::set_mtime(&p, 1_600_000_000.0 + i as f64).unwrap();
+            ids.push(id);
+        }
+        ids.sort();
+        (dir, root, ids)
+    }
+
+    #[test]
+    fn migrates_json_once_and_keeps_the_folder() {
+        let (dir, root, ids) = json_profile(5);
+        fs::write(root.join(format!("{}.json", util::new_id())), b"{broken").unwrap();
+        let before: Vec<(String, Stored)> = read_json_folder(&root);
+        let s = ManifestStore::open(&root).unwrap();
+        assert!(s.uses_db());
+        assert_eq!(s.ids(), ids);
+        for (id, old) in &before {
+            let new = s.get(id).unwrap();
+            assert_eq!(*new.manifest, *old.manifest);
+            assert!((new.mtime - old.mtime).abs() < 1e-6, "upload time kept");
+        }
+        assert!(!root.exists());
+        let kept = dir.path().join(format!("manifests{MIGRATED_SUFFIX}"));
+        assert_eq!(fs::read_dir(&kept).unwrap().count(), 6, "every file kept, the unreadable one too");
+        let db = s.db().unwrap();
+        assert_eq!(db.meta("migrated_count").unwrap().as_deref(), Some("5"));
+        assert_eq!(db.meta("migrated_unreadable").unwrap().as_deref(), Some("1"));
+        drop(s);
+        // next start: nothing to move, same files
+        let again = ManifestStore::open(&root).unwrap();
+        assert_eq!(again.ids(), ids);
+    }
+
+    #[test]
+    fn a_failed_check_rolls_back_and_keeps_json() {
+        let (dir, root, ids) = json_profile(3);
+        FAIL_READBACK.with(|f| f.set(true));
+        let s = ManifestStore::open(&root).unwrap();
+        FAIL_READBACK.with(|f| f.set(false));
+        assert!(!s.uses_db());
+        assert_eq!(s.ids(), ids);
+        assert!(!dir.path().join("index.db").exists(), "the empty index is removed");
+        assert!(!dir.path().join(format!("manifests{MIGRATED_SUFFIX}")).exists());
+        drop(s);
+        // the next start tries again and succeeds
+        let s = ManifestStore::open(&root).unwrap();
+        assert!(s.uses_db());
+        assert_eq!(s.ids(), ids);
+    }
+
+    #[test]
+    fn crash_before_the_rename_is_finished_next_start() {
+        let (dir, root, ids) = json_profile(3);
+        let saved: Vec<(String, Vec<u8>)> = ids.iter().map(|id| (id.clone(), fs::read(root.join(format!("{id}.json"))).unwrap())).collect();
+        let s = ManifestStore::open(&root).unwrap();
+        // a file saved after the move, to check the leftover copy doesn't overwrite it
+        let mut newer = (*s.load(&ids[0]).unwrap()).clone();
+        newer.starred = true;
+        s.save_keep_time(&ids[0], &newer).unwrap();
+        drop(s);
+        // as if the commit landed but the rename never happened
+        fs::create_dir_all(&root).unwrap();
+        for (id, b) in &saved {
+            fs::write(root.join(format!("{id}.json")), b).unwrap();
+        }
+        let s = ManifestStore::open(&root).unwrap();
+        assert!(s.uses_db());
+        assert_eq!(s.ids(), ids);
+        assert!(s.load(&ids[0]).unwrap().starred, "the index copy wins");
+        assert!(!root.exists());
+        assert!(dir.path().join(format!("manifests{MIGRATED_SUFFIX}-2")).is_dir());
+        assert_eq!(s.db().unwrap().meta("migrated_count").unwrap().as_deref(), Some("3"));
     }
 }

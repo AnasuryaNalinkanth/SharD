@@ -9,7 +9,8 @@ Everything is in `%LOCALAPPDATA%\SharD` (outside OneDrive):
 | `app.json` | The Discord Application ID used for sign-in (public, not a secret) |
 | `session.json` | Which Discord user is signed in (user ID only) |
 | `users\<discord id>\profile.json` | Your Discord name, ID and avatar hash |
-| `users\<discord id>\manifests\` | The file list: how to rebuild each file from its pieces |
+| `users\<discord id>\index.db` (+ `index.db-wal`, `index.db-shm`) | The file list (since 0.10.0): how to rebuild each file from its pieces, in a SQLite database. Keep the three files together; don't put this folder in OneDrive or another sync tool |
+| `users\<discord id>\manifests.pre-sqlite-0.10.0\` | The old JSON file list (0.9.0 and older), kept untouched after 0.10.0 moved it into `index.db` |
 | `users\<discord id>\folders.json` | Your folders (each file's manifest says which folder it is in and whether it is in the trash) |
 | `users\<discord id>\keys\` | Encryption master keys. **Losing these loses your files** unless you saved the recovery key |
 | `users\<discord id>\storage\`, `thumbnails\` | Local pieces and thumbnails |
@@ -18,6 +19,26 @@ Everything is in `%LOCALAPPDATA%\SharD` (outside OneDrive):
 | `logs\shard.log` | Log |
 
 No Discord account token, password or OAuth access token is stored anywhere.
+
+## The file list (index.db)
+
+0.10.0 moves the file list from one JSON file per file (`manifests\`) into
+`index.db` the first time it opens a profile. It checks every entry it wrote
+against the JSON before it commits; if anything differs, nothing changes and
+SharD keeps using the JSON for that run (see `logs\shard.log`). After a
+successful move the old folder is renamed to `manifests.pre-sqlite-0.10.0`,
+never deleted.
+
+- **`index.db` lost or damaged:** with SharD closed, delete `index.db`,
+  `index.db-wal` and `index.db-shm`, then either rename
+  `manifests.pre-sqlite-0.10.0` back to `manifests` (SharD moves it in again
+  on start; files added since 0.10.0 then come back from `#shard-index`), or
+  restore the list from `#shard-index` as in "New PC, or the PC was wiped" below.
+- **Going back to 0.9.0 or older:** the old build doesn't read `index.db` and
+  shows an empty library. Rename `manifests.pre-sqlite-0.10.0` back to
+  `manifests` first (files added since 0.10.0 can be restored from
+  `#shard-index`, whose format did not change). Opening 0.10.0 again later
+  merges any JSON files back in; entries already in `index.db` are kept.
 
 ## Can't sign in
 
@@ -68,7 +89,8 @@ What happens:
    opens nothing**: it can't read the new backup or the new file keys.
 
 It is crash-safe. The new file keys are written to a temporary file and
-checked before any manifest changes; manifests are then swapped one at a time,
+checked before any manifest changes; manifests are then swapped one at a time
+(rows in `index.db` since 0.10.0),
 and both keys stay on the PC until the new backup is confirmed uploaded. If
 SharD closes or crashes part way, it continues where it stopped the next time
 it opens (Security shows the progress). If Discord can't be reached during
