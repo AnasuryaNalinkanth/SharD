@@ -263,9 +263,10 @@ pub fn json_manifest_count(root: &Path) -> usize {
 }
 
 impl ManifestStore {
-    /// Open the store for a `manifests` folder. New profiles get the SQLite
-    /// index; a profile whose folder still holds JSON manifests keeps using
-    /// them.
+    /// Open the store for a `manifests` folder. Uses the SQLite index; JSON
+    /// manifests still in the folder are moved into it first (see
+    /// `migrate_json`). If that fails the profile keeps using JSON for this
+    /// run and the move is tried again next start.
     pub fn open(root: &Path) -> Result<ManifestStore> {
         let parent = root.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
         fs::create_dir_all(parent)?;
@@ -274,12 +275,7 @@ impl ManifestStore {
             Some(n) => parent.join(n),
             None => parent,
         };
-        let backend = if json_manifest_count(&root) > 0 {
-            fs::create_dir_all(&root)?;
-            Backend::Json
-        } else {
-            Backend::Db(IndexDb::open(&db_path_for(&root))?)
-        };
+        let backend = open_backend(&root)?;
         Ok(ManifestStore { root, backend, cache: RwLock::new(None) })
     }
 
@@ -514,6 +510,134 @@ impl ManifestStore {
     }
 }
 
+/// Where the JSON folder goes once its manifests are in the database:
+/// `manifests.pre-sqlite-0.10.0` (renamed, never deleted).
+pub const MIGRATED_SUFFIX: &str = ".pre-sqlite-0.10.0";
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: make the read-back check fail, as a migration bug would.
+    pub static FAIL_READBACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn open_backend(root: &Path) -> Result<Backend> {
+    let db_path = db_path_for(root);
+    let json = json_manifest_count(root);
+    if json == 0 {
+        return Ok(Backend::Db(IndexDb::open(&db_path)?));
+    }
+    let db_existed = db_path.exists();
+    let db = match IndexDb::open(&db_path) {
+        Ok(db) => db,
+        Err(e) => {
+            crate::log_warn!("Could not open the file index, using the JSON manifests for now: {e}");
+            return Ok(Backend::Json);
+        }
+    };
+    match migrate_json(&db, root) {
+        Ok(r) => {
+            crate::log_info!(
+                "Moved {} file manifests into the file index ({} already there, {} unreadable kept in {})",
+                r.added,
+                r.already,
+                r.unreadable,
+                r.kept_in.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "manifests".into())
+            );
+            Ok(Backend::Db(db))
+        }
+        Err(e) => {
+            crate::log_warn!("Moving the file manifests into the file index failed, nothing was changed: {e}");
+            if db.file_count().unwrap_or(0) > 0 {
+                // the index already holds files: keep it, leave the JSON folder for the next try
+                return Ok(Backend::Db(db));
+            }
+            drop(db);
+            if !db_existed {
+                for ext in ["", "-wal", "-shm"] {
+                    let _ = fs::remove_file(format!("{}{ext}", db_path.display()));
+                }
+            }
+            Ok(Backend::Json)
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct MigrationReport {
+    pub added: usize,
+    pub already: usize,
+    pub unreadable: usize,
+    /// where the JSON folder was moved (None: the rename failed and is retried next start)
+    pub kept_in: Option<PathBuf>,
+}
+
+/// Move every JSON manifest in `root` into the database: one transaction,
+/// read back and compared field by field before it commits (any difference
+/// rolls it all back). Upload times come from the files' modification
+/// times. Files already in the database are left as they are (a crash after
+/// the commit but before the rename, or files saved by an older SharD after
+/// a downgrade). Then the folder is renamed to `<name>.pre-sqlite-0.10.0`,
+/// unreadable files included, so nothing is ever deleted.
+pub fn migrate_json(db: &IndexDb, root: &Path) -> Result<MigrationReport> {
+    let total = json_manifest_count(root);
+    let parsed = read_json_folder(root);
+    let mut report = MigrationReport { unreadable: total.saturating_sub(parsed.len()), ..Default::default() };
+    db.transaction(|tx| {
+        let mut added = Vec::new();
+        for (id, s) in &parsed {
+            if crate::index_db::get(tx, id).ok().flatten().is_some() {
+                report.already += 1;
+                continue;
+            }
+            crate::index_db::put(tx, id, &s.manifest, s.mtime)?;
+            added.push((id, s));
+        }
+        for (id, s) in &added {
+            let back = crate::index_db::get(tx, id)?.ok_or_else(|| Error::Manifest(format!("{id} missing after insert")))?;
+            #[cfg(test)]
+            if FAIL_READBACK.with(|f| f.get()) {
+                return Err(Error::Manifest(format!("{id} read back differently (test)")));
+            }
+            if *back.manifest != *s.manifest || back.mtime.to_bits() != s.mtime.to_bits() {
+                return Err(Error::Manifest(format!("{id} read back differently from its JSON file")));
+            }
+        }
+        let n: i64 = tx.query_row("SELECT count(*) FROM files", [], |r| r.get(0))?;
+        if (n as usize) < parsed.len() {
+            return Err(Error::Manifest(format!("index holds {n} files, expected at least {}", parsed.len())));
+        }
+        let prev: usize = crate::index_db::meta_get(tx, "migrated_count")?.and_then(|v| v.parse().ok()).unwrap_or(0);
+        crate::index_db::meta_set(tx, "migrated_from_json_at", &util::now().to_string())?;
+        crate::index_db::meta_set(tx, "migrated_count", &(prev + added.len()).to_string())?;
+        crate::index_db::meta_set(tx, "migrated_unreadable", &report.unreadable.to_string())?;
+        report.added = added.len();
+        Ok(())
+    })?;
+    report.kept_in = move_aside(root);
+    Ok(report)
+}
+
+/// Rename the JSON folder out of the way (`manifests.pre-sqlite-0.10.0`,
+/// then `-2`, `-3`... if that name is taken).
+fn move_aside(root: &Path) -> Option<PathBuf> {
+    let name = root.file_name()?.to_string_lossy().to_string();
+    let parent = root.parent()?;
+    for i in 1..1000 {
+        let dest = parent.join(if i == 1 { format!("{name}{MIGRATED_SUFFIX}") } else { format!("{name}{MIGRATED_SUFFIX}-{i}") });
+        if dest.exists() {
+            continue;
+        }
+        return match fs::rename(root, &dest) {
+            Ok(()) => Some(dest),
+            Err(e) => {
+                crate::log_warn!("Could not rename {} (will retry next start): {e}", root.display());
+                None
+            }
+        };
+    }
+    None
+}
+
 /// Every readable `<id>.json` manifest in a folder, with the file's
 /// modification time as its upload time. Unreadable ones are logged and left
 /// out (and left on disk).
@@ -618,12 +742,15 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let id = util::new_id();
         fs::write(root.join(format!("{id}.json")), sample().to_json()).unwrap();
+        FAIL_READBACK.with(|f| f.set(true)); // stay on JSON
         let s = ManifestStore::open(&root).unwrap();
         assert!(!s.uses_db());
         assert_eq!(s.ids(), vec![id.clone()]);
         let (a, b) = (util::new_id(), util::new_id());
         s.save_many(&[(a.clone(), sample(), 5_000_000.0), (b.clone(), sample(), 0.0)]).unwrap();
         let again = ManifestStore::open(&root).unwrap();
+        FAIL_READBACK.with(|f| f.set(false));
+        assert!(!again.uses_db());
         assert_eq!(again.ids().len(), 3);
         assert!((again.mtime(&a).unwrap() - 5_000_000.0).abs() < 1.0);
         assert!(again.mtime(&b).unwrap() > 1_700_000_000.0);
@@ -638,5 +765,90 @@ mod tests {
         assert!(s.save_many(&[(util::new_id(), sample(), 0.0), (util::new_id(), bad, 0.0)]).is_err());
         assert!(s.ids().is_empty());
         assert!(s.set_mtime(&util::new_id(), 1.0).is_err());
+    }
+
+    fn json_profile(n: usize) -> (tempfile::TempDir, PathBuf, Vec<String>) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("manifests");
+        fs::create_dir_all(&root).unwrap();
+        let mut ids = vec![];
+        for i in 0..n {
+            let id = util::new_id();
+            let mut m = sample();
+            m.original_filename = format!("f{i}.txt");
+            m.media = Some(MediaTags { title: format!("t{i}"), duration: 1.5, ..Default::default() });
+            let p = root.join(format!("{id}.json"));
+            fs::write(&p, m.to_json()).unwrap();
+            util::set_mtime(&p, 1_600_000_000.0 + i as f64).unwrap();
+            ids.push(id);
+        }
+        ids.sort();
+        (dir, root, ids)
+    }
+
+    #[test]
+    fn migrates_json_once_and_keeps_the_folder() {
+        let (dir, root, ids) = json_profile(5);
+        fs::write(root.join(format!("{}.json", util::new_id())), b"{broken").unwrap();
+        let before: Vec<(String, Stored)> = read_json_folder(&root);
+        let s = ManifestStore::open(&root).unwrap();
+        assert!(s.uses_db());
+        assert_eq!(s.ids(), ids);
+        for (id, old) in &before {
+            let new = s.get(id).unwrap();
+            assert_eq!(*new.manifest, *old.manifest);
+            assert!((new.mtime - old.mtime).abs() < 1e-6, "upload time kept");
+        }
+        assert!(!root.exists());
+        let kept = dir.path().join(format!("manifests{MIGRATED_SUFFIX}"));
+        assert_eq!(fs::read_dir(&kept).unwrap().count(), 6, "every file kept, the unreadable one too");
+        let db = s.db().unwrap();
+        assert_eq!(db.meta("migrated_count").unwrap().as_deref(), Some("5"));
+        assert_eq!(db.meta("migrated_unreadable").unwrap().as_deref(), Some("1"));
+        drop(s);
+        // next start: nothing to move, same files
+        let again = ManifestStore::open(&root).unwrap();
+        assert_eq!(again.ids(), ids);
+    }
+
+    #[test]
+    fn a_failed_check_rolls_back_and_keeps_json() {
+        let (dir, root, ids) = json_profile(3);
+        FAIL_READBACK.with(|f| f.set(true));
+        let s = ManifestStore::open(&root).unwrap();
+        FAIL_READBACK.with(|f| f.set(false));
+        assert!(!s.uses_db());
+        assert_eq!(s.ids(), ids);
+        assert!(!dir.path().join("index.db").exists(), "the empty index is removed");
+        assert!(!dir.path().join(format!("manifests{MIGRATED_SUFFIX}")).exists());
+        drop(s);
+        // the next start tries again and succeeds
+        let s = ManifestStore::open(&root).unwrap();
+        assert!(s.uses_db());
+        assert_eq!(s.ids(), ids);
+    }
+
+    #[test]
+    fn crash_before_the_rename_is_finished_next_start() {
+        let (dir, root, ids) = json_profile(3);
+        let saved: Vec<(String, Vec<u8>)> = ids.iter().map(|id| (id.clone(), fs::read(root.join(format!("{id}.json"))).unwrap())).collect();
+        let s = ManifestStore::open(&root).unwrap();
+        // a file saved after the move, to check the leftover copy doesn't overwrite it
+        let mut newer = (*s.load(&ids[0]).unwrap()).clone();
+        newer.starred = true;
+        s.save_keep_time(&ids[0], &newer).unwrap();
+        drop(s);
+        // as if the commit landed but the rename never happened
+        fs::create_dir_all(&root).unwrap();
+        for (id, b) in &saved {
+            fs::write(root.join(format!("{id}.json")), b).unwrap();
+        }
+        let s = ManifestStore::open(&root).unwrap();
+        assert!(s.uses_db());
+        assert_eq!(s.ids(), ids);
+        assert!(s.load(&ids[0]).unwrap().starred, "the index copy wins");
+        assert!(!root.exists());
+        assert!(dir.path().join(format!("manifests{MIGRATED_SUFFIX}-2")).is_dir());
+        assert_eq!(s.db().unwrap().meta("migrated_count").unwrap().as_deref(), Some("3"));
     }
 }
