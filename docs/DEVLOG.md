@@ -1588,3 +1588,44 @@ SharD, organized.
   SignPath subscription is the other route they offered.
 - README's Code signing policy no longer carries their credit line; it says
   releases are unsigned and how to get past SmartScreen. The CI build stays.
+
+## 2026-12-11: file index on SQLite (0.10.0, stages 1, 2 and 5 of SQLITE_PLAN)
+
+Built in a cloud session from the GitHub repo (the user's PC was offline);
+Windows exe from the GitHub Actions workflow.
+
+- **Stage 1:** `rusqlite` 0.44 with `bundled` (SQLite compiled in, no DLL;
+  default features off). New `index_db.rs`: `index.db` next to `manifests`
+  (`<name>.index.db` for other folder names, so tests can keep stores side by
+  side), WAL, `synchronous=NORMAL`, `foreign_keys`, `secure_delete`, a
+  `schema_version` row (a newer schema is refused with a "update SharD"
+  message), `files` + `chunks` tables as in the plan. `ManifestStore` keeps
+  its API and RAM cache; the backend is the database or (fallback) the JSON
+  folder. `save()` still sets the upload time to now, `save_keep_time()` and
+  `set_mtime()` keep/set `created_at`. New `save_many()`: one transaction.
+  Restore from `#shard-index` now uses it, so a failure halfway restores
+  nothing. Backup wire format unchanged (still `Manifest::to_json()`), so
+  0.9.0 and 0.10.0 backups restore into each other. The legacy pre-sign-in
+  move also carries `index.db`.
+- **Stage 2:** `migrate_json()` on open when `manifests/` holds `*.json`:
+  parse with the existing validator, insert in one transaction (mtime as
+  `created_at`), read every row back and compare all fields (floats
+  bit-for-bit), write `meta` (time, count, unreadable count), commit, then
+  rename the folder to `manifests.pre-sqlite-0.10.0` (`-2`, `-3` if taken).
+  Any mismatch rolls back, deletes the index if this run created it, and the
+  profile stays on JSON until the next start. Entries already in the index
+  are never overwritten by a JSON copy (crash between commit and rename, or
+  files saved by 0.9.0 after a downgrade). Unreadable JSON files are logged
+  and stay in the renamed folder.
+- **Checked:** the window process (`--window`) never opens a library, and
+  the updater only offers strictly newer versions, so it can't roll a user
+  back to 0.9.0 by itself.
+- **Tests:** new unit tests for every-field round-trip, rollback, newer
+  schema, migration (with an unreadable file), failed read-back staying on
+  JSON then succeeding next start, crash before the rename. `cargo test` on
+  Linux: all suites pass (48 lib tests + integration suites).
+- **Not tested yet:** the move on the user's real library (41 manifests on
+  DisPC). Next: run 0.10.0 against a copy of `users/<id>` first, compare the
+  file list, then the real profile.
+- **Stage 5:** version 0.10.0, docs (README, ROADMAP, RECOVERY, this file,
+  SQLITE_PLAN). Not released; release when the user asks.
