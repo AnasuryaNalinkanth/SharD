@@ -341,6 +341,8 @@ impl CatalogBackup {
             newest.insert(fid, (saved, r, payload));
         }
 
+        let mut restore: Vec<(String, Manifest, f64)> = Vec::new();
+        let mut thumbs: Vec<(String, Option<Vec<u8>>)> = Vec::new();
         for (fid, (_, r, payload)) in newest {
             if !util::is_id(&fid) {
                 report.unreadable += 1;
@@ -363,18 +365,19 @@ impl CatalogBackup {
                 report.unreadable += 1;
                 continue;
             }
-            self.store().save(&fid, &m)?;
             let ts = util::as_f64(payload.get("created_at")).unwrap_or(0.0);
-            if ts != 0.0 {
-                let _ = self.store().set_mtime(&fid, ts);
-            }
-            if let Some(t) = payload.get("thumbnail").and_then(|t| t.as_str()) {
-                if let Ok(b) = util::unb64(t) {
-                    self.thumbs.write_raw(&fid, &b);
-                }
-            }
+            let thumb = payload.get("thumbnail").and_then(|t| t.as_str()).and_then(|t| util::unb64(t).ok());
+            restore.push((fid.clone(), m, ts));
+            thumbs.push((fid.clone(), thumb));
             refs.insert(fid, json!(r));
-            report.restored += 1;
+        }
+        // one transaction: a failure halfway leaves no half-restored library
+        self.store().save_many(&restore)?;
+        report.restored += restore.len();
+        for (fid, thumb) in thumbs {
+            if let Some(b) = thumb {
+                self.thumbs.write_raw(&fid, &b);
+            }
         }
 
         for (key, kind) in TABLE_KEYS {

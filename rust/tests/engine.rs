@@ -323,6 +323,7 @@ async fn manifest_store_rejects_bad_ids_and_cleans_temp_files() {
     for bad in ["../x", "ABC", "0".repeat(31).as_str(), ""] {
         assert!(s.path(bad).is_err());
     }
+    std::fs::create_dir_all(d.path().join("m")).unwrap();
     std::fs::write(d.path().join("m").join(format!("{}.json.tmp", util::new_id())), b"half").unwrap();
     assert_eq!(s.remove_stale_temp_files(), 1);
     assert!(matches!(Manifest::from_json("{not json"), Err(Error::Manifest(_))));
