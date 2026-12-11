@@ -1579,3 +1579,12 @@ SharD, organized.
   as publisher. Still to do: the user enables 2FA on GitHub and SignPath,
   applies at signpath.org/apply, and once accepted the workflow gets the
   SignPath signing step (their GitHub Action) with an approval per release.
+
+## 2026-12-11: SignPath Foundation declined
+
+- SignPath Foundation turned the application down for now: the free program
+  needs public signals first (stars, forks, contributors, articles or
+  discussions, sustained activity). Reapplying later is welcome; a paid
+  SignPath subscription is the other route they offered.
+- README's Code signing policy no longer carries their credit line; it says
+  releases are unsigned and how to get past SmartScreen. The CI build stays.

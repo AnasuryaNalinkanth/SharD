@@ -285,20 +285,17 @@ SharD is open source under the [MIT License](LICENSE).
 
 ## Code signing policy
 
-Free code signing provided by [SignPath.io](https://about.signpath.io),
-certificate by [SignPath Foundation](https://signpath.org).
-(Applied for in December 2026. Until it is granted, releases are unsigned
-and Windows SmartScreen warns about them.)
+Releases are not code-signed yet, so Windows SmartScreen shows "Unknown
+publisher" the first time: choose **More info**, then **Run anyway**. Each
+release lists the SHA-256 of its files (GitHub shows it next to each asset).
 
 - Releases are built from this repository's source by the
-  [Release build](.github/workflows/release-build.yml) GitHub Actions workflow;
-  only those builds are submitted for signing.
+  [Release build](.github/workflows/release-build.yml) GitHub Actions workflow.
 - Committers and reviewers:
   [AnasuryaNalinkanth](https://github.com/AnasuryaNalinkanth)
-- Approvers (every signed release is approved by hand):
+- Release approver:
   [AnasuryaNalinkanth](https://github.com/AnasuryaNalinkanth)
-- SharD's own code is MIT; it signs nothing built by others. yt-dlp, FFmpeg
-  and Deno are never bundled or signed: they are optional, downloaded from
+- SharD's own code is MIT. yt-dlp, FFmpeg and Deno are never bundled: they are optional, downloaded from
   their own projects' GitHub releases on request.
 
 ### Privacy
