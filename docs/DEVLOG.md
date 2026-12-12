@@ -1627,5 +1627,12 @@ Windows exe from the GitHub Actions workflow.
 - **Not tested yet:** the move on the user's real library (41 manifests on
   DisPC). Next: run 0.10.0 against a copy of `users/<id>` first, compare the
   file list, then the real profile.
-- **Stage 5:** version 0.10.0, docs (README, ROADMAP, RECOVERY, this file,
+- **Stage 5:** version 0.10.0, docs (README, ROADMAP, RECOVERY, CHANGELOG, this file,
   SQLITE_PLAN). Not released; release when the user asks.
+- 2026-12-12: tested on the user's PC (DISPC2). On a copy of the real
+  profile, 40 of 40 manifests moved, every field and upload time identical,
+  no warnings; first open 40 ms, later opens 2.6 ms; `index.db` 76 KB vs
+  49 KB of JSON. Then the real profile: 0.10.0 installed over 0.9.0 from the
+  CI build, log "Moved 40 file manifests into the file index (0 already
+  there, 0 unreadable)", the user confirmed the library looks right.
+  Added `CHANGELOG.md`.
