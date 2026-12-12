@@ -1,6 +1,6 @@
 [package]
 name = "shard"
-version = "0.9.0"
+version = "0.10.0"
 edition = "2021"
 description = "SharD: encrypted cloud drive on your own Discord bot (Rust build)"
 license = "MIT"
@@ -46,6 +46,8 @@ mime_guess = "2"
 unicode-normalization = "0.1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 parking_lot = "0.12"
+# the file index (users/<id>/index.db): SQLite compiled in, no DLL
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 socket2 = "0.5"
 include_dir = "0.7"
 

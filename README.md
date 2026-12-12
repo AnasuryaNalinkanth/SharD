@@ -143,7 +143,11 @@ updating keeps everything. The full build specification is
   portable `SharD.exe` (0.7.0 and older) downloads `SharD.exe` and swaps
   itself as before. **Check for updates** in
   the sidebar asks again. Version: `version` in `rust/Cargo.toml`.
-- **Not yet:** database, Android, iOS.
+- **File index:** since 0.10.0 the file list is a SQLite database
+  (`index.db`, SQLite compiled into SharD.exe) instead of one JSON file per
+  file; the first start moves an existing list over and keeps the old folder.
+  See [docs/SQLITE_PLAN.md](docs/SQLITE_PLAN.md).
+- **Not yet:** Android, iOS.
 
 SharD never uses self-bots, never asks for or stores a Discord account token,
 and never acts as the user's Discord account. Storage goes through a bot the

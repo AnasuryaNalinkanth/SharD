@@ -137,7 +137,7 @@ async fn sign_out_resume_and_legacy_files() {
     sign_in(&s, &f).await;
     let names: Vec<String> = s.json(s.get("/api/files")).await.1.as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap().to_string()).collect();
     assert_eq!(names, ["old.txt"]);
-    assert!(data_dir.join("users").join("80351110224678912").join("manifests").is_dir());
+    assert!(data_dir.join("users").join("80351110224678912").join("index.db").is_file());
 
     upload(&s, "a.txt", b"hello", "").await;
     assert_eq!(s.post("/api/auth/logout").send().await.unwrap().status(), 204);

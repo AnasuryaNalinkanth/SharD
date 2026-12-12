@@ -147,11 +147,20 @@ In priority order. Details and test results in DEVLOG.
     follow-ups: skip songs already in the library before downloading,
     multi-disc numbering, a Music "Import album" shortcut.
 
-Not in this round: database, Android, iOS.
+14. **0.10.0 (built 2026-12-11, not released): file index on SQLite.**
+    `users/<id>/index.db` (SQLite compiled into the exe) replaces one JSON
+    file per manifest; existing profiles are moved over on first start with a
+    read-back check and the old folder kept. Plan and later stages
+    (folders/albums/playlists/recents/backup refs into the database, queries
+    instead of whole-library scans): [SQLITE_PLAN.md](SQLITE_PLAN.md).
+    Still to do: test the move on a copy of the real library, then the real one.
+
+Not in this round: Android, iOS.
 
 ## Later
 
-Database instead of JSON manifests, Android, iOS.
+SQLite stages 3 and 4, an installer that bundles everything SharD needs,
+then Linux, macOS, Android, iOS.
 
 ## Rules that stay
 

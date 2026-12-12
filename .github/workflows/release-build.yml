@@ -49,7 +49,8 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: SharD-${{ github.ref_name }}
+          # branch names can hold "/", which artifact names can't
+          name: SharD-${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
           path: |
             dist/SharD.exe
             dist/SharD-Setup.exe

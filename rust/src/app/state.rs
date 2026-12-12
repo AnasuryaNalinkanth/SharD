@@ -14,7 +14,8 @@ use crate::library::Library;
 use crate::storage::discord::Net;
 use crate::util;
 
-pub const LEGACY_ITEMS: [&str; 6] = ["manifests", "storage", "keys", "thumbnails", "config.json", "catalog_refs.json"];
+pub const LEGACY_ITEMS: [&str; 9] =
+    ["manifests", "index.db", "index.db-wal", "index.db-shm", "storage", "keys", "thumbnails", "config.json", "catalog_refs.json"];
 
 pub struct AppState {
     pub root: PathBuf,
