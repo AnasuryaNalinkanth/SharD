@@ -17,6 +17,7 @@ use serde_json::{json, Map, Value};
 use super::activity::ActivityLog;
 use super::albums::AlbumStore;
 use super::folders::FolderStore;
+use super::tables::{self, Persist};
 use super::thumbnails::ThumbnailCache;
 use crate::crypto::{Keyring, MasterKey};
 use crate::error::{Error, Result};
@@ -49,13 +50,110 @@ pub struct RestoreReport {
     pub playlists: usize,
 }
 
+/// Which #shard-index entry holds each file and table, and which ones need
+/// writing again ("dirty"). The `backup_refs` table of the file index
+/// (0.11.0+), or `catalog_refs.json` + `catalog_refs.dirty.json`.
+pub enum RefStore {
+    Json { refs_path: PathBuf, dirty_path: PathBuf },
+    Db(Arc<crate::index_db::IndexDb>),
+}
+
+impl RefStore {
+    /// `side` is where the library keeps its side tables; `refs_path` the
+    /// JSON file used when that is not the database.
+    pub fn open(side: &Persist, refs_path: &Path) -> RefStore {
+        match side {
+            Persist::Db(db) => RefStore::Db(db.clone()),
+            Persist::Json(_) => {
+                let stem = refs_path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                RefStore::Json { refs_path: refs_path.to_path_buf(), dirty_path: refs_path.with_file_name(format!("{stem}.dirty.json")) }
+            }
+        }
+    }
+
+    pub fn refs(&self) -> Map<String, Value> {
+        match self {
+            RefStore::Json { refs_path, .. } => util::read_json_object(refs_path),
+            RefStore::Db(db) => db.with(tables::load_refs).unwrap_or_else(|e| {
+                crate::log_warn!("Could not read the backup references: {e}");
+                Map::new()
+            }),
+        }
+    }
+
+    fn dirty(&self) -> BTreeSet<String> {
+        match self {
+            RefStore::Json { dirty_path, .. } => match util::read_json(dirty_path) {
+                Some(Value::Array(a)) => a.into_iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect(),
+                _ => BTreeSet::new(),
+            },
+            RefStore::Db(db) => db.with(tables::load_dirty).unwrap_or_default(),
+        }
+    }
+
+    /// Set (or remove, with None) one reference; returns the old one.
+    fn set(&self, key: &str, r: Option<&str>) -> Result<Option<Value>> {
+        match self {
+            RefStore::Json { refs_path, .. } => {
+                let mut refs = util::read_json_object(refs_path);
+                let old = match r {
+                    Some(r) => refs.insert(key.to_string(), json!(r)),
+                    None => refs.remove(key),
+                };
+                util::write_json_pretty(refs_path, &Value::Object(refs), 1)?;
+                Ok(old)
+            }
+            RefStore::Db(db) => Ok(db.transaction(|tx| tables::set_ref(tx, key, r))?.map(Value::String)),
+        }
+    }
+
+    /// Add these references (restore), in one write.
+    fn set_many(&self, add: &Map<String, Value>) -> Result<()> {
+        match self {
+            RefStore::Json { refs_path, .. } => {
+                let mut refs = util::read_json_object(refs_path);
+                refs.extend(add.clone());
+                util::write_json_pretty(refs_path, &Value::Object(refs), 1)
+            }
+            RefStore::Db(db) => db.transaction(|tx| {
+                for (k, v) in add {
+                    if let Some(r) = v.as_str() {
+                        tables::set_ref(tx, k, Some(r))?;
+                    }
+                }
+                Ok(())
+            }),
+        }
+    }
+
+    fn set_dirty(&self, key: &str, dirty: bool) {
+        let r = match self {
+            RefStore::Json { dirty_path, .. } => {
+                let mut keys = self.dirty();
+                if keys.contains(key) == dirty {
+                    return;
+                }
+                if dirty {
+                    keys.insert(key.to_string());
+                } else {
+                    keys.remove(key);
+                }
+                util::write_json(dirty_path, &json!(keys.into_iter().collect::<Vec<_>>()))
+            }
+            RefStore::Db(db) => db.with(|c| tables::set_dirty(c, key, dirty)),
+        };
+        if let Err(e) = r {
+            crate::log_warn!("Could not save the backup mark for {key}: {e}");
+        }
+    }
+}
+
 pub struct CatalogBackup {
     pub adapter: DynStorage,
     store: Arc<crate::engine::FileEngine>,
     thumbs: Arc<ThumbnailCache>,
     keyring: Arc<Keyring>,
-    pub refs_path: PathBuf,
-    dirty_path: PathBuf,
+    pub refs: RefStore,
     folders: Arc<FolderStore>,
     albums: Arc<AlbumStore>,
     activity: Arc<ActivityLog>,
@@ -71,19 +169,17 @@ impl CatalogBackup {
         engine: Arc<crate::engine::FileEngine>,
         thumbs: Arc<ThumbnailCache>,
         keyring: Arc<Keyring>,
-        refs_path: &Path,
+        refs: RefStore,
         folders: Arc<FolderStore>,
         albums: Arc<AlbumStore>,
         activity: Arc<ActivityLog>,
     ) -> CatalogBackup {
-        let stem = refs_path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
         CatalogBackup {
             adapter,
             store: engine,
             thumbs,
             keyring,
-            refs_path: refs_path.to_path_buf(),
-            dirty_path: refs_path.with_file_name(format!("{stem}.dirty.json")),
+            refs,
             folders,
             albums,
             activity,
@@ -97,32 +193,16 @@ impl CatalogBackup {
     }
 
     pub fn load_refs(&self) -> Map<String, Value> {
-        util::read_json_object(&self.refs_path)
-    }
-
-    fn save_refs(&self, refs: &Map<String, Value>) -> Result<()> {
-        util::write_json_pretty(&self.refs_path, &Value::Object(refs.clone()), 1)
+        self.refs.refs()
     }
 
     fn load_dirty(&self) -> BTreeSet<String> {
-        match util::read_json(&self.dirty_path) {
-            Some(Value::Array(a)) => a.into_iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect(),
-            _ => BTreeSet::new(),
-        }
+        self.refs.dirty()
     }
 
     fn set_dirty(&self, key: &str, dirty: bool) {
         let _g = self.lock.lock().unwrap();
-        let mut keys = self.load_dirty();
-        if keys.contains(key) == dirty {
-            return;
-        }
-        if dirty {
-            keys.insert(key.to_string());
-        } else {
-            keys.remove(key);
-        }
-        let _ = util::write_json(&self.dirty_path, &json!(keys.into_iter().collect::<Vec<_>>()));
+        self.refs.set_dirty(key, dirty);
     }
 
     pub fn mark_dirty(&self, key: &str) {
@@ -138,10 +218,7 @@ impl CatalogBackup {
     async fn replace_ref(&self, key: &str, r: &str) -> Result<()> {
         let old = {
             let _g = self.lock.lock().unwrap();
-            let mut refs = self.load_refs();
-            let old = refs.insert(key.to_string(), json!(r));
-            self.save_refs(&refs)?;
-            old
+            self.refs.set(key, Some(r))?
         };
         self.set_dirty(key, false);
         if let Some(Value::String(old)) = old {
@@ -234,10 +311,7 @@ impl CatalogBackup {
     pub async fn remove(&self, file_id: &str) -> Result<()> {
         let r = {
             let _g = self.lock.lock().unwrap();
-            let mut refs = self.load_refs();
-            let r = refs.remove(file_id);
-            self.save_refs(&refs)?;
-            r
+            self.refs.set(file_id, None)?
         };
         self.set_dirty(file_id, false);
         if let Some(Value::String(r)) = r {
@@ -400,7 +474,9 @@ impl CatalogBackup {
         }
         {
             let _g = self.lock.lock().unwrap();
-            self.save_refs(&refs)?;
+            let have = self.load_refs();
+            let add: Map<String, Value> = refs.into_iter().filter(|(k, v)| have.get(k) != Some(v)).collect();
+            self.refs.set_many(&add)?;
         }
         Ok(report)
     }

@@ -157,7 +157,7 @@ impl Library {
 
     /// Current (not trashed, not older-version) audio files as music tracks.
     pub fn music_tracks(&self) -> Vec<Value> {
-        let items = self.store().items();
+        let items = self.store().select(&crate::manifest::FileFilter::current());
         let mut out = Vec::new();
         for (id, s) in &items {
             let m = &s.manifest;
@@ -181,7 +181,7 @@ impl Library {
     }
 
     pub fn music_pending(&self) -> usize {
-        self.store().items().iter().filter(|(_, s)| s.manifest.version_of.is_empty() && self.needs_scan(&s.manifest)).count()
+        self.store().select(&crate::manifest::FileFilter::current()).iter().filter(|(_, s)| self.needs_scan(&s.manifest)).count()
     }
 
     /// Read tags of stored audio files that don't have them yet (files from
@@ -199,7 +199,7 @@ impl Library {
         rt.spawn(async move {
             me.begin_deferred(); // one backup sync at the end, not one per file
             let todo: Vec<String> =
-                me.store().items().into_iter().filter(|(_, s)| s.manifest.version_of.is_empty() && me.needs_scan(&s.manifest)).map(|(id, _)| id).collect();
+                me.store().select(&crate::manifest::FileFilter::current()).into_iter().filter(|(_, s)| me.needs_scan(&s.manifest)).map(|(id, _)| id).collect();
             for id in todo {
                 let Ok(reader) = me.play_reader(&id) else { continue };
                 let rt = tokio::runtime::Handle::current();

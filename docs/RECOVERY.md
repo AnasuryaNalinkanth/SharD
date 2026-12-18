@@ -11,7 +11,8 @@ Everything is in `%LOCALAPPDATA%\SharD` (outside OneDrive):
 | `users\<discord id>\profile.json` | Your Discord name, ID and avatar hash |
 | `users\<discord id>\index.db` (+ `index.db-wal`, `index.db-shm`) | The file list (since 0.10.0): how to rebuild each file from its pieces, in a SQLite database. Keep the three files together; don't put this folder in OneDrive or another sync tool |
 | `users\<discord id>\manifests.pre-sqlite-0.10.0\` | The old JSON file list (0.9.0 and older), kept untouched after 0.10.0 moved it into `index.db` |
-| `users\<discord id>\folders.json` | Your folders (each file's manifest says which folder it is in and whether it is in the trash) |
+| `users\<discord id>\index.db` tables `folders`, `collections`, `recents`, `backup_refs` | Since 0.11.0: your folders, photo albums, music playlists, recently opened files and which `#shard-index` entry holds what (each file's row says which folder it is in and whether it is in the trash) |
+| `users\<discord id>\folders.json.pre-sqlite-0.11.0` (and `albums`, `playlists`, `recents`, `catalog_refs`, `catalog_refs.dirty`) | The old JSON copies of those tables (0.10.0 and older), kept untouched after 0.11.0 moved them into `index.db` |
 | `users\<discord id>\keys\` | Encryption master keys. **Losing these loses your files** unless you saved the recovery key |
 | `users\<discord id>\storage\`, `thumbnails\` | Local pieces and thumbnails |
 | `users\<discord id>\config.json` | Storage choice and your storage bot's token |
@@ -39,6 +40,20 @@ never deleted.
   `manifests` first (files added since 0.10.0 can be restored from
   `#shard-index`, whose format did not change). Opening 0.10.0 again later
   merges any JSON files back in; entries already in `index.db` are kept.
+- **0.11.0: folders, albums, playlists, recents.** The first start of
+  0.11.0 moves `folders.json`, `albums.json`, `playlists.json`,
+  `recents.json`, `catalog_refs.json` and `catalog_refs.dirty.json` into
+  `index.db` the same way (one step, read back and compared first, the old
+  files renamed to `<name>.pre-sqlite-0.11.0`; on any problem nothing
+  changes and they stay in use, see `logs\shard.log`).
+- **Going back to 0.10.0 after 0.11.0:** 0.10.0 says the file list "was
+  made by a newer SharD" and won't open it. Prefer reinstalling 0.11.0. If
+  you must go back: with SharD closed, make a copy of the whole
+  `users\<discord id>` folder, rename each `*.pre-sqlite-0.11.0` file back
+  (drop the suffix), then open `index.db` in a SQLite tool and run
+  `UPDATE meta SET value = '1' WHERE key = 'schema_version';`. Folder,
+  album and playlist changes made under 0.11.0 are then lost (the files
+  themselves are not).
 
 ## Can't sign in
 

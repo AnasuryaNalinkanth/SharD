@@ -8,7 +8,7 @@
 //! their upload times) in memory. Only this process writes the index, so the
 //! cache is updated on every save.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
@@ -16,6 +16,7 @@ use std::sync::{Arc, RwLock};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
+pub use crate::index_db::FileFilter;
 use crate::index_db::IndexDb;
 use crate::util;
 
@@ -230,7 +231,7 @@ pub struct Stored {
 /// Where the manifests live: the SQLite file index, or (older profiles not
 /// yet moved over) one JSON file per manifest.
 enum Backend {
-    Db(IndexDb),
+    Db(Arc<IndexDb>),
     Json,
 }
 
@@ -239,8 +240,16 @@ pub struct ManifestStore {
     /// parent is the user's data folder.
     pub root: PathBuf,
     backend: Backend,
+    /// JSON backend: every manifest, read once. SQLite backend: unused (the
+    /// database answers listings with queries; see `hot`).
     cache: RwLock<Option<HashMap<String, Stored>>>,
+    /// SQLite backend: the manifests read most recently (streaming asks for
+    /// the same file again and again), at most `HOT_LIMIT`.
+    hot: RwLock<HashMap<String, Stored>>,
 }
+
+/// How many manifests the SQLite backend keeps in RAM.
+pub const HOT_LIMIT: usize = 256;
 
 /// The database that belongs to a manifests folder: `index.db` next to
 /// `manifests`, or `<name>.index.db` for any other folder name (tests keep
@@ -276,7 +285,7 @@ impl ManifestStore {
             None => parent,
         };
         let backend = open_backend(&root)?;
-        Ok(ManifestStore { root, backend, cache: RwLock::new(None) })
+        Ok(ManifestStore { root, backend, cache: RwLock::new(None), hot: RwLock::new(HashMap::new()) })
     }
 
     /// True when this store reads and writes the SQLite index.
@@ -284,7 +293,7 @@ impl ManifestStore {
         matches!(self.backend, Backend::Db(_))
     }
 
-    pub fn db(&self) -> Option<&IndexDb> {
+    pub fn db(&self) -> Option<&Arc<IndexDb>> {
         match &self.backend {
             Backend::Db(db) => Some(db),
             Backend::Json => None,
@@ -320,8 +329,9 @@ impl ManifestStore {
         Ok(Stored { manifest: Arc::new(manifest), mtime })
     }
 
+    /// JSON backend only: read the whole folder once.
     fn ensure_loaded(&self) {
-        if self.cache.read().unwrap().is_some() {
+        if self.uses_db() || self.cache.read().unwrap().is_some() {
             return;
         }
         let map = match &self.backend {
@@ -419,25 +429,51 @@ impl ManifestStore {
                 s.mtime = ts;
             }
         }
+        if let Some(s) = self.hot.write().unwrap().get_mut(file_id) {
+            s.mtime = ts;
+        }
         Ok(())
     }
 
     fn remember(&self, file_id: &str, manifest: Manifest, mtime: f64) {
+        self.remember_stored(file_id, Stored { manifest: Arc::new(manifest), mtime });
+    }
+
+    fn remember_stored(&self, file_id: &str, s: Stored) {
+        if self.uses_db() {
+            let mut hot = self.hot.write().unwrap();
+            if hot.len() >= HOT_LIMIT && !hot.contains_key(file_id) {
+                hot.clear();
+            }
+            hot.insert(file_id.to_string(), s);
+        } else if let Some(map) = self.cache.write().unwrap().as_mut() {
+            map.insert(file_id.to_string(), s);
+        }
+    }
+
+    fn forget(&self, file_id: &str) {
+        self.hot.write().unwrap().remove(file_id);
         if let Some(map) = self.cache.write().unwrap().as_mut() {
-            map.insert(file_id.to_string(), Stored { manifest: Arc::new(manifest), mtime });
+            map.remove(file_id);
         }
     }
 
     pub fn get(&self, file_id: &str) -> Result<Stored> {
         Self::check_id(file_id)?;
+        if self.uses_db() {
+            if let Some(s) = self.hot.read().unwrap().get(file_id) {
+                return Ok(s.clone());
+            }
+            let s = self.read_one(file_id)?;
+            self.remember_stored(file_id, s.clone());
+            return Ok(s);
+        }
         self.ensure_loaded();
         if let Some(s) = self.cache.read().unwrap().as_ref().and_then(|m| m.get(file_id).cloned()) {
             return Ok(s);
         }
         let s = self.read_one(file_id)?;
-        if let Some(map) = self.cache.write().unwrap().as_mut() {
-            map.insert(file_id.to_string(), s.clone());
-        }
+        self.remember_stored(file_id, s.clone());
         Ok(s)
     }
 
@@ -463,21 +499,73 @@ impl ManifestStore {
                 Err(e) => return Err(e.into()),
             },
         }
-        if let Some(map) = self.cache.write().unwrap().as_mut() {
-            map.remove(file_id);
-        }
+        self.forget(file_id);
         Ok(())
     }
 
     pub fn ids(&self) -> Vec<String> {
+        if let Backend::Db(db) = &self.backend {
+            return db.with(|c| crate::index_db::ids(c)).unwrap_or_else(|e| {
+                crate::log_warn!("Could not read the file index: {e}");
+                vec![]
+            });
+        }
         self.ensure_loaded();
         let mut ids: Vec<String> = self.cache.read().unwrap().as_ref().map(|m| m.keys().cloned().collect()).unwrap_or_default();
         ids.sort();
         ids
     }
 
-    /// Every manifest, sorted by file id.
+    /// Every manifest, sorted by file id. For whole-library jobs (key
+    /// change, clean-up); listings use `select`.
     pub fn items(&self) -> Vec<(String, Stored)> {
+        self.select(&FileFilter::default())
+    }
+
+    /// The manifests that pass `f`, sorted by file id. With the SQLite index
+    /// this is one indexed query; the JSON fallback filters in RAM.
+    pub fn select(&self, f: &FileFilter) -> Vec<(String, Stored)> {
+        if let Backend::Db(db) = &self.backend {
+            return db.with(|c| crate::index_db::select(c, f)).unwrap_or_else(|e| {
+                crate::log_warn!("Could not read the file index: {e}");
+                vec![]
+            });
+        }
+        self.json_items().into_iter().filter(|(_, s)| f.matches(&s.manifest)).collect()
+    }
+
+    /// How many older versions each file has (files with none left out).
+    pub fn version_counts(&self) -> HashMap<String, usize> {
+        if let Backend::Db(db) = &self.backend {
+            return db.with(|c| crate::index_db::version_counts(c)).unwrap_or_default();
+        }
+        let mut c = HashMap::new();
+        for (_, s) in self.json_items() {
+            if !s.manifest.version_of.is_empty() {
+                *c.entry(s.manifest.version_of.clone()).or_insert(0) += 1;
+            }
+        }
+        c
+    }
+
+    pub fn version_count(&self, file_id: &str) -> usize {
+        if let Backend::Db(db) = &self.backend {
+            return db.with(|c| crate::index_db::version_count(c, file_id)).unwrap_or(0);
+        }
+        self.json_items().iter().filter(|(_, s)| s.manifest.version_of == file_id).count()
+    }
+
+    /// Every storage reference that some file's pieces point at.
+    pub fn storage_refs(&self) -> HashSet<String> {
+        if let Backend::Db(db) = &self.backend {
+            if let Ok(r) = db.with(|c| crate::index_db::storage_refs(c)) {
+                return r;
+            }
+        }
+        self.items().iter().flat_map(|(_, s)| s.manifest.chunks.iter().map(|c| c.storage_ref.clone())).collect()
+    }
+
+    fn json_items(&self) -> Vec<(String, Stored)> {
         self.ensure_loaded();
         let mut out: Vec<(String, Stored)> = self
             .cache
@@ -493,6 +581,7 @@ impl ManifestStore {
     /// Forget the cache (after files were changed behind this store's back).
     pub fn reload(&self) {
         *self.cache.write().unwrap() = None;
+        self.hot.write().unwrap().clear();
     }
 
     /// Leftover `*.json.tmp` files from an interrupted JSON write (the
@@ -524,7 +613,7 @@ fn open_backend(root: &Path) -> Result<Backend> {
     let db_path = db_path_for(root);
     let json = json_manifest_count(root);
     if json == 0 {
-        return Ok(Backend::Db(IndexDb::open(&db_path)?));
+        return Ok(Backend::Db(Arc::new(IndexDb::open(&db_path)?)));
     }
     let db_existed = db_path.exists();
     let db = match IndexDb::open(&db_path) {
@@ -543,13 +632,13 @@ fn open_backend(root: &Path) -> Result<Backend> {
                 r.unreadable,
                 r.kept_in.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "manifests".into())
             );
-            Ok(Backend::Db(db))
+            Ok(Backend::Db(Arc::new(db)))
         }
         Err(e) => {
             crate::log_warn!("Moving the file manifests into the file index failed, nothing was changed: {e}");
             if db.file_count().unwrap_or(0) > 0 {
                 // the index already holds files: keep it, leave the JSON folder for the next try
-                return Ok(Backend::Db(db));
+                return Ok(Backend::Db(Arc::new(db)));
             }
             drop(db);
             if !db_existed {

@@ -1636,3 +1636,33 @@ Windows exe from the GitHub Actions workflow.
   CI build, log "Moved 40 file manifests into the file index (0 already
   there, 0 unreadable)", the user confirmed the library looks right.
   Added `CHANGELOG.md`.
+
+## 2026-12-18: everything in the database (0.11.0, SQLite stages 3 and 4)
+
+Built in a cloud session; Windows exe from the GitHub Actions workflow.
+
+- **Schema 2** (`index_db.rs`): `folders`, `collections` +
+  `collection_files` (kind "album" / "playlist", open to future kinds),
+  `recents`, `backup_refs` (reference + dirty mark per key).
+- **Stage 3** (`library/tables.rs`): `migrate_side_files` moves the six side
+  JSON files in one transaction with a read-back check and per-file `meta`
+  rows, then renames them to `*.pre-sqlite-0.11.0`. Failure: rollback, all
+  side tables stay on JSON this run (`Persist::Json`). `FolderStore`,
+  `AlbumStore`, `RecentStore` and the new backup `RefStore` work on either
+  backend and write only touched rows.
+- **Stage 4:** `ManifestStore::select(FileFilter)`, `version_counts()`,
+  `version_count()`, `storage_refs()` replace `items()` scans in listings,
+  search, versions, albums, zip, delete/empty trash, music, key change and
+  the orphan clean-up. The whole-library RAM cache is now JSON-fallback
+  only; SQLite profiles keep a 256-entry cache for `get()`.
+- **Rule** (user, 2026-12-18): future kinds of data, media types included,
+  go in `index.db` and migrate automatically. Written down in SQLITE_PLAN.md
+  section 10 and at the top of `index_db.rs` / `tables.rs`.
+- **Tests:** unit tests for the move (all six files, failed read-back keeps
+  JSON then succeeds, crash before rename doesn't undo later changes),
+  backup refs/marks, folders and playlists on both backends;
+  `tests/sqlite.rs` builds a real 0.10.0 layout (schema 1 + JSON files),
+  opens it with 0.11.0 and checks every listing is identical, then changes
+  survive a restart; query vs in-RAM filter agree on 5,200 files.
+- **Not tested yet:** the move on the user's real library.
+
