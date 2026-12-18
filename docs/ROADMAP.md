@@ -155,7 +155,7 @@ In priority order. Details and test results in DEVLOG.
     instead of whole-library scans): [SQLITE_PLAN.md](SQLITE_PLAN.md).
     Tested on the user's real library 2026-12-12.
 
-15. **0.11.0 (built 2026-12-18, not released): everything in the database.**
+15. **0.11.0 (released 2026-12-18): everything in the database.**
     Folders, photo albums, music playlists, recently opened files and backup
     references move from JSON files into `index.db` on first start (checked,
     old files kept, JSON stays in use on any failure). Listings, trash,
