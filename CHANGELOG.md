@@ -3,7 +3,7 @@
 What changed in each SharD release. The full story, with test results, is in
 [docs/DEVLOG.md](docs/DEVLOG.md); what's next is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
-## 0.10.0 (not released yet)
+## 0.10.0 (2026-12-18)
 
 ### File list on SQLite
 - Your file list now lives in one database, `index.db`, instead of one JSON
