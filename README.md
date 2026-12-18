@@ -146,7 +146,9 @@ updating keeps everything. The full build specification is
 - **File index:** since 0.10.0 the file list is a SQLite database
   (`index.db`, SQLite compiled into SharD.exe) instead of one JSON file per
   file; the first start moves an existing list over and keeps the old folder.
-  See [docs/SQLITE_PLAN.md](docs/SQLITE_PLAN.md).
+  Since 0.11.0 folders, albums, playlists, recents and backup references live
+  there too, and listings are database queries. New kinds of data always go
+  in this database. See [docs/SQLITE_PLAN.md](docs/SQLITE_PLAN.md).
 - **Not yet:** Android, iOS.
 
 SharD never uses self-bots, never asks for or stores a Discord account token,

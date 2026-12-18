@@ -3,6 +3,33 @@
 What changed in each SharD release. The full story, with test results, is in
 [docs/DEVLOG.md](docs/DEVLOG.md); what's next is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
+## 0.11.0 (not released yet)
+
+### Everything in the database
+- Your folders, photo albums, music playlists, recently opened files and
+  backup bookkeeping now live in `index.db` with your file list, instead of
+  six separate JSON files.
+- **Automatic move on first start,** with the same safety as 0.10.0: all of
+  it moves in one step, every entry is read back and compared before it is
+  kept, and if anything differs nothing changes and SharD keeps using the
+  old files, then tries again next start. The old files are renamed to
+  `<name>.pre-sqlite-0.11.0`, never deleted.
+- Each change (renaming an album, moving a folder, opening a file) now
+  writes just that entry instead of rewriting a whole file.
+
+### Performance
+- Folder, trash, starred and version listings are database queries instead
+  of a scan of your whole library held in memory, and SharD no longer keeps
+  every file's details in RAM. In a test library of 5,200 files, one folder
+  lists in about 3 ms and a file's version history in about 1 ms.
+
+### For later features
+- New kinds of data (new media types included) are stored in the same
+  database and moved in automatically for everyone who updates. How:
+  [docs/SQLITE_PLAN.md](docs/SQLITE_PLAN.md), section 10.
+- Going back to 0.10.0 after updating needs manual steps: see
+  [docs/RECOVERY.md](docs/RECOVERY.md).
+
 ## 0.10.0 (2026-12-18)
 
 ### File list on SQLite

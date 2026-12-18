@@ -1,7 +1,9 @@
 # File index on SQLite: plan
 
-Status: **stages 1, 2 and 5 built (0.10.0, 2026-12-11); stages 3 and 4 not
-started.** Written 2026-12-08 after reading the 0.9.0
+Status: **stages 1, 2 and 5 built (0.10.0, 2026-12-11, released
+2026-12-18); stages 3 and 4 built (0.11.0, 2026-12-18).** What was built in
+stages 3 and 4, and the rule for future kinds of data, are in sections 9
+and 10 at the end. Written 2026-12-08 after reading the 0.9.0
 code (`rust/src/manifest.rs`, `library/mod.rs`, `library/backup.rs`,
 `library/folders.rs`, `library/albums.rs`, `library/rekey.rs`) and the data
 folder on DisPC. Project rules still hold: zero cost, minimal dependencies,
@@ -183,3 +185,100 @@ Stages 3 and 4 can be a later session.
 - **Bigger exe, longer build** (~1 to 1.5 MB, ~30 s more for a clean build).
 - **Bugs in the migration** are the main real risk; covered by the
   read-back check, the rollback, the kept folder and testing on a copy first.
+
+## 9. Stages 3 and 4 as built (0.11.0)
+
+**Schema 2** (`index_db.rs`, `SCHEMA_V2`), added on top of schema 1 on the
+first start of 0.11.0:
+
+```sql
+CREATE TABLE folders (id TEXT PRIMARY KEY, name TEXT NOT NULL, parent TEXT NOT NULL DEFAULT '',
+  created_at REAL NOT NULL DEFAULT 0, updated_at REAL NOT NULL DEFAULT 0, trashed_at REAL) STRICT;
+CREATE TABLE collections (kind TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL,
+  created_at REAL NOT NULL DEFAULT 0, updated_at REAL NOT NULL DEFAULT 0, PRIMARY KEY (kind, id)) STRICT;
+CREATE TABLE collection_files (kind TEXT NOT NULL, collection_id TEXT NOT NULL, pos INTEGER NOT NULL,
+  file_id TEXT NOT NULL, PRIMARY KEY (kind, collection_id, pos),
+  FOREIGN KEY (kind, collection_id) REFERENCES collections(kind, id) ON DELETE CASCADE) STRICT, WITHOUT ROWID;
+CREATE INDEX collection_files_file ON collection_files(file_id);
+CREATE TABLE recents (file_id TEXT PRIMARY KEY, opened_at REAL NOT NULL) STRICT;
+CREATE TABLE backup_refs (key TEXT PRIMARY KEY, ref TEXT, dirty INTEGER NOT NULL DEFAULT 0) STRICT;
+```
+
+Differences from the sketch in section 3: `collections.kind` has no CHECK, so
+a new kind of list (say video playlists) needs no schema change; `recents`
+got its own table; backup marks ("dirty") and references share one table.
+
+**Stage 3, the move** (`library/tables.rs`, `migrate_side_files`): runs on
+every library open once the file index is in SQLite. For each of
+`folders.json`, `albums.json`, `playlists.json`, `recents.json`,
+`catalog_refs.json`, `catalog_refs.dirty.json` that exists:
+
+1. Parse it with the same code the JSON stores used (so the same rows are
+   kept or dropped as before).
+2. In **one transaction for all six files**: insert what the database
+   doesn't have yet, read every inserted row back and compare (floats
+   bit-for-bit, album order included), write `meta.migrated:<file>`.
+3. Commit, then rename each file to `<file>.pre-sqlite-0.11.0` (`-2`, `-3`
+   if taken). Never deleted.
+4. Any error or difference: roll back, log it, and this run keeps using the
+   JSON files for all side tables (`Persist::Json`). Next start tries again.
+   A crash after the commit leaves only renames to do: a file whose `meta`
+   row is set is renamed without being read again, so a change made after
+   the move is never undone by a leftover JSON file.
+
+If the file index itself is still on JSON (the 0.10.0 move failed), the side
+tables stay on JSON too.
+
+The stores keep their API: `FolderStore` and `AlbumStore` (one per
+collection kind) keep the small tree/lists in RAM and write only the rows a
+change touched, in one transaction; `RecentStore` and the backup
+`RefStore` read and write rows directly.
+
+**Stage 4, queries instead of scans** (`ManifestStore::select`,
+`index_db::FileFilter`): the whole-library RAM copy is gone for SQLite
+profiles. `get()` keeps a small cache of the last 256 manifests (playback
+asks for the same file over and over). Listings ask the database for just
+what they need, using the partial indexes from schema 1: current copies,
+starred, trashed, a set of folders (`json_each`), older versions of one
+file, encrypted files. Version counts are one `GROUP BY`; the clean-up's
+"which pieces are still used" is `SELECT DISTINCT storage_ref`. The checks
+that depend on the folder tree (a file inside a trashed folder), names and
+file kinds still run in Rust on the narrowed result. The JSON fallback runs
+the same `FileFilter::matches` in RAM, and a test checks both give the same
+answer.
+
+Measured (debug build, Linux CI box, 5,200 files): listing everything
+66 ms, one folder 3 ms, the versions of one file 1 ms.
+
+Not done: per-batch transactions in the key change (`rekey.rs`); its
+`rewrapped.json` journal already makes it safe to resume.
+
+**Going back to 0.10.0** after 0.11.0 ran: 0.10.0 refuses the schema 2
+database with "made by a newer SharD". See docs/RECOVERY.md.
+
+## 10. Adding a new kind of data (rule from 2026-12-18)
+
+Anything new that SharD keeps about a user's library (a new media type's
+metadata, a new kind of list, per-file settings) goes in `index.db`, never in
+a new JSON file, and reaches existing users automatically:
+
+1. **Tables:** add a `SCHEMA_V<n>` block in `index_db.rs`, bump
+   `SCHEMA_VERSION`, and add `if have < n { tx.execute_batch(SCHEMA_V<n>)? }`
+   in `upgrade()`. Use `STRICT` tables and `CREATE ... IF NOT EXISTS`. Only
+   add tables or columns with defaults; never change what an existing
+   column means.
+2. **Lists of files** (a new kind of playlist or album): no new table, just
+   a new `kind` string for `collections` and an `AlbumStore` opened with it.
+3. **Per-file tags** for a new media type: a JSON column next to `media`
+   (read together, rarely queried), or real columns plus an index when
+   listings filter or sort by them.
+4. **If the data already lived in a JSON file:** add the file to
+   `SIDE_FILES` in `library/tables.rs`, a parse arm in `parse`, an insert in
+   `import_one` and a read-back check in `verify_one`. It then moves with
+   the same guarantees: one transaction, read back before commit, old file
+   renamed not deleted, JSON kept on any failure.
+5. **Backups:** if it should come back on a new PC, add a table key to
+   `TABLE_KEYS` in `library/backup.rs` (as `__playlists__` was).
+6. **Tests:** a unit test for the store on both `Persist::Db` and
+   `Persist::Json`, and an upgrade test like `tests/sqlite.rs` that builds
+   the previous version's layout and checks nothing changed after the move.

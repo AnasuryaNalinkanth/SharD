@@ -147,20 +147,30 @@ In priority order. Details and test results in DEVLOG.
     follow-ups: skip songs already in the library before downloading,
     multi-disc numbering, a Music "Import album" shortcut.
 
-14. **0.10.0 (built 2026-12-11, not released): file index on SQLite.**
+14. **0.10.0 (released 2026-12-18): file index on SQLite.**
     `users/<id>/index.db` (SQLite compiled into the exe) replaces one JSON
     file per manifest; existing profiles are moved over on first start with a
     read-back check and the old folder kept. Plan and later stages
     (folders/albums/playlists/recents/backup refs into the database, queries
     instead of whole-library scans): [SQLITE_PLAN.md](SQLITE_PLAN.md).
-    Still to do: test the move on a copy of the real library, then the real one.
+    Tested on the user's real library 2026-12-12.
+
+15. **0.11.0 (built 2026-12-18, not released): everything in the database.**
+    Folders, photo albums, music playlists, recently opened files and backup
+    references move from JSON files into `index.db` on first start (checked,
+    old files kept, JSON stays in use on any failure). Listings, trash,
+    versions and clean-up are database queries instead of whole-library
+    scans. Rule from now on: every new kind of data (new media types
+    included) lives in `index.db` and is moved in automatically
+    ([SQLITE_PLAN.md](SQLITE_PLAN.md), section 10). Still to do: test the
+    move on a copy of the real library, then the real one.
 
 Not in this round: Android, iOS.
 
 ## Later
 
-SQLite stages 3 and 4, an installer that bundles everything SharD needs,
-then Linux, macOS, Android, iOS.
+An installer that bundles everything SharD needs, then Linux, macOS,
+Android, iOS.
 
 ## Rules that stay
 
