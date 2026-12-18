@@ -280,8 +280,7 @@ impl FileEngine {
         let mut total = ReconcileReport { manifest_temp_removed: self.store.remove_stale_temp_files(), ..Default::default() };
         let targets: Vec<DynStorage> =
             self.adapters.read().unwrap().iter().filter(|(n, _)| include_remote || n.as_str() == "local").map(|(_, a)| a.clone()).collect();
-        let referenced: HashSet<String> =
-            self.store.items().iter().flat_map(|(_, s)| s.manifest.chunks.iter().map(|c| c.storage_ref.clone())).collect();
+        let referenced: HashSet<String> = self.store.storage_refs();
         for a in targets {
             total.storage_temp_removed += a.remove_stale_temp_files();
             if a.caps().can_list {

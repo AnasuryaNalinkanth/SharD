@@ -1,13 +1,15 @@
-//! Folders: `{id: name, parent, times}` in `folders.json` next to the
-//! manifests (`{"v": 1, "folders": {...}}`, the Python layout). A folder in
-//! the trash hides everything under it.
+//! Folders: `{id: name, parent, times}`, one row each in the `folders` table
+//! of the file index (0.11.0+), or in `folders.json` next to the manifests
+//! (`{"v": 1, "folders": {...}}`, the Python layout) for profiles not moved
+//! yet. A folder in the trash hides everything under it. The whole tree is
+//! kept in RAM (it is small); each change writes only the rows it touched.
 
 use std::collections::{BTreeMap, HashSet};
-use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde_json::{json, Map, Value};
 
+use super::tables::{self, Persist};
 use crate::error::{Error, Result};
 use crate::util;
 
@@ -43,12 +45,22 @@ impl Folder {
 }
 
 pub struct FolderStore {
-    pub path: PathBuf,
+    pub persist: Persist,
     data: Mutex<BTreeMap<String, Folder>>,
 }
 
 impl FolderStore {
-    pub fn open(path: &Path) -> FolderStore {
+    pub fn open(persist: &Persist) -> FolderStore {
+        let path = match persist {
+            Persist::Db(db) => {
+                let data = db.with(tables::load_folders).unwrap_or_else(|e| {
+                    crate::log_warn!("Could not read the folders: {e}");
+                    BTreeMap::new()
+                });
+                return FolderStore { persist: persist.clone(), data: Mutex::new(data) };
+            }
+            Persist::Json(p) => p.as_path(),
+        };
         let mut out = BTreeMap::new();
         if let Some(Value::Object(raw)) = util::read_json(path) {
             if let Some(Value::Object(fs)) = raw.get("folders") {
@@ -61,12 +73,28 @@ impl FolderStore {
                 }
             }
         }
-        FolderStore { path: path.to_path_buf(), data: Mutex::new(out) }
+        FolderStore { persist: persist.clone(), data: Mutex::new(out) }
     }
 
-    fn write(&self, data: &BTreeMap<String, Folder>) -> Result<()> {
-        let folders: Map<String, Value> = data.iter().map(|(k, v)| (k.clone(), v.to_value())).collect();
-        util::write_json_pretty(&self.path, &json!({"v": 1, "folders": folders}), 1)
+    /// Save after a change to the folders named in `changed` (a missing one
+    /// was removed). The database writes those rows in one transaction; the
+    /// JSON file is rewritten whole.
+    fn write<'a>(&self, data: &BTreeMap<String, Folder>, changed: impl IntoIterator<Item = &'a String>) -> Result<()> {
+        match &self.persist {
+            Persist::Db(db) => db.transaction(|tx| {
+                for id in changed {
+                    match data.get(id) {
+                        Some(f) => tables::put_folder(tx, id, f)?,
+                        None => tables::delete_folder(tx, id)?,
+                    }
+                }
+                Ok(())
+            }),
+            Persist::Json(path) => {
+                let folders: Map<String, Value> = data.iter().map(|(k, v)| (k.clone(), v.to_value())).collect();
+                util::write_json_pretty(path, &json!({"v": 1, "folders": folders}), 1)
+            }
+        }
     }
 
     pub fn export(&self) -> BTreeMap<String, Folder> {
@@ -156,7 +184,10 @@ impl FolderStore {
         let id = util::new_id();
         let now = util::now();
         data.insert(id.clone(), Folder { name: name.into(), parent: parent.into(), created_at: now, updated_at: now, trashed_at: None });
-        self.write(&data)?;
+        if let Err(e) = self.write(&data, [&id]) {
+            data.remove(&id);
+            return Err(e);
+        }
         Ok(id)
     }
 
@@ -176,7 +207,8 @@ impl FolderStore {
             f.name = n.to_string();
         }
         f.updated_at = util::now();
-        self.write(&data)
+        let id = id.to_string();
+        self.write(&data, [&id])
     }
 
     pub fn set_trashed(&self, id: &str, trashed: bool) -> Result<()> {
@@ -193,7 +225,8 @@ impl FolderStore {
             f.parent = String::new(); // its old place is gone or still in the trash
         }
         f.updated_at = util::now();
-        self.write(&data)
+        let id = id.to_string();
+        self.write(&data, [&id])
     }
 
     pub fn remove(&self, ids: &HashSet<String>) -> Result<()> {
@@ -201,27 +234,29 @@ impl FolderStore {
         for id in ids {
             data.remove(id);
         }
-        self.write(&data)
+        self.write(&data, ids)
     }
 
     /// Add folders from a backup that this PC doesn't have yet.
     pub fn merge(&self, folders: &Value) -> usize {
-        let mut added = 0;
+        let mut added = Vec::new();
         let mut data = self.data.lock().unwrap();
         if let Value::Object(m) = folders {
             for (id, f) in m {
                 if util::is_id(id) && !data.contains_key(id) {
                     if let Some(folder) = Folder::from_value(f) {
                         data.insert(id.clone(), folder);
-                        added += 1;
+                        added.push(id.clone());
                     }
                 }
             }
         }
-        if added > 0 {
-            let _ = self.write(&data);
+        if !added.is_empty() {
+            if let Err(e) = self.write(&data, &added) {
+                crate::log_warn!("Could not save restored folders: {e}");
+            }
         }
-        added
+        added.len()
     }
 }
 
@@ -229,10 +264,8 @@ impl FolderStore {
 mod tests {
     use super::*;
 
-    #[test]
-    fn tree_rules() {
-        let d = tempfile::tempdir().unwrap();
-        let s = FolderStore::open(&d.path().join("folders.json"));
+    fn tree_rules_with(p: Persist) {
+        let s = FolderStore::open(&p);
         let a = s.create("A", "").unwrap();
         let b = s.create("B", &a).unwrap();
         assert_eq!(s.path_of(&b), "A/B");
@@ -242,7 +275,18 @@ mod tests {
         assert!(s.create("C", &b).is_err());
         s.set_trashed(&a, false).unwrap();
         assert_eq!(s.descendants(&a).len(), 2);
-        let again = FolderStore::open(&d.path().join("folders.json"));
+        let again = FolderStore::open(&p);
         assert_eq!(again.export(), s.export());
+        let gone: HashSet<String> = s.descendants(&a);
+        s.remove(&gone).unwrap();
+        assert!(FolderStore::open(&p).export().is_empty());
+    }
+
+    #[test]
+    fn tree_rules() {
+        let d = tempfile::tempdir().unwrap();
+        tree_rules_with(Persist::Json(d.path().join("folders.json")));
+        let db = std::sync::Arc::new(crate::index_db::IndexDb::open(&d.path().join("index.db")).unwrap());
+        tree_rules_with(Persist::Db(db));
     }
 }

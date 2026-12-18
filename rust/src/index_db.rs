@@ -18,8 +18,16 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use crate::error::{Error, Result};
 use crate::manifest::{ChunkEntry, Manifest, MediaTags, Stored};
 
-/// Bump with an upgrade step in `upgrade()`.
-pub const SCHEMA_VERSION: i64 = 1;
+/// Bump with an upgrade step in `upgrade()`. Every kind of data SharD keeps
+/// about a user's library goes in this database (see docs/SQLITE_PLAN.md,
+/// "Adding a new kind of data"): a new kind gets its tables in a new schema
+/// step here, and any JSON file it used to live in is moved in by
+/// `library::tables::migrate_side_files`.
+///
+/// 1 (0.10.0): files + chunks.
+/// 2 (0.11.0): folders, collections (photo albums, music playlists, and any
+///    future kind of list), recents, backup_refs.
+pub const SCHEMA_VERSION: i64 = 2;
 
 const SCHEMA_V1: &str = "
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
@@ -56,6 +64,43 @@ CREATE TABLE IF NOT EXISTS chunks (
   storage_ref TEXT NOT NULL,
   PRIMARY KEY (file_id, sequence)
 ) STRICT, WITHOUT ROWID;
+";
+
+const SCHEMA_V2: &str = "
+CREATE TABLE IF NOT EXISTS folders (
+  id         TEXT PRIMARY KEY,
+  name       TEXT NOT NULL,
+  parent     TEXT NOT NULL DEFAULT '',
+  created_at REAL NOT NULL DEFAULT 0,
+  updated_at REAL NOT NULL DEFAULT 0,
+  trashed_at REAL
+) STRICT;
+CREATE TABLE IF NOT EXISTS collections (
+  kind       TEXT NOT NULL,
+  id         TEXT NOT NULL,
+  name       TEXT NOT NULL,
+  created_at REAL NOT NULL DEFAULT 0,
+  updated_at REAL NOT NULL DEFAULT 0,
+  PRIMARY KEY (kind, id)
+) STRICT;
+CREATE TABLE IF NOT EXISTS collection_files (
+  kind          TEXT NOT NULL,
+  collection_id TEXT NOT NULL,
+  pos           INTEGER NOT NULL,
+  file_id       TEXT NOT NULL,
+  PRIMARY KEY (kind, collection_id, pos),
+  FOREIGN KEY (kind, collection_id) REFERENCES collections(kind, id) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS collection_files_file ON collection_files(file_id);
+CREATE TABLE IF NOT EXISTS recents (
+  file_id   TEXT PRIMARY KEY,
+  opened_at REAL NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS backup_refs (
+  key   TEXT PRIMARY KEY,
+  ref   TEXT,
+  dirty INTEGER NOT NULL DEFAULT 0
+) STRICT;
 ";
 
 const FILE_COLS: &str = "id, original_filename, size_bytes, sha256, chunk_size, provider, version, encryption_scheme, \
@@ -115,6 +160,9 @@ impl IndexDb {
         if have < 1 {
             tx.execute_batch(SCHEMA_V1)?;
         }
+        if have < 2 {
+            tx.execute_batch(SCHEMA_V2)?;
+        }
         if have < SCHEMA_VERSION {
             meta_set(&tx, "schema_version", &SCHEMA_VERSION.to_string())?;
         }
@@ -129,6 +177,12 @@ impl IndexDb {
         let out = f(&tx)?;
         tx.commit()?;
         Ok(out)
+    }
+
+    /// Run `f` with the connection (reads, or single statements).
+    pub fn with<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        let conn = self.conn.lock();
+        f(&conn)
     }
 
     pub fn meta(&self, key: &str) -> Result<Option<String>> {
@@ -293,22 +347,130 @@ fn finish(row: Row) -> Option<(String, Stored)> {
 }
 
 pub fn load_all(conn: &Connection) -> Result<HashMap<String, Stored>> {
-    let mut rows: HashMap<String, Row> = HashMap::new();
+    Ok(select(conn, &FileFilter::default())?.into_iter().collect())
+}
+
+/// Which files `select` returns. Every field narrows the result; the
+/// default is every file.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FileFilter {
+    /// only current copies (`version_of` empty), not older versions
+    pub current: bool,
+    /// only older versions of this file
+    pub versions_of: Option<String>,
+    /// only files whose own `trashed_at` is set
+    pub trashed: bool,
+    pub starred: bool,
+    /// only files whose `folder_id` is one of these ("" = top level)
+    pub folders: Option<Vec<String>>,
+    /// only encrypted files
+    pub encrypted: bool,
+}
+
+impl FileFilter {
+    /// Current copies only (no older versions).
+    pub fn current() -> FileFilter {
+        FileFilter { current: true, ..Default::default() }
+    }
+
+    /// The older versions of `id`.
+    pub fn versions_of(id: &str) -> FileFilter {
+        FileFilter { versions_of: Some(id.to_string()), ..Default::default() }
+    }
+
+    /// The same test in Rust (the JSON fallback, and checks in tests).
+    pub fn matches(&self, m: &Manifest) -> bool {
+        (!self.current || m.version_of.is_empty())
+            && self.versions_of.as_ref().is_none_or(|v| m.version_of == *v)
+            && (!self.trashed || m.trashed_at.is_some())
+            && (!self.starred || m.starred)
+            && self.folders.as_ref().is_none_or(|f| f.contains(&m.folder_id))
+            && (!self.encrypted || m.encrypted())
+    }
+
+    fn sql(&self) -> Result<(String, Vec<String>)> {
+        let mut w: Vec<String> = vec!["1".into()];
+        let mut p: Vec<String> = Vec::new();
+        if self.current {
+            w.push("version_of = ''".into());
+        }
+        if let Some(v) = &self.versions_of {
+            p.push(v.clone());
+            w.push(format!("version_of = ?{}", p.len()));
+        }
+        if self.trashed {
+            w.push("trashed_at IS NOT NULL".into());
+        }
+        if self.starred {
+            w.push("starred <> 0".into());
+        }
+        if let Some(f) = &self.folders {
+            p.push(serde_json::to_string(f)?);
+            w.push(format!("folder_id IN (SELECT value FROM json_each(?{}))", p.len()));
+        }
+        if self.encrypted {
+            p.push(crate::manifest::ENCRYPTION_AES_GCM.to_string());
+            w.push(format!("encryption_scheme = ?{}", p.len()));
+        }
+        Ok((w.join(" AND "), p))
+    }
+}
+
+/// The files that pass `f`, sorted by id, with their pieces. Rows that no
+/// longer pass `validate()` are logged and left out, as unreadable JSON files
+/// were.
+pub fn select(conn: &Connection, f: &FileFilter) -> Result<Vec<(String, Stored)>> {
+    let (cond, p) = f.sql()?;
+    let p = rusqlite::params_from_iter(p.iter());
+    let mut rows: Vec<Row> = Vec::new();
+    let mut at: HashMap<String, usize> = HashMap::new();
     {
-        let mut stmt = conn.prepare(&format!("SELECT {FILE_COLS} FROM files"))?;
-        for r in stmt.query_map([], read_row)? {
+        let mut stmt = conn.prepare(&format!("SELECT {FILE_COLS} FROM files WHERE {cond} ORDER BY id"))?;
+        for r in stmt.query_map(p.clone(), read_row)? {
             let r = r?;
-            rows.insert(r.id.clone(), r);
+            at.insert(r.id.clone(), rows.len());
+            rows.push(r);
         }
     }
-    let mut stmt = conn.prepare("SELECT file_id, sequence, offset, length, sha256, storage_ref FROM chunks ORDER BY file_id, sequence")?;
-    for c in stmt.query_map([], read_chunk)? {
+    if rows.is_empty() {
+        return Ok(vec![]);
+    }
+    let sql = format!(
+        "SELECT file_id, sequence, offset, length, sha256, storage_ref FROM chunks WHERE file_id IN (SELECT id FROM files WHERE {cond}) ORDER BY file_id, sequence"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    for c in stmt.query_map(p, read_chunk)? {
         let (fid, c) = c?;
-        if let Some(row) = rows.get_mut(&fid) {
-            row.m.chunks.push(c);
+        if let Some(i) = at.get(&fid) {
+            rows[*i].m.chunks.push(c);
         }
     }
-    Ok(rows.into_values().filter_map(finish).collect())
+    Ok(rows.into_iter().filter_map(finish).collect())
+}
+
+/// How many older versions each file has (files with none are left out).
+pub fn version_counts(conn: &Connection) -> Result<HashMap<String, usize>> {
+    let mut stmt = conn.prepare("SELECT version_of, count(*) FROM files WHERE version_of <> '' GROUP BY version_of")?;
+    let out = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as usize)))?.collect::<rusqlite::Result<_>>()?;
+    Ok(out)
+}
+
+pub fn version_count(conn: &Connection, id: &str) -> Result<usize> {
+    let n: i64 = conn.query_row("SELECT count(*) FROM files WHERE version_of = ?1", params![id], |r| r.get(0))?;
+    Ok(n as usize)
+}
+
+pub fn ids(conn: &Connection) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare("SELECT id FROM files ORDER BY id")?;
+    let out = stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    Ok(out)
+}
+
+/// Every storage reference any file's pieces point at.
+pub fn storage_refs(conn: &Connection) -> Result<std::collections::HashSet<String>> {
+    let mut stmt = conn.prepare("SELECT DISTINCT storage_ref FROM chunks")?;
+    let out = stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    Ok(out)
 }
 
 pub fn get(conn: &Connection, id: &str) -> Result<Option<Stored>> {

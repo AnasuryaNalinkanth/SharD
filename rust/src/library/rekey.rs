@@ -299,7 +299,7 @@ impl KeyChange {
             Some(Value::Object(m)) => m,
             _ => Map::new(),
         };
-        let items: Vec<_> = lib.store().items().into_iter().filter(|(_, s)| s.manifest.encrypted() && s.manifest.key_ref.as_deref() != Some(&new.key_ref())).collect();
+        let items: Vec<_> = lib.store().select(&crate::manifest::FileFilter { encrypted: true, ..Default::default() }).into_iter().filter(|(_, s)| s.manifest.encrypted() && s.manifest.key_ref.as_deref() != Some(&new.key_ref())).collect();
         *self.progress.lock().unwrap() = (0, items.len() as u64);
         let mut skipped = Vec::new();
         for (fid, s) in items {
@@ -367,7 +367,7 @@ impl KeyChange {
         lib.keyring().set_primary(&new.key_id)?;
         let skipped: HashSet<String> = j.get("skipped").and_then(|s| s.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
         for _ in 0..3 {
-            let left = lib.store().items().into_iter().any(|(fid, s)| s.manifest.encrypted() && s.manifest.key_ref.as_deref() != Some(&new.key_ref()) && !skipped.contains(&fid));
+            let left = lib.store().select(&crate::manifest::FileFilter { encrypted: true, ..Default::default() }).into_iter().any(|(fid, s)| s.manifest.encrypted() && s.manifest.key_ref.as_deref() != Some(&new.key_ref()) && !skipped.contains(&fid));
             if !left {
                 break;
             }
@@ -397,7 +397,7 @@ impl KeyChange {
             }
         };
         let done: HashSet<String> = state.get("done").and_then(|d| d.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
-        let items: Vec<_> = lib.store().items().into_iter().filter(|(_, s)| s.manifest.encrypted() && !s.manifest.chunks.is_empty()).collect();
+        let items: Vec<_> = lib.store().select(&crate::manifest::FileFilter { encrypted: true, ..Default::default() }).into_iter().filter(|(_, s)| s.manifest.encrypted() && !s.manifest.chunks.is_empty()).collect();
         let done_n: u64 = items.iter().filter(|(f, _)| done.contains(f)).map(|(_, s)| s.manifest.chunks.len() as u64).sum();
         let total: u64 = items.iter().map(|(_, s)| s.manifest.chunks.len() as u64).sum();
         *self.progress.lock().unwrap() = (done_n, total);
@@ -525,7 +525,7 @@ impl KeyChange {
     }
 
     fn do_cleanup(&self, lib: &Library, j: &Map<String, Value>, new: &MasterKey) -> Result<()> {
-        let mut still: HashSet<String> = lib.store().items().into_iter().filter(|(_, s)| s.manifest.encrypted()).filter_map(|(_, s)| s.manifest.key_ref.clone()).collect();
+        let mut still: HashSet<String> = lib.store().select(&crate::manifest::FileFilter { encrypted: true, ..Default::default() }).into_iter().filter(|(_, s)| s.manifest.encrypted()).filter_map(|(_, s)| s.manifest.key_ref.clone()).collect();
         still.extend(lib.transfers.key_refs());
         lib.activity.reseal(new); // entries added during the change
         if let Some(b) = lib.backup() {

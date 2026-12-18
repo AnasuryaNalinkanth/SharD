@@ -8,6 +8,7 @@ pub mod backup;
 pub mod folders;
 pub mod rekey;
 pub mod sync;
+pub mod tables;
 pub mod thumbnails;
 pub mod transfers;
 
@@ -25,7 +26,7 @@ use crate::crypto::Keyring;
 use crate::engine::streaming::{ChunkCache, RangeReader};
 use crate::engine::{FileEngine, RetryPolicy};
 use crate::error::{Error, Result};
-use crate::manifest::{Manifest, ManifestStore, Stored};
+use crate::manifest::{FileFilter, Manifest, ManifestStore, Stored};
 use crate::storage::discord::{DiscordStorage, Net};
 use crate::storage::local::LocalStorage;
 use crate::storage::DynStorage;
@@ -126,20 +127,36 @@ impl FileInfo {
     }
 }
 
-/// When each file was last opened (this PC only; not backed up).
+/// When each file was last opened (this PC only; not backed up). The
+/// `recents` table of the file index (0.11.0+), or `recents.json`.
 pub struct RecentStore {
-    path: PathBuf,
+    persist: tables::Persist,
     lock: Mutex<()>,
 }
 
 impl RecentStore {
-    pub fn load(&self) -> HashMap<String, f64> {
-        util::read_json_object(&self.path).into_iter().filter_map(|(k, v)| util::as_f64(Some(&v)).map(|f| (k, f))).collect()
+    pub fn open(persist: &tables::Persist) -> RecentStore {
+        RecentStore { persist: persist.clone(), lock: Mutex::new(()) }
     }
 
+    pub fn load(&self) -> HashMap<String, f64> {
+        match &self.persist {
+            tables::Persist::Db(db) => db.with(tables::load_recents).unwrap_or_else(|e| {
+                crate::log_warn!("Could not read recently opened files: {e}");
+                HashMap::new()
+            }),
+            tables::Persist::Json(path) => {
+                util::read_json_object(path).into_iter().filter_map(|(k, v)| util::as_f64(Some(&v)).map(|f| (k, f))).collect()
+            }
+        }
+    }
+
+    /// Apply `f` to the whole list and save what changed (only those rows
+    /// in the database). `f` returns false when nothing changed.
     fn change(&self, f: impl FnOnce(&mut HashMap<String, f64>) -> bool) {
         let _g = self.lock.lock().unwrap();
-        let mut d = self.load();
+        let before = self.load();
+        let mut d = before.clone();
         if !f(&mut d) {
             return;
         }
@@ -149,8 +166,24 @@ impl RecentStore {
             v.truncate(RECENT_LIMIT);
             d = v.into_iter().collect();
         }
-        let m: serde_json::Map<String, Value> = d.into_iter().map(|(k, v)| (k, json!(v))).collect();
-        let _ = util::write_json(&self.path, &Value::Object(m));
+        let r = match &self.persist {
+            tables::Persist::Db(db) => db.transaction(|tx| {
+                for k in before.keys().filter(|k| !d.contains_key(*k)) {
+                    tables::delete_recent(tx, k)?;
+                }
+                for (k, t) in d.iter().filter(|(k, t)| before.get(*k).map(|b| b.to_bits()) != Some(t.to_bits())) {
+                    tables::put_recent(tx, k, *t)?;
+                }
+                Ok(())
+            }),
+            tables::Persist::Json(path) => {
+                let m: serde_json::Map<String, Value> = d.into_iter().map(|(k, v)| (k, json!(v))).collect();
+                util::write_json(path, &Value::Object(m))
+            }
+        };
+        if let Err(e) = r {
+            crate::log_warn!("Could not save recently opened files: {e}");
+        }
     }
 
     pub fn touch(&self, id: &str) {
@@ -205,8 +238,10 @@ pub struct Library {
     pub thumbs: Arc<ThumbnailCache>,
     pub folders: Arc<FolderStore>,
     pub albums: Arc<AlbumStore>,
-    /// music playlists: same shape as photo albums, in playlists.json
+    /// music playlists: same shape as photo albums (collection kind "playlist")
     pub playlists: Arc<AlbumStore>,
+    /// where folders, albums, playlists, recents and backup references live
+    pub side: tables::Persist,
     pub music_scanning: std::sync::atomic::AtomicBool,
     /// tags an import already knows (album, track number…), applied over the
     /// file's own tags once its upload is stored
@@ -258,17 +293,28 @@ impl Library {
         let engine = Arc::new(engine);
         let base = engine.store.root.parent().unwrap_or(root).to_path_buf();
         let activity = Arc::new(ActivityLog::open(&base.join("activity"), engine.keyring.clone())?);
+        // folders, albums, playlists, recents and backup references: in the
+        // file index once their JSON files moved in (automatic, see tables.rs)
+        let side = match tables::open_side_tables(engine.store.db(), &base) {
+            Some(db) => tables::Persist::Db(db),
+            None => tables::Persist::Json(base.clone()),
+        };
+        let json = |name: &str| match &side {
+            tables::Persist::Db(db) => tables::Persist::Db(db.clone()),
+            tables::Persist::Json(dir) => tables::Persist::Json(dir.join(name)),
+        };
         let lib = Arc::new_cyclic(|me: &Weak<Library>| Library {
             root: base.clone(),
             net: net.clone(),
             thumbs: Arc::new(ThumbnailCache::open(&base.join("thumbnails"))),
-            folders: Arc::new(FolderStore::open(&base.join("folders.json"))),
-            albums: Arc::new(AlbumStore::open(&base.join("albums.json"))),
-            playlists: Arc::new(AlbumStore::open(&base.join("playlists.json"))),
+            folders: Arc::new(FolderStore::open(&json("folders.json"))),
+            albums: Arc::new(AlbumStore::open(&json("albums.json"), tables::KIND_ALBUM)),
+            playlists: Arc::new(AlbumStore::open(&json("playlists.json"), tables::KIND_PLAYLIST)),
             music_scanning: Default::default(),
             tag_hints: Default::default(),
             stream_stats: Mutex::new(Vec::new()),
-            recents: RecentStore { path: base.join("recents.json"), lock: Mutex::new(()) },
+            recents: RecentStore::open(&json("recents.json")),
+            side: side.clone(),
             activity: activity.clone(),
             chunk_cache: Arc::new(ChunkCache::default()),
             backup: RwLock::new(None),
@@ -320,7 +366,7 @@ impl Library {
                 self.engine.clone(),
                 self.thumbs.clone(),
                 self.engine.keyring.clone().expect("keyring"),
-                &self.root.join("catalog_refs.json"),
+                backup::RefStore::open(&self.side, &self.root.join("catalog_refs.json")),
                 self.folders.clone(),
                 self.albums.clone(),
                 self.activity.clone(),
@@ -436,21 +482,11 @@ impl Library {
 
     // --- file info --------------------------------------------------------------------
 
-    fn version_counts(items: &[(String, Stored)]) -> HashMap<String, usize> {
-        let mut c = HashMap::new();
-        for (_, s) in items {
-            if !s.manifest.version_of.is_empty() {
-                *c.entry(s.manifest.version_of.clone()).or_insert(0) += 1;
-            }
-        }
-        c
-    }
-
     pub fn info(&self, id: &str, s: &Stored, versions: Option<usize>) -> FileInfo {
         let m = &s.manifest;
         let mime = guess_mime(&m.original_filename);
         let folder = self.folders.resolve(&m.folder_id);
-        let versions = versions.unwrap_or_else(|| Self::version_counts(&self.store().items()).get(id).copied().unwrap_or(0));
+        let versions = versions.unwrap_or_else(|| self.store().version_count(id));
         FileInfo {
             id: id.into(),
             name: m.original_filename.clone(),
@@ -553,7 +589,7 @@ impl Library {
             }
             let where_ = self.folders.resolve(&m.folder_id);
             let name = util::fold(&m.original_filename);
-            let same = self.store().items().into_iter().filter(|(fid, s)| {
+            let same = self.store().select(&FileFilter::current()).into_iter().filter(|(fid, s)| {
                 let o = &s.manifest;
                 fid != id && o.version_of.is_empty() && !self.in_trash(o) && util::fold(&o.original_filename) == name && self.folders.resolve(&o.folder_id) == where_
             });
@@ -574,7 +610,7 @@ impl Library {
 
     async fn backup_versions(&self, id: &str) {
         let ids: Vec<String> = std::iter::once(id.to_string())
-            .chain(self.store().items().into_iter().filter(|(_, s)| s.manifest.version_of == id).map(|(f, _)| f))
+            .chain(self.store().select(&FileFilter::versions_of(id)).into_iter().map(|(f, _)| f))
             .collect();
         for f in ids {
             self.backup_file(&f).await;
@@ -593,10 +629,8 @@ impl Library {
 
     /// `old` and its older copies become versions of `new`.
     fn make_current(&self, new: &str, old: &str) -> Result<()> {
-        for (fid, s) in self.store().items() {
-            if s.manifest.version_of == old {
-                self.set_meta(&fid, |m| m.version_of = new.to_string())?;
-            }
+        for (fid, _) in self.store().select(&FileFilter::versions_of(old)) {
+            self.set_meta(&fid, |m| m.version_of = new.to_string())?;
         }
         self.set_meta(old, |m| {
             m.version_of = new.to_string();
@@ -616,7 +650,7 @@ impl Library {
     /// Older copies of a file, newest first.
     pub fn versions(&self, id: &str) -> Vec<FileInfo> {
         let mut out: Vec<FileInfo> =
-            self.store().items().into_iter().filter(|(_, s)| s.manifest.version_of == id).map(|(f, s)| self.info(&f, &s, Some(0))).collect();
+            self.store().select(&FileFilter::versions_of(id)).into_iter().map(|(f, s)| self.info(&f, &s, Some(0))).collect();
         out.sort_by(|a, b| b.created_ts.partial_cmp(&a.created_ts).unwrap_or(std::cmp::Ordering::Equal));
         out
     }
@@ -665,8 +699,17 @@ impl Library {
             }
             _ => None,
         };
-        let items = self.store().items();
-        let counts = Self::version_counts(&items);
+        // the database narrows it down (current copies, starred, trashed,
+        // these folders); the rest (folder trash, names, kinds) is checked here
+        let filter = FileFilter {
+            current: true,
+            starred: s.starred,
+            trashed: s.trash,
+            folders: scope.as_ref().map(|sc| sc.iter().cloned().collect()),
+            ..Default::default()
+        };
+        let items = self.store().select(&filter);
+        let counts = self.store().version_counts();
         let mut out = Vec::new();
         for (fid, st) in &items {
             let m = &st.manifest;
@@ -808,7 +851,7 @@ impl Library {
     // --- albums --------------------------------------------------------------------------
 
     fn live(&self) -> HashMap<String, Stored> {
-        self.store().items().into_iter().filter(|(_, s)| s.manifest.version_of.is_empty() && !self.in_trash(&s.manifest)).collect()
+        self.store().select(&FileFilter::current()).into_iter().filter(|(_, s)| !self.in_trash(&s.manifest)).collect()
     }
 
     fn album_value(&self, id: &str, a: &albums::Album, live: &HashMap<String, Stored>) -> Value {
@@ -829,7 +872,7 @@ impl Library {
         let a = self.albums.get(id)?;
         let live = self.live();
         let mut out = self.album_value(id, &a, &live);
-        let counts = Self::version_counts(&self.store().items());
+        let counts = self.store().version_counts();
         out["files"] = Value::Array(
             a.files.iter().filter_map(|f| live.get(f).map(|s| self.info(f, s, Some(counts.get(f).copied().unwrap_or(0))).to_value())).collect(),
         );
@@ -970,7 +1013,20 @@ impl Library {
             let m = self.store().load(fid)?;
             add(fid, &m.original_filename);
         }
-        let live: Vec<(String, Stored)> = self.store().items().into_iter().filter(|(_, s)| s.manifest.version_of.is_empty() && !self.in_trash(&s.manifest)).collect();
+        let mut inside_any: HashSet<String> = HashSet::new();
+        for folder_id in folder_ids {
+            self.folders.get(folder_id)?;
+            inside_any.extend(self.folders.descendants(folder_id));
+        }
+        let live: Vec<(String, Stored)> = if folder_ids.is_empty() {
+            vec![]
+        } else {
+            self.store()
+                .select(&FileFilter { current: true, folders: Some(inside_any.into_iter().collect()), ..Default::default() })
+                .into_iter()
+                .filter(|(_, s)| !self.in_trash(&s.manifest))
+                .collect()
+        };
         for folder_id in folder_ids {
             let top = self.folders.get(folder_id)?.name;
             let base = self.folders.path_of(folder_id);
@@ -1106,7 +1162,7 @@ impl Library {
         self.folders.get(id)?;
         let gone = self.folders.descendants(id);
         let files: Vec<String> =
-            self.store().items().into_iter().filter(|(_, s)| gone.contains(&s.manifest.folder_id) && s.manifest.version_of.is_empty()).map(|(f, _)| f).collect();
+            self.store().select(&FileFilter { current: true, folders: Some(gone.iter().cloned().collect()), ..Default::default() }).into_iter().map(|(f, _)| f).collect();
         for f in &files {
             self.delete(f).await?;
         }
@@ -1119,7 +1175,7 @@ impl Library {
     pub async fn empty_trash(&self) -> Result<Value> {
         let mut doomed: HashSet<String> = self.folders.export().keys().filter(|f| self.folders.in_trash(f)).cloned().collect();
         let files: Vec<String> =
-            self.store().items().into_iter().filter(|(_, s)| self.in_trash(&s.manifest) && s.manifest.version_of.is_empty()).map(|(f, _)| f).collect();
+            self.store().select(&FileFilter::current()).into_iter().filter(|(_, s)| self.in_trash(&s.manifest)).map(|(f, _)| f).collect();
         let mut failed = 0;
         for f in &files {
             if let Err(e) = self.delete(f).await {
@@ -1128,7 +1184,7 @@ impl Library {
             }
         }
         if failed > 0 {
-            let still: HashSet<String> = self.store().items().into_iter().filter(|(_, s)| s.manifest.version_of.is_empty()).map(|(_, s)| s.manifest.folder_id.clone()).collect();
+            let still: HashSet<String> = self.store().select(&FileFilter::current()).into_iter().map(|(_, s)| s.manifest.folder_id.clone()).collect();
             doomed.retain(|f| self.folders.descendants(f).is_disjoint(&still));
         }
         self.folders.remove(&doomed)?;
@@ -1186,10 +1242,8 @@ impl Library {
 
     /// For good. Deleting a current file deletes its older copies too.
     pub async fn delete(&self, id: &str) -> Result<()> {
-        for (fid, s) in self.store().items() {
-            if s.manifest.version_of == id {
-                self.delete_one(&fid).await?;
-            }
+        for (fid, _) in self.store().select(&FileFilter::versions_of(id)) {
+            self.delete_one(&fid).await?;
         }
         self.delete_one(id).await
     }
