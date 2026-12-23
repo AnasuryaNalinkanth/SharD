@@ -49,6 +49,36 @@ for t in "yt-dlp --version" "ffmpeg -version" "ffprobe -version" "deno --version
 done
 [ $got = 0 ] || grep -q "GitHub answered 403" "$data/logs/shard.log" || bad "getting the media tools"
 
+# signed out: the Copy button, and the address the browser gets for the sign-in
+# (places from the middle of the page, which holds the sign-in card)
+click_middle() {
+  osascript -e 'on run {dx, dy}
+    tell application "System Events" to tell (first process whose frontmost is true)
+      set {x, y} to position of window 1
+      set {w, h} to size of window 1
+      click at {x + (w div 2) + dx, y + 32 + ((h - 32) div 2) + dy}
+    end tell
+  end run' -- "$1" "$2" > /dev/null 2>&1
+}
+callback=http://127.0.0.1:53134/auth/callback
+echo nothing | pbcopy
+open /Applications/SharD.app
+until_ok 20 has_window; sleep 6
+shot 0-setup
+click_middle 151 60; sleep 1
+check "Copy fills the clipboard (now: $(pbpaste))" test "$(pbpaste)" = "$callback"
+keys q; until_ok 15 gone
+echo '{"discord_client_id": "100000000000000001"}' > "$data/app.json"
+open /Applications/SharD.app
+until_ok 20 has_window; sleep 6
+click_middle 0 -34; sleep 3
+visited() { sqlite3 "file:$HOME/Library/Safari/History.db?mode=ro" 'select url from history_items' 2> /dev/null | grep -F "discord.com" | grep -qF "http%3A%2F%2F127.0.0.1%3A53134%2Fauth%2Fcallback"; }
+check "the browser gets the whole sign-in address" until_ok 30 visited
+open /Applications/SharD.app; until_ok 10 is_front; sleep 1
+shot 0-waiting-for-discord
+keys q; check "it quits" until_ok 15 gone
+pkill -x Safari; rm -f "$data/app.json"
+
 # a signed-in profile with a few files
 id=100000000000000001
 mkdir -p "$data/users/$id"

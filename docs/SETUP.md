@@ -78,7 +78,7 @@ picked when making it (1 to 30) pass, so send it privately.
 
 | What you see | Fix |
 |---|---|
-| Discord says `Invalid OAuth2 redirect_uri` | The redirect in the Developer Portal must match `http://127.0.0.1:53134/auth/callback` exactly (no trailing slash, `127.0.0.1` not `localhost`). |
+| Discord says `Invalid OAuth2 redirect_uri` | The redirect in the Developer Portal must match `http://127.0.0.1:53134/auth/callback` exactly (no trailing slash, `127.0.0.1` not `localhost`), in the application whose ID you entered, and be saved. The sign-in screen has a button to that page. |
 | "Port 53134 is in use" on the sign-in screen | Another SharD is already open. Close it (check the tray/Task Manager) and start SharD again. Or set `SHARD_PORT` and register that port's redirect too. |
 | "This sign-in link expired" | Each sign-in link works once, for 10 minutes. Press Sign in with Discord again. |
 | "Discord refused the sign-in (400/401)" | Usually a wrong Application ID or a redirect that isn't saved. Use **Change Discord application** and check step 1. |

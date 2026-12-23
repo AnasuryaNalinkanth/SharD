@@ -1710,3 +1710,12 @@ Built in a cloud session; Windows exe from the GitHub Actions workflow.
 - No Apple Developer ID or notarization ($99 a year), so the first start
   needs **Open Anyway**, and macOS can ask for folder permissions again after
   an update.
+
+## 0.12.1: Discord sign-in help (2026-12-23)
+
+Report from a real Mac: Discord answered "Invalid OAuth2 redirect_uri" after
+**Sign in with Discord**. The address SharD hands to the Mac's browser was
+checked on GitHub's Macs (`open` passes it on unchanged), so the application
+whose ID was entered most likely lacks the return address. The setup screen
+invited that: it cut the address off, and nothing in SharD explained Discord's
+message. Both are fixed, with a link straight to the application's OAuth2 page.
