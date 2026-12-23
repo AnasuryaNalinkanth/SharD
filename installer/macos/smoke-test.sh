@@ -55,9 +55,14 @@ mkdir -p "$data/users/$id"
 echo "{\"user_id\": \"$id\"}" > "$data/session.json"
 echo "{\"id\": \"$id\", \"username\": \"mac\", \"display_name\": \"Mac Test\"}" > "$data/users/$id/profile.json"
 media=$(mktemp -d)
-[ -x "$data/tools/ffmpeg" ] || { echo "no FFmpeg to make test files with"; exit 1; }
-"$data/tools/ffmpeg" -v error -f lavfi -i testsrc=size=1280x720:rate=30 -f lavfi -i sine=440 -t 8 -c:v libx264 -pix_fmt yuv420p -c:a aac "$media/Clip.mp4"
-"$data/tools/ffmpeg" -v error -f lavfi -i sine=330 -t 20 -c:a libmp3lame -metadata title=Tone -metadata artist=Band -metadata album=Record "$media/Tone.mp3"
+ffmpeg="$data/tools/ffmpeg"
+if [ ! -x "$ffmpeg" ]; then # only for the test files: the workflow's token has a limit of its own
+  ffmpeg="$media/ffmpeg"
+  gh release download -R shaka-project/static-ffmpeg-binaries -p "ffmpeg-osx-$([ "$(uname -m)" = arm64 ] && echo arm64 || echo x64)" -O "$ffmpeg"
+  chmod +x "$ffmpeg" || exit 1
+fi
+"$ffmpeg" -v error -f lavfi -i testsrc=size=1280x720:rate=30 -f lavfi -i sine=440 -t 8 -c:v libx264 -pix_fmt yuv420p -c:a aac "$media/Clip.mp4"
+"$ffmpeg" -v error -f lavfi -i sine=330 -t 20 -c:a libmp3lame -metadata title=Tone -metadata artist=Band -metadata album=Record "$media/Tone.mp3"
 cp installer/macos/icon.png "$media/Picture.png"
 echo "hello from a Mac" > "$media/Notes.txt"
 "$bin" --headless > "$media/url" 2> "$media/log" &

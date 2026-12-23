@@ -122,6 +122,8 @@ jobs:
           path: dist
 
       - name: Install it and use it
+        env:
+          GH_TOKEN: ${{ github.token }} # public downloads without the shared hourly limit
         run: installer/macos/smoke-test.sh dist/SharD-macOS.dmg try-screenshots
 
       - uses: actions/upload-artifact@v4
@@ -129,12 +131,3 @@ jobs:
         with:
           name: screenshots-${{ matrix.os }}
           path: try-screenshots
-
-      # TEMPORARY while developing: small copies in the log
-      - if: always()
-        run: |
-          cd try-screenshots
-          for f in *.png; do
-            sips -Z 1000 -s format jpeg -s formatOptions 45 "$f" --out /tmp/s.jpg > /dev/null
-            echo "@@$f"; base64 -b 4000 -i /tmp/s.jpg | sed 's/^/@=/'
-          done

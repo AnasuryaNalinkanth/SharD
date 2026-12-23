@@ -3,7 +3,7 @@
 What changed in each SharD release. The full story, with test results, is in
 [docs/DEVLOG.md](docs/DEVLOG.md); what's next is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
-## 0.12.0 (not released yet)
+## 0.12.0 (2026-12-23)
 
 ### SharD for Mac
 - **One app for every Mac** with macOS 13.3 or newer, Apple silicon or
