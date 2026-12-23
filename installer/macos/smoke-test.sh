@@ -60,18 +60,20 @@ click_middle() {
     end tell
   end run' -- "$1" "$2" > /dev/null 2>&1
 }
+# the first scripted click after the start only wakes WebKit's accessibility tree
+wake_page() { click_middle -400 0; sleep 1; }
 callback=http://127.0.0.1:53134/auth/callback
 echo nothing | pbcopy
 open /Applications/SharD.app
 until_ok 20 has_window; sleep 6
 shot 0-setup
-click_middle 151 60; sleep 1
+wake_page; click_middle 151 60; sleep 1
 check "Copy fills the clipboard (now: $(pbpaste))" test "$(pbpaste)" = "$callback"
 keys q; until_ok 15 gone
 echo '{"discord_client_id": "100000000000000001"}' > "$data/app.json"
 open /Applications/SharD.app
 until_ok 20 has_window; sleep 6
-click_middle 0 -34; sleep 3
+wake_page; click_middle 0 -34; sleep 3
 visited() { sqlite3 "file:$HOME/Library/Safari/History.db?mode=ro" 'select url from history_items' 2> /dev/null | grep -F "discord.com" | grep -qF "http%3A%2F%2F127.0.0.1%3A53134%2Fauth%2Fcallback"; }
 check "the browser gets the whole sign-in address" until_ok 30 visited
 open /Applications/SharD.app; until_ok 10 is_front; sleep 1
