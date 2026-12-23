@@ -1,3 +1,4 @@
+import { isMac, OS } from '../platform'
 import { ChevronLeft, ChevronRight, Download, ExternalLink, LoaderCircle, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, formatBytes, type FileInfo } from '../api'
@@ -135,7 +136,7 @@ export function Viewer({ file, files, onNavigate, onSave, onClose, onThumbnail }
               <ExternalLink size={16} aria-hidden /> Open in my video player
             </button>
             {opening && <p role="status" className="max-w-xs text-xs">{opening}</p>}
-            <p className="max-w-xs text-xs">Uses the app Windows opens this type with (Films &amp; TV, VLC…). The copy is deleted after a day.</p>
+            <p className="max-w-xs text-xs">Uses the app {OS} opens this type with ({isMac ? 'QuickTime Player' : 'Films & TV'}, VLC…). The copy is deleted after a day.</p>
           </div>
         )}
         <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-left text-xs">

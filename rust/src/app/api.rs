@@ -1513,7 +1513,7 @@ async fn settings_restore(State(api): S, b: Bytes) -> R {
         let kid = key.key_id.clone();
         lib.keyring().add(key)?;
         if !known {
-            lib.record("recovery_key_added", "Added a recovery key to this PC", json!({"key_id": kid}));
+            lib.record("recovery_key_added", &format!("Added a recovery key to this {}", util::PC), json!({"key_id": kid}));
         }
     }
     let r = backup.restore().await.map_err(|e| ApiError::new(400, e.to_string()))?;

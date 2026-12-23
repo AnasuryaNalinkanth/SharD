@@ -167,6 +167,53 @@ async fn streaming_prefers_the_local_copy_and_shows_pieces() {
 
 /// A stand-in yt-dlp: answers --version, prints the lines SharD reads and
 /// writes a video and its thumbnail into the folder it runs in.
+/// Write a stand-in program: a .cmd on Windows, a shell script elsewhere.
+#[cfg(unix)]
+fn script(dir: &std::path::Path, name: &str, body: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let p = dir.join(name);
+    std::fs::write(&p, format!("#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 2025.11.12; exit 0; }}\n{body}")).unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    p
+}
+
+#[cfg(unix)]
+fn fake_ytdlp(dir: &std::path::Path, fail: bool) -> std::path::PathBuf {
+    let body = if fail {
+        "echo 'ERROR: [youtube] dQw4w9WgXcQ: Private video' >&2\nexit 1\n"
+    } else {
+        "echo 'SHARDI \"18\" \"My Video\"'\n\
+         echo '[download] Destination: My Video [dQw4w9WgXcQ].mp4'\n\
+         echo SHARDP 50 100 NA\necho SHARDP 100 100 NA\n\
+         echo 'fake video bytes fake video bytes fake video bytes' > 'My Video [dQw4w9WgXcQ].mp4'\n\
+         echo 'not a real picture' > 'My Video [dQw4w9WgXcQ].webp'\n"
+    };
+    script(dir, if fail { "fake-yt-dlp-fail" } else { "fake-yt-dlp" }, body)
+}
+
+/// The same album as the Windows stand-in below.
+#[cfg(unix)]
+fn fake_album_ytdlp(dir: &std::path::Path) -> std::path::PathBuf {
+    let cover = dir.join("cover.png");
+    image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(64, 36, image::Rgb([200, 10, 10]))).save(&cover).unwrap();
+    let mut body = String::from("W=$PWD\necho '[download] Downloading playlist: Album - Record'\n");
+    for (n, song) in [(1, "One"), (2, "Two")] {
+        body += &format!(
+            r#"echo '[download] Downloading item {n} of 3'
+echo 'SHARDI "140" "{song}"'
+echo SHARDP 100 100 NA
+echo 'song {song} song {song} song {song}' > '0{n} - {song}.m4a'
+cp '{}' '0{n} - {song}.png'
+echo 'SHARDF {{"filepath": "'"$W"'/0{n} - {song}.m4a", "id": "dQw4w9WgXc{n}", "title": "{song} (Official Audio)", "track": "{song}", "artists": ["Band"], "album": "Record", "release_year": 2015, "playlist_index": {n}, "playlist_title": "Album - Record", "n_entries": 3}}'
+"#,
+            cover.display()
+        );
+    }
+    body += "echo 'ERROR: [youtube] dQw4w9WgXc3: Video unavailable' >&2\nexit 1\n";
+    script(dir, "fake-yt-dlp-album", &body)
+}
+
+#[cfg(windows)]
 fn fake_ytdlp(dir: &std::path::Path, fail: bool) -> std::path::PathBuf {
     let p = dir.join("fake-yt-dlp.cmd");
     let body = if fail {
@@ -188,6 +235,7 @@ fn fake_ytdlp(dir: &std::path::Path, fail: bool) -> std::path::PathBuf {
 
 /// A stand-in yt-dlp for an album: two songs, each announced with the
 /// after-move line (a real file path and its tags) and a cover picture.
+#[cfg(windows)]
 fn fake_album_ytdlp(dir: &std::path::Path) -> std::path::PathBuf {
     let p = dir.join("fake-yt-dlp-album.cmd");
     let cover = dir.join("cover.png");
@@ -226,7 +274,6 @@ async fn wait_stored(lib: &shard::library::Library, ids: &[String]) {
     panic!("imports weren't stored: {states:?}, hints left {}", lib.tag_hints.lock().unwrap().len());
 }
 
-#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread")]
 async fn youtube_album_import_is_filed_and_tagged() {
     let (d, s) = app().await;
@@ -288,7 +335,6 @@ async fn wait_import(s: &Server, id: &str) -> Value {
     panic!("import didn't finish");
 }
 
-#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread")]
 async fn youtube_import_with_a_stand_in_ytdlp() {
     let (d, s) = app().await;
@@ -341,7 +387,6 @@ async fn youtube_import_with_a_stand_in_ytdlp() {
 /// The real yt-dlp on this PC against a real YouTube Music album (network,
 /// so not run by default: `cargo test --test media -- --ignored real_album`).
 /// Stops after three songs, which also checks that a cancel keeps them.
-#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
 async fn real_album_import() {

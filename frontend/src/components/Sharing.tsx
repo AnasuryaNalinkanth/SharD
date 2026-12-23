@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { formatBytes, sharing, type Contact, type FileKind, type Job, type ReceivedLink, type Share, type ShareOptions } from '../api'
 import { FileIcon } from './FileIcon'
 import { Modal } from './Dialogs'
+import { ask } from './Ask'
 
 const DAY = 86_400
 const btn = 'inline-flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1 text-sm hover:bg-surface-2 disabled:opacity-50'
@@ -462,8 +463,8 @@ export function SharingView({ notify, onSaved }: { notify: (text: string, error?
                 <button
                   className={`${btn} text-danger`}
                   disabled={busy !== null}
-                  onClick={() => {
-                    if (confirm(`Revoke the link for "${s.name}"? It stops working for everyone right away.`))
+                  onClick={async () => {
+                    if (await ask(`Revoke the link for "${s.name}"? It stops working for everyone right away.`, 'Revoke', true))
                       void act(`revoke-${s.id}`, () => sharing.revoke(s.id), 'Link revoked')
                   }}
                 >

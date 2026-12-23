@@ -2,6 +2,7 @@ import { Download, Eye, RotateCcw, X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { api, formatBytes, type FileInfo } from '../api'
 import { Modal } from './Dialogs'
+import { ask } from './Ask'
 
 /** Older copies of a file, kept when a file with the same name is uploaded
  * into the same folder again (up to 10). */
@@ -82,10 +83,10 @@ export function VersionDialog({
             disabled={busy}
             aria-label="Delete this version"
             title="Delete this version for good"
-            onClick={() =>
-              confirm('Delete this older version for good? Its stored pieces are removed.') &&
-              void act(() => api.remove(f.id), 'Version deleted')
-            }
+            onClick={async () => {
+              if (await ask('Delete this older version for good? Its stored pieces are removed.', 'Delete version', true))
+                void act(() => api.remove(f.id), 'Version deleted')
+            }}
           >
             <X size={16} />
           </button>

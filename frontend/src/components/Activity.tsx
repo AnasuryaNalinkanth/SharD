@@ -1,6 +1,7 @@
 import { CloudDownload, CloudUpload, FolderSync, KeyRound, Link2, LogIn, RefreshCw, Search, ShieldCheck, Trash2, type LucideIcon } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { security, type ActivityCategory, type ActivityEntry } from '../api'
+import { PC } from '../platform'
 
 const CATEGORIES: { id: ActivityCategory; label: string }[] = [
   { id: 'files', label: 'Files' },
@@ -109,7 +110,7 @@ export function ActivityView() {
   return (
     <div className="mx-auto max-w-3xl">
       <p className="mb-5 max-w-prose text-fg-2">
-        Sign-ins, uploads, downloads, deletions, share links and key changes on this library. It is kept on this PC,
+        Sign-ins, uploads, downloads, deletions, share links and key changes on this library. It is kept on this {PC},
         encrypted with your key, and backed up with your file list. SharD can't see when someone opens a link you shared.
       </p>
 
@@ -197,7 +198,7 @@ export function ActivityView() {
       )}
       {unreadable > 0 && (
         <p className="mt-6 text-xs text-fg-2">
-          {unreadable} older {unreadable === 1 ? 'entry was' : 'entries were'} sealed with a key this PC doesn't have, so {unreadable === 1 ? "it isn't" : "they aren't"} shown.
+          {unreadable} older {unreadable === 1 ? 'entry was' : 'entries were'} sealed with a key this {PC} doesn't have, so {unreadable === 1 ? "it isn't" : "they aren't"} shown.
         </p>
       )}
     </div>

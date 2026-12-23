@@ -523,6 +523,7 @@ fn updater(base: &str, current: &str, exe: Option<std::path::PathBuf>, restarted
     u.api_latest = format!("{base}/latest");
     u.download_hosts = vec!["127.0.0.1".into()];
     u.require_https = false;
+    u.mac = false; // the Windows layouts, on every system; the Mac one has its own test
     *u.restart.lock().unwrap() = Some(Box::new(move |how: &shard::updates::Relaunch| restarted.lock().unwrap().push(how.clone())));
     u
 }
@@ -634,4 +635,57 @@ async fn updates_installed_copies_run_the_setup() {
     updater(&both, "0.7.0", Some(pexe.clone()), r3.clone()).install().await.unwrap();
     assert_eq!(*r3.lock().unwrap(), vec![Relaunch::Exe(pexe.clone())]);
     assert_eq!(std::fs::read(&pexe).unwrap(), exe_body);
+}
+
+/// A real, signed little SharD.app replaced by a newer one from a release zip.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+async fn updates_on_a_mac_swap_the_app() {
+    use shard::updates::{Relaunch, MAC_ASSET, MAC_OLD, MAC_STAGE};
+    let run = |cmd: &str, args: &[&std::ffi::OsStr]| assert!(std::process::Command::new(cmd).args(args).status().unwrap().success(), "{cmd}");
+    let make_app = |dir: &std::path::Path, says: &str| {
+        let app = dir.join("SharD.app");
+        write(&app.join("Contents"), "Info.plist", format!("<plist version=\"1.0\"><dict><key>CFBundleExecutable</key><string>SharD</string><key>CFBundleIdentifier</key><string>test.shard</string><key>CFBundleVersion</key><string>{says}</string></dict></plist>").as_bytes());
+        // any real program will do as the main one
+        std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+        std::fs::copy("/usr/bin/true", app.join("Contents/MacOS/SharD")).unwrap();
+        run("/usr/bin/codesign", &["--force".as_ref(), "-s".as_ref(), "-".as_ref(), app.as_os_str()]);
+        app
+    };
+    let version = |app: &std::path::Path| std::fs::read_to_string(app.join("Contents/Info.plist")).unwrap();
+    let zip = |app: &std::path::Path| {
+        let z = app.with_file_name("a.zip");
+        run("/usr/bin/ditto", &["-c".as_ref(), "-k".as_ref(), "--keepParent".as_ref(), app.as_os_str(), z.as_os_str()]);
+        std::fs::read(z).unwrap()
+    };
+    let (d, n) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let app = make_app(d.path(), "old");
+    let new = make_app(n.path(), "new");
+    let good = zip(&new);
+    let restarted = Arc::new(std::sync::Mutex::new(vec![]));
+    let mac = |base: &str| {
+        let mut u = updater(base, "0.11.0", Some(app.clone()), restarted.clone());
+        u.mac = true;
+        u
+    };
+
+    // a release without a Mac download isn't offered
+    let windows = fake_release("v0.13.0", vec![("SharD-Setup.exe", b"MZ".to_vec())]).await;
+    assert_eq!(mac(&windows).check(false).await.unwrap()["update_available"], false);
+
+    // changed after signing: refused, the old app stays
+    std::fs::write(new.join("Contents/Info.plist"), version(&new).replace("new", "bad")).unwrap();
+    let broken = fake_release("v0.13.0", vec![(MAC_ASSET, zip(&new))]).await;
+    let e = mac(&broken).install().await.unwrap_err();
+    assert!(e.to_string().contains("damaged"), "{e}");
+    assert!(version(&app).contains("old") && restarted.lock().unwrap().is_empty());
+
+    let release = fake_release("v0.13.0", vec![("SharD-Setup.exe", b"MZ".to_vec()), (MAC_ASSET, good)]).await;
+    assert_eq!(mac(&release).check(false).await.unwrap()["can_install"], true);
+    mac(&release).install().await.unwrap();
+    assert!(version(&app).contains("new"));
+    assert_eq!(*restarted.lock().unwrap(), vec![Relaunch::App(app.clone())]);
+    assert!(app.with_file_name(MAC_OLD).exists() && !app.with_file_name(MAC_STAGE).exists());
+    shard::updates::remove_old_exe(Some(&app));
+    assert!(!app.with_file_name(MAC_OLD).exists());
 }

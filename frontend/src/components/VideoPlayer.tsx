@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, formatBytes, formatTime, type FileInfo, type PieceMap } from '../api'
+import { isMac, PC } from '../platform'
 
 const POS_KEY = 'shard-video-pos'
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
@@ -154,7 +155,8 @@ export function VideoPlayer({ file, onLoaded, onFailed }: { file: FileInfo; onLo
       await document.exitFullscreen().catch(() => undefined)
     } else {
       await box.current?.requestFullscreen().catch(() => undefined)
-      void bridge?.(true)
+      // the Mac web view fills the screen by itself; WebView2 needs the window to
+      if (!isMac) void bridge?.(true)
     }
   }
   useEffect(() => {
@@ -226,8 +228,8 @@ export function VideoPlayer({ file, onLoaded, onFailed }: { file: FileInfo; onLo
 
   const pct = (t: number) => (dur ? `${(t / dur) * 100}%` : '0%')
   const loading = pieces?.loading ?? []
-  const store = file.provider === 'discord' ? 'Discord' : 'storage on this PC'
-  const from = pieces?.local ? 'the copy on this PC' : pieces?.sources.direct ? pieces.sources.peer || 'your other PC' : store
+  const store = file.provider === 'discord' ? 'Discord' : `storage on this ${PC}`
+  const from = pieces?.local ? `the copy on this ${PC}` : pieces?.sources.direct ? pieces.sources.peer || 'your other PC' : store
   const VolIcon = muted || volume === 0 ? VolumeX : volume < 0.5 ? Volume1 : Volume2
   const btn = 'rounded-md p-1.5 text-white/90 hover:bg-white/15 hover:text-white'
 
@@ -373,7 +375,7 @@ export function VideoPlayer({ file, onLoaded, onFailed }: { file: FileInfo; onLo
             {formatTime(time)} / {formatTime(dur)}
           </span>
           <span className="ml-3 hidden truncate text-xs text-white/60 sm:inline">
-            {pieces?.local ? 'Playing from the copy on this PC' : pieces?.sources.direct ? `Pieces directly from ${pieces.sources.peer || 'your other PC'}` : `Streaming from ${store}`}
+            {pieces?.local ? `Playing from the copy on this ${PC}` : pieces?.sources.direct ? `Pieces directly from ${pieces.sources.peer || 'your other PC'}` : `Streaming from ${store}`}
           </span>
           <div className="relative ml-auto">
             <button onClick={() => setSpeedMenu((s) => !s)} aria-label="Playback speed" aria-expanded={speedMenu} className={`${btn} flex items-center gap-1`}>

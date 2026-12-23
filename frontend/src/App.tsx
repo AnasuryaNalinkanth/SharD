@@ -58,6 +58,8 @@ import { VideosView } from './components/Videos'
 import { ImportView } from './components/Import'
 import { player } from './player'
 import type { Track } from './api'
+import { ask } from './components/Ask'
+import { PC } from './platform'
 
 type View = 'drive' | 'recent' | 'starred' | 'photos' | 'videos' | 'music' | 'import' | 'sharing' | 'sync' | 'trash' | 'transfers' | 'security' | 'settings'
 type SecurityTab = 'activity' | 'key'
@@ -111,7 +113,7 @@ function sinceDays(days: string): string | undefined {
 const selectCls =
   'rounded-lg border border-line bg-surface px-2 py-1.5 text-sm text-fg outline-none focus:border-accent'
 
-/** Follows Windows (light or dark) unless the person picks a look in Settings; the choice is remembered. */
+/** Follows the system (light or dark) unless the person picks a look in Settings; the choice is remembered. */
 function useTheme() {
   const [theme, setTheme] = useState<Theme>(() => {
     const t = localStorage.getItem('shard-theme')
@@ -534,17 +536,23 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
       await run(() => (f ? api.restoreFile(f.id) : api.restoreFolder(d!.id)), `"${name}" restored`)
     if (
       action === 'delete' &&
-      confirm(
+      (await ask(
         f
           ? `Delete "${name}" forever? Its stored pieces are removed and it can't be restored.`
           : `Delete "${name}" and everything in it forever? This can't be undone.`,
-      )
+        'Delete forever',
+        true,
+      ))
     )
       await run(() => (f ? api.remove(f.id) : api.deleteFolder(d!.id)))
   }
 
-  const emptyTrash = () => {
-    if (!confirm("Empty the trash? Everything in it is deleted for good, including its stored pieces.")) return
+  const signOut = async () => {
+    if (await ask(`Sign out of SharD? Your files stay on this ${PC} for when you sign back in.`, 'Sign out')) onSignOut()
+  }
+
+  const emptyTrash = async () => {
+    if (!(await ask('Empty the trash? Everything in it is deleted for good, including its stored pieces.', 'Empty trash', true))) return
     void run(async () => {
       const r = await api.emptyTrash()
       if (r.failed) notify(`${r.failed} file(s) couldn't be deleted (storage unreachable); they stay in the trash`, true)
@@ -878,7 +886,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
             <div>
               {storage?.provider === 'discord'
                 ? `New uploads go to Discord (${storage.server_name || 'your server'})`
-                : 'New uploads stay on this PC'}
+                : `New uploads stay on this ${PC}`}
             </div>
           </div>
           <div className="flex items-center gap-2 border-t border-line pt-3">
@@ -894,7 +902,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
               <div className="truncate text-xs text-fg-2">@{user.username}</div>
             </div>
             <button
-              onClick={() => confirm('Sign out of SharD? Your files stay on this PC for when you sign back in.') && onSignOut()}
+              onClick={() => void signOut()}
               aria-label="Sign out"
               title="Sign out"
               className="rounded-lg p-1.5 text-fg-2 hover:bg-surface-2 hover:text-fg"
@@ -1093,10 +1101,10 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
                   <RotateCcw size={16} aria-hidden /> Restore
                 </button>
                 <button
-                  onClick={() =>
-                    confirm(`Delete ${sel.length} item(s) forever? Their stored pieces are removed and they can't be restored.`) &&
-                    void bulk('delete', sel, '', 'Deleted {n} for good')
-                  }
+                  onClick={async () => {
+                    if (await ask(`Delete ${sel.length} item(s) forever? Their stored pieces are removed and they can't be restored.`, 'Delete forever', true))
+                      void bulk('delete', sel, '', 'Deleted {n} for good')
+                  }}
                   className={`${barBtn} text-danger`}
                 >
                   <X size={16} aria-hidden /> Delete forever
@@ -1245,13 +1253,13 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
                   <PencilLine size={16} aria-hidden /> Rename
                 </button>
                 <button
-                  onClick={() =>
-                    confirm(`Delete the album "${openAlbum.name}"? The photos in it stay in your library.`) &&
-                    void run(async () => {
-                      await api.deleteAlbum(openAlbum.id)
-                      setOpenAlbum(null)
-                    }, 'Album deleted')
-                  }
+                  onClick={async () => {
+                    if (await ask(`Delete the album "${openAlbum.name}"? The photos in it stay in your library.`, 'Delete album', true))
+                      void run(async () => {
+                        await api.deleteAlbum(openAlbum.id)
+                        setOpenAlbum(null)
+                      }, 'Album deleted')
+                  }}
                   className={`${barBtn} text-danger`}
                 >
                   <Trash2 size={16} aria-hidden /> Delete album
@@ -1276,9 +1284,9 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
                 grid={(group) => (
                   <FileGrid files={group} layout="grid" showPath onOpen={openFile} onMenu={(file, x, y) => setMenu({ target: { file }, x, y })} selected={selected} onSelect={onSelect} />
                 )}
-                onKeepNewest={(g) => {
+                onKeepNewest={async (g) => {
                   const rest = [...g.files].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(1)
-                  if (confirm(`Move ${rest.length} older ${rest.length === 1 ? 'copy' : 'copies'} to the trash? You can restore them from Trash.`))
+                  if (await ask(`Move ${rest.length} older ${rest.length === 1 ? 'copy' : 'copies'} to the trash? You can restore them from Trash.`, 'Move to trash'))
                     void bulk('trash', rest.map(fileKey), '', 'Moved {n} to the trash')
                 }}
               />
@@ -1498,7 +1506,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
         { label: 'Upload files…', onSelect: () => inputRef.current?.click() },
         { label: 'New folder…', onSelect: () => setDialog({ kind: 'new-folder' }), disabled: view !== 'drive' },
         '-',
-        { label: 'Sign out', onSelect: () => confirm('Sign out of SharD? Your files stay on this PC for when you sign back in.') && onSignOut() },
+        { label: 'Sign out', onSelect: () => void signOut() },
         { label: 'Close', onSelect: () => (window as unknown as { pywebview?: { api: { window_close?: () => void } } }).pywebview?.api.window_close?.() },
       ],
     },
@@ -1527,7 +1535,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
   const status = [
     count === null ? title : `${count} object(s)`,
     usage ? `${formatBytes(usage.total)} used` : '',
-    storage?.provider === 'discord' ? `Discord: ${storage.server_name || 'your server'}` : 'This PC',
+    storage?.provider === 'discord' ? `Discord: ${storage.server_name || 'your server'}` : `This ${PC}`,
   ]
   return (
     <ThemeContext.Provider value={theme}>

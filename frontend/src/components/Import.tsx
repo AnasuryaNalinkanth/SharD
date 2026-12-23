@@ -2,6 +2,7 @@ import { CheckCircle2, Disc3, Download, Film, ListMusic, LoaderCircle, MonitorPl
 import { useCallback, useEffect, useState } from 'react'
 import { api, formatBytes, type FolderInfo, type ImportJob, type ImportTools } from '../api'
 import { treeOrder } from '../menus'
+import { PC } from '../platform'
 
 const VIDEO_Q = [
   { v: 'best', label: 'Best available' },
@@ -67,7 +68,7 @@ function ToolRow({
           {optional && !info && <span className="text-xs font-normal text-fg-2">optional</span>}
         </div>
         <p className="mt-0.5 text-xs text-fg-2">{what}</p>
-        {info && <p className="mt-0.5 truncate text-xs text-fg-2" title={info.path}>{info.own ? 'SharD’s copy' : 'Found on this PC'}: {info.path}</p>}
+        {info && <p className="mt-0.5 truncate text-xs text-fg-2" title={info.path}>{info.own ? 'SharD’s copy' : `Found on this ${PC}`}: {info.path}</p>}
         {f && !f.error && (
           <div className="mt-2">
             <div className="h-1.5 overflow-hidden rounded-full bg-surface-2">
@@ -198,7 +199,7 @@ export function ImportView({ folders, notify, onStored }: { folders: FolderInfo[
             <MonitorPlay size={18} className="text-accent" aria-hidden /> Back up from YouTube
           </h2>
           <p className="mt-1 text-sm text-fg-2">
-            Paste a link to a video, a song, a playlist or a whole YouTube Music album. SharD downloads it with yt-dlp on this PC, files songs by artist and album with their covers and track numbers, then stores everything in your SharD like any upload, so it plays any time, even if it leaves YouTube.
+            Paste a link to a video, a song, a playlist or a whole YouTube Music album. SharD downloads it with yt-dlp on this {PC}, files songs by artist and album with their covers and track numbers, then stores everything in your SharD like any upload, so it plays any time, even if it leaves YouTube.
           </p>
           <form
             className="mt-4 space-y-3"
@@ -321,12 +322,12 @@ export function ImportView({ folders, notify, onStored }: { folders: FolderInfo[
       <aside className="space-y-4">
         <section className="rounded-xl border border-line bg-surface px-4 py-2">
           <h2 className="pt-2 font-semibold">Helpers</h2>
-          <p className="pb-1 text-xs text-fg-2">Free programs SharD runs on this PC. Downloaded only when you ask, from each project's own GitHub releases.</p>
+          <p className="pb-1 text-xs text-fg-2">Free programs SharD runs on this {PC}. Downloaded only when you ask, from each project's own GitHub releases.</p>
           <ToolRow name="yt-dlp" what="Downloads from YouTube. Update it when YouTube imports start failing." size="~18 MB" info={tools.ytdlp} tools={tools} onFetch={() => void fetchTool('ytdlp')} onRemove={() => void removeTool('ytdlp')} />
           <ToolRow name="FFmpeg" what="Joins HD video and sound, makes MP3 and Opus, and puts titles and covers inside the files." size="~150 MB" info={tools.ffmpeg} tools={tools} optional="recommended" onFetch={() => void fetchTool('ffmpeg')} onRemove={() => void removeTool('ffmpeg')} />
           <ToolRow
             name="Deno"
-            what={tools.node && !tools.deno ? 'Not needed: Node.js on this PC is used.' : 'The JavaScript runtime newer yt-dlp needs to read YouTube.'}
+            what={tools.node && !tools.deno ? `Not needed: Node.js on this ${PC} is used.` : 'The JavaScript runtime newer yt-dlp needs to read YouTube.'}
             size="~45 MB"
             info={tools.deno}
             tools={tools}

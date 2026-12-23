@@ -1,5 +1,5 @@
 //! YouTube import for personal backup: SharD runs yt-dlp as a separate
-//! program (never bundled into SharD.exe), then stores the result like any
+//! program (never bundled into SharD), then stores the result like any
 //! upload (encrypted pieces on the user's own Discord).
 //!
 //! yt-dlp, and optionally FFmpeg (higher video quality, MP3/Opus, embedded
@@ -40,22 +40,71 @@ pub struct ToolSpec {
     pub exe: &'static str,
     /// files to take out of a .zip asset (path suffixes); empty = the asset is the exe
     pub from_zip: &'static [&'static str],
+    /// more programs that are their own release assets: (asset, file name)
+    pub also: &'static [(&'static str, &'static str)],
     pub max_bytes: u64,
 }
 
-pub const YTDLP: ToolSpec =
-    ToolSpec { key: "ytdlp", label: "yt-dlp", repo: "yt-dlp/yt-dlp", asset: "yt-dlp.exe", exe: "yt-dlp.exe", from_zip: &[], max_bytes: 80 << 20 };
-pub const FFMPEG: ToolSpec = ToolSpec {
-    key: "ffmpeg",
-    label: "FFmpeg",
-    repo: "yt-dlp/FFmpeg-Builds",
-    asset: "ffmpeg-master-latest-win64-gpl.zip",
-    exe: "ffmpeg.exe",
-    from_zip: &["/bin/ffmpeg.exe", "/bin/ffprobe.exe"],
-    max_bytes: 400 << 20,
-};
-pub const DENO: ToolSpec =
-    ToolSpec { key: "deno", label: "Deno", repo: "denoland/deno", asset: "deno-x86_64-pc-windows-msvc.zip", exe: "deno.exe", from_zip: &["deno.exe"], max_bytes: 200 << 20 };
+#[cfg(not(target_os = "macos"))]
+mod specs {
+    use super::ToolSpec;
+    pub const YTDLP: ToolSpec =
+        ToolSpec { key: "ytdlp", label: "yt-dlp", repo: "yt-dlp/yt-dlp", asset: "yt-dlp.exe", exe: "yt-dlp.exe", from_zip: &[], also: &[], max_bytes: 80 << 20 };
+    pub const FFMPEG: ToolSpec = ToolSpec {
+        key: "ffmpeg",
+        label: "FFmpeg",
+        repo: "yt-dlp/FFmpeg-Builds",
+        asset: "ffmpeg-master-latest-win64-gpl.zip",
+        exe: "ffmpeg.exe",
+        from_zip: &["/bin/ffmpeg.exe", "/bin/ffprobe.exe"],
+        also: &[],
+        max_bytes: 400 << 20,
+    };
+    pub const DENO: ToolSpec = ToolSpec {
+        key: "deno",
+        label: "Deno",
+        repo: "denoland/deno",
+        asset: "deno-x86_64-pc-windows-msvc.zip",
+        exe: "deno.exe",
+        from_zip: &["deno.exe"],
+        also: &[],
+        max_bytes: 200 << 20,
+    };
+    pub const NODE_EXE: &str = "node.exe";
+}
+
+/// The Mac builds. Each half of the universal app asks for its own chip's.
+#[cfg(target_os = "macos")]
+mod specs {
+    use super::ToolSpec;
+    const ARM: bool = cfg!(target_arch = "aarch64");
+    pub const YTDLP: ToolSpec =
+        ToolSpec { key: "ytdlp", label: "yt-dlp", repo: "yt-dlp/yt-dlp", asset: "yt-dlp_macos", exe: "yt-dlp", from_zip: &[], also: &[], max_bytes: 120 << 20 };
+    /// yt-dlp's own FFmpeg builds have no Mac version; these static builds are
+    /// made in the open by the Shaka project's GitHub workflow
+    pub const FFMPEG: ToolSpec = ToolSpec {
+        key: "ffmpeg",
+        label: "FFmpeg",
+        repo: "shaka-project/static-ffmpeg-binaries",
+        asset: if ARM { "ffmpeg-osx-arm64" } else { "ffmpeg-osx-x64" },
+        exe: "ffmpeg",
+        from_zip: &[],
+        also: if ARM { &[("ffprobe-osx-arm64", "ffprobe")] } else { &[("ffprobe-osx-x64", "ffprobe")] },
+        max_bytes: 200 << 20,
+    };
+    pub const DENO: ToolSpec = ToolSpec {
+        key: "deno",
+        label: "Deno",
+        repo: "denoland/deno",
+        asset: if ARM { "deno-aarch64-apple-darwin.zip" } else { "deno-x86_64-apple-darwin.zip" },
+        exe: "deno",
+        from_zip: &["deno"],
+        also: &[],
+        max_bytes: 200 << 20,
+    };
+    pub const NODE_EXE: &str = "node";
+}
+pub use specs::{DENO, FFMPEG, YTDLP};
 pub const TOOLS: [&ToolSpec; 3] = [&YTDLP, &FFMPEG, &DENO];
 
 pub fn spec(key: &str) -> Option<&'static ToolSpec> {
@@ -279,8 +328,21 @@ fn plain_dir(d: &Path) -> bool {
 }
 
 fn on_path(exe: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).map(|d| d.join(exe)).find(|p| p.is_file())
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    // a Mac app opened from Finder doesn't get the shell's PATH: look where
+    // Homebrew and MacPorts put programs too
+    let extra: &[&str] = if cfg!(target_os = "macos") { &["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"] } else { &[] };
+    std::env::split_paths(&path).chain(extra.iter().map(PathBuf::from)).map(|d| d.join(exe)).find(|p| p.is_file())
+}
+
+/// Downloaded programs need the executable bit on macOS and Linux.
+fn make_executable(_path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(_path, std::fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(())
 }
 
 impl Tools {
@@ -325,7 +387,7 @@ impl Tools {
             return Some(format!("deno:{}", d.to_string_lossy()));
         }
         if self.search_path {
-            if let Some(n) = on_path("node.exe") {
+            if let Some(n) = on_path(specs::NODE_EXE) {
                 return Some(format!("node:{}", n.to_string_lossy()));
             }
         }
@@ -342,7 +404,7 @@ impl Tools {
         let mut cmd = tokio::process::Command::new(exe);
         cmd.arg("--version").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).kill_on_drop(true);
         no_window(&mut cmd);
-        let out = tokio::time::timeout(Duration::from_secs(30), cmd.output()).await.ok()?.ok()?;
+        let out = tokio::time::timeout(Duration::from_secs(60), cmd.output()).await.ok()?.ok()?;
         let v: String = String::from_utf8_lossy(&out.stdout).lines().next().unwrap_or("").trim().chars().take(40).collect();
         if v.is_empty() {
             return None;
@@ -430,21 +492,18 @@ impl Tools {
             return Err(fail(&format!("GitHub answered {}", r.status().as_u16())));
         }
         let rel: Value = r.json().await.map_err(|_| fail("GitHub's answer was unreadable"))?;
-        let asset = rel["assets"].as_array().and_then(|a| a.iter().find(|x| x["name"].as_str() == Some(t.asset))).cloned().ok_or_else(|| fail("the release has no Windows download"))?;
-        let sha = asset["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).filter(|h| util::is_hex(h, 64)).ok_or_else(|| fail("GitHub published no checksum, so it wasn't installed"))?.to_string();
-        let size = asset["size"].as_u64().unwrap_or(0);
-        if size == 0 || size > t.max_bytes {
-            return Err(fail("unexpected download size"));
-        }
-        let dl = asset["browser_download_url"].as_str().unwrap_or("").to_string();
-        if !self.host_ok(&dl) {
-            return Err(fail("unexpected download address"));
-        }
         std::fs::create_dir_all(&self.dir)?;
         let part = self.dir.join(format!(".{}.part", t.asset));
         let res = async {
-            self.download(&dl, &part, size, &sha).await?;
+            // helpers first: the tool counts as found once its main program is there
+            for (asset, exe) in t.also {
+                self.fetch_asset(t, &rel, asset, &part).await?;
+                make_executable(&part)?;
+                util::replace(&part, &self.dir.join(exe))?;
+            }
+            self.fetch_asset(t, &rel, t.asset, &part).await?;
             if t.from_zip.is_empty() {
+                make_executable(&part)?;
                 util::replace(&part, &self.dir.join(t.exe))?;
                 Ok(())
             } else {
@@ -455,6 +514,24 @@ impl Tools {
         .await;
         let _ = std::fs::remove_file(&part);
         res
+    }
+
+    /// Download one file of a release to `part`, checked against GitHub's SHA-256.
+    async fn fetch_asset(&self, t: &ToolSpec, rel: &Value, name: &str, part: &Path) -> Result<()> {
+        let fail = |m: &str| Error::User(format!("{}: {m}", t.label));
+        let asset = rel["assets"].as_array().and_then(|a| a.iter().find(|x| x["name"].as_str() == Some(name))).cloned().ok_or_else(|| {
+            fail(if cfg!(target_os = "macos") { "the release has no Mac download" } else { "the release has no Windows download" })
+        })?;
+        let sha = asset["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).filter(|h| util::is_hex(h, 64)).ok_or_else(|| fail("GitHub published no checksum, so it wasn't installed"))?.to_string();
+        let size = asset["size"].as_u64().unwrap_or(0);
+        if size == 0 || size > t.max_bytes {
+            return Err(fail("unexpected download size"));
+        }
+        let dl = asset["browser_download_url"].as_str().unwrap_or("").to_string();
+        if !self.host_ok(&dl) {
+            return Err(fail("unexpected download address"));
+        }
+        self.download(&dl, part, size, &sha).await
     }
 
     async fn download(&self, url: &str, dest: &Path, size: u64, sha: &str) -> Result<()> {
@@ -490,6 +567,7 @@ impl Tools {
     /// Remove SharD's own copy (one on PATH stays).
     pub fn remove(&self, t: &ToolSpec) -> Result<()> {
         let mut names = vec![t.exe.to_string()];
+        names.extend(t.also.iter().map(|(_, exe)| exe.to_string()));
         names.extend(t.from_zip.iter().filter_map(|z| z.rsplit('/').next()).map(|s| s.to_string()));
         for n in names {
             let p = self.dir.join(n);
@@ -520,6 +598,7 @@ fn unzip(zip: &Path, dir: &Path, wanted: &[&str]) -> Result<()> {
             std::io::copy(&mut (&mut e).take(500 << 20), &mut out)?;
             out.sync_all()?;
         }
+        make_executable(&tmp)?;
         util::replace(&tmp, &dir.join(base))?;
         found += 1;
     }
@@ -694,7 +773,7 @@ impl Importer {
             Link::List { url, album } => (url, if album { "album" } else { "playlist" }),
         };
         if self.tools.find(&YTDLP).is_none() {
-            return Err(Error::User("yt-dlp isn't on this PC yet. Choose Get yt-dlp first.".into()));
+            return Err(Error::User(format!("yt-dlp isn't on this {} yet. Choose Get yt-dlp first.", util::PC)));
         }
         want.check(self.tools.ffmpeg_dir().is_some())?;
         lib.check_upload_folder(folder_id)?;
@@ -805,7 +884,7 @@ impl Importer {
     }
 
     async fn run(&self, lib: &Arc<Library>, job: &Import) -> Result<()> {
-        let exe = self.tools.find(&YTDLP).ok_or_else(|| Error::User("yt-dlp is no longer on this PC".into()))?;
+        let exe = self.tools.find(&YTDLP).ok_or_else(|| Error::User(format!("yt-dlp is no longer on this {}", util::PC)))?;
         let ffmpeg = self.tools.ffmpeg_dir();
         let want = Want { mode: job.mode.clone(), quality: job.quality.clone() };
         want.check(ffmpeg.is_some())?;

@@ -258,7 +258,7 @@ impl Keyring {
         let id = r.strip_prefix("master:").unwrap_or(r);
         self.keys.read().unwrap().get(id).cloned().ok_or_else(|| {
             Error::MissingKey(
-                "This file was encrypted with a key this PC doesn't have. Add its recovery key under Storage.".into(),
+                format!("This file was encrypted with a key this {} doesn't have. Add its recovery key under Storage.", crate::util::PC),
             )
         })
     }

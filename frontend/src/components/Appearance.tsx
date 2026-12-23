@@ -1,11 +1,12 @@
 import { Check } from 'lucide-react'
+import { OS, PC } from '../platform'
 
 export type Theme = 'system' | 'light' | 'dark' | 'classic' | 'luna' | 'aero' | 'minimal' | 'apple' | 'mono' | 'discord'
 
 export type ThemeGroup = 'Default' | 'Retro' | 'Future' | 'Other'
 
 export const THEMES: { id: Theme; label: string; blurb: string; group: ThemeGroup }[] = [
-  { id: 'system', label: 'System default', blurb: 'Light or dark, following Windows', group: 'Default' },
+  { id: 'system', label: 'System default', blurb: `Light or dark, following ${OS}`, group: 'Default' },
   { id: 'light', label: 'Default light', blurb: 'The everyday SharD look', group: 'Default' },
   { id: 'dark', label: 'Default dark', blurb: 'Easy on the eyes at night', group: 'Default' },
   { id: 'classic', label: 'Classic', blurb: 'Grey bevels, navy title bar and pixel icons', group: 'Retro' },
@@ -28,7 +29,7 @@ export function AppearanceSettings({ theme, onChange }: { theme: Theme; onChange
       <h2 id="appearance-h" className="font-semibold">
         Appearance
       </h2>
-      <p className="mt-1 text-sm text-fg-2">Changes only how SharD looks on this PC.</p>
+      <p className="mt-1 text-sm text-fg-2">Changes only how SharD looks on this {PC}.</p>
       <div role="radiogroup" aria-labelledby="appearance-h" className="mt-2 space-y-4">
         {(['Default', 'Retro', 'Future', 'Other'] as const).map((group) => (
           <div key={group}>

@@ -1,15 +1,15 @@
-//! The tray icon: Open SharD, Sync now, Pause sync, Start with Windows, Quit.
-//! Runs a plain Win32 message loop on the main thread (no window toolkit in
-//! the tray process, so it stays small).
+//! The tray icon (menu bar on macOS): Open SharD, music controls, Sync now,
+//! Pause sync, Start with Windows / Open at login, Quit. Runs on the main
+//! thread: a plain Win32 message loop on Windows (no window toolkit in the
+//! tray process, so it stays small), an AppKit loop on macOS.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
-use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use windows_sys::Win32::UI::WindowsAndMessaging::*;
+use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
-use super::winapi;
+use super::platform;
 
 const ACCENT: [u8; 4] = [10, 108, 100, 255];
 
@@ -51,6 +51,18 @@ pub fn icon_rgba(size: u32) -> Vec<u8> {
     out
 }
 
+/// The mark for the menu bar: one colour plus transparency, so macOS can draw
+/// it dark or light. The bolt is cut out of the square.
+#[cfg(target_os = "macos")]
+fn template_rgba(size: u32) -> Vec<u8> {
+    let mut px = icon_rgba(size);
+    for p in px.chunks_exact_mut(4) {
+        let square = p[3] == 255 && p[0] == ACCENT[0];
+        p.copy_from_slice(&[0, 0, 0, if square { 255 } else { 0 }]);
+    }
+    px
+}
+
 pub fn window_icon() -> Option<tao::window::Icon> {
     tao::window::Icon::from_rgba(icon_rgba(64), 64, 64).ok()
 }
@@ -67,53 +79,140 @@ pub struct TrayActions {
     pub media: Box<dyn Fn(&str) + Send + Sync>,
 }
 
-/// Run the tray on this thread until `stop` is set (Quit SharD).
-pub fn run(actions: TrayActions, stop: Arc<AtomicBool>) {
-    let open = MenuItem::new("Open SharD", true, None);
-    let sync_now = MenuItem::new("Sync now", true, None);
-    let pause = CheckMenuItem::new("Pause sync", true, false, None);
-    let autostart = winapi::autostart_command().map(|_| CheckMenuItem::new("Start with Windows", true, winapi::get_autostart().unwrap_or(false), None));
-    let quit = MenuItem::new("Quit SharD", true, None);
-    let now = MenuItem::new("Nothing playing", false, None);
-    let play = MenuItem::new("Play", false, None);
-    let next = MenuItem::new("Next track", false, None);
-    let prev = MenuItem::new("Previous track", false, None);
-    let menu = Menu::new();
-    let _ = menu.append(&open);
-    let _ = menu.append(&PredefinedMenuItem::separator());
-    let _ = menu.append(&now);
-    let _ = menu.append(&play);
-    let _ = menu.append(&next);
-    let _ = menu.append(&prev);
-    let _ = menu.append(&PredefinedMenuItem::separator());
-    let _ = menu.append(&sync_now);
-    let _ = menu.append(&pause);
-    if let Some(a) = &autostart {
-        let _ = menu.append(a);
-    }
-    let _ = menu.append(&PredefinedMenuItem::separator());
-    let _ = menu.append(&quit);
-    let icon = Icon::from_rgba(icon_rgba(32), 32, 32).ok();
-    let mut b = TrayIconBuilder::new().with_menu(Box::new(menu)).with_tooltip("SharD").with_menu_on_left_click(false);
-    if let Some(i) = icon {
-        b = b.with_icon(i);
-    }
-    let tray = match b.build() {
-        Ok(t) => t,
-        Err(e) => {
-            crate::log_warn!("No tray icon: {e}");
-            while !stop.load(Ordering::SeqCst) {
-                std::thread::sleep(std::time::Duration::from_millis(200));
-            }
-            return;
+type Playing = Option<(String, String, bool)>;
+
+/// The icon, its menu, and what the menu does.
+struct Tray {
+    icon: TrayIcon,
+    actions: TrayActions,
+    open: MenuItem,
+    now: MenuItem,
+    play: MenuItem,
+    next: MenuItem,
+    prev: MenuItem,
+    sync_now: MenuItem,
+    pause: CheckMenuItem,
+    autostart: Option<CheckMenuItem>,
+    quit: MenuItem,
+    shown: Playing,
+}
+
+impl Tray {
+    fn new(actions: TrayActions) -> Option<Tray> {
+        let open = MenuItem::new("Open SharD", true, None);
+        let sync_now = MenuItem::new("Sync now", true, None);
+        let pause = CheckMenuItem::new("Pause sync", true, false, None);
+        let autostart = platform::autostart_command().map(|_| CheckMenuItem::new(platform::AUTOSTART_LABEL, true, platform::get_autostart().unwrap_or(false), None));
+        let quit = MenuItem::new("Quit SharD", true, None);
+        let now = MenuItem::new("Nothing playing", false, None);
+        let play = MenuItem::new("Play", false, None);
+        let next = MenuItem::new("Next track", false, None);
+        let prev = MenuItem::new("Previous track", false, None);
+        let menu = Menu::new();
+        let _ = menu.append(&open);
+        let _ = menu.append(&PredefinedMenuItem::separator());
+        let _ = menu.append(&now);
+        let _ = menu.append(&play);
+        let _ = menu.append(&next);
+        let _ = menu.append(&prev);
+        let _ = menu.append(&PredefinedMenuItem::separator());
+        let _ = menu.append(&sync_now);
+        let _ = menu.append(&pause);
+        if let Some(a) = &autostart {
+            let _ = menu.append(a);
         }
+        let _ = menu.append(&PredefinedMenuItem::separator());
+        let _ = menu.append(&quit);
+        // a click opens SharD on Windows and the menu on macOS, as people expect there
+        let mut b = TrayIconBuilder::new().with_menu(Box::new(menu)).with_tooltip("SharD").with_menu_on_left_click(cfg!(target_os = "macos"));
+        #[cfg(target_os = "macos")]
+        let image = {
+            b = b.with_icon_as_template(true);
+            Icon::from_rgba(template_rgba(36), 36, 36).ok()
+        };
+        #[cfg(not(target_os = "macos"))]
+        let image = Icon::from_rgba(icon_rgba(32), 32, 32).ok();
+        if let Some(i) = image {
+            b = b.with_icon(i);
+        }
+        match b.build() {
+            Ok(icon) => Some(Tray { icon, actions, open, now, play, next, prev, sync_now, pause, autostart, quit, shown: None }),
+            Err(e) => {
+                crate::log_warn!("No tray icon: {e}");
+                None
+            }
+        }
+    }
+
+    fn chosen(&self, ev: &MenuEvent) {
+        let a = &self.actions;
+        if ev.id == self.open.id() {
+            (a.open)();
+        } else if ev.id == self.sync_now.id() {
+            (a.sync_now)();
+        } else if ev.id == self.pause.id() {
+            (a.toggle_pause)();
+        } else if self.autostart.as_ref().is_some_and(|a| ev.id == *a.id()) {
+            let now = platform::get_autostart().unwrap_or(false);
+            platform::set_autostart(!now);
+        } else if ev.id == self.play.id() {
+            (a.media)("toggle");
+        } else if ev.id == self.next.id() {
+            (a.media)("next");
+        } else if ev.id == self.prev.id() {
+            (a.media)("prev");
+        } else if ev.id == self.quit.id() {
+            (a.quit)();
+        }
+    }
+
+    /// Bring the menu up to date with the music player and folder sync.
+    fn refresh(&mut self) {
+        let np = (self.actions.now_playing)();
+        if np != self.shown {
+            match &np {
+                Some((t, a, playing)) => {
+                    let line: String = if a.is_empty() { t.clone() } else { format!("{t} - {a}") }.chars().take(60).collect();
+                    self.now.set_text(if *playing { format!("Playing: {line}") } else { format!("Paused: {line}") });
+                    self.play.set_text(if *playing { "Pause" } else { "Play" });
+                    let _ = self.icon.set_tooltip(Some(format!("SharD: {line}").chars().take(120).collect::<String>()));
+                }
+                None => {
+                    self.now.set_text("Nothing playing");
+                    self.play.set_text("Play");
+                    let _ = self.icon.set_tooltip(Some("SharD"));
+                }
+            }
+            for i in [&self.play, &self.next, &self.prev] {
+                i.set_enabled(np.is_some());
+            }
+            self.shown = np;
+        }
+        let p = (self.actions.paused)();
+        self.sync_now.set_enabled(p.is_some());
+        self.pause.set_enabled(p.is_some());
+        self.pause.set_checked(p.unwrap_or(false));
+        if let Some(a) = &self.autostart {
+            a.set_checked(platform::get_autostart().unwrap_or(false));
+        }
+    }
+}
+
+/// Run the tray on this thread until `stop` is set (Quit SharD).
+#[cfg(windows)]
+pub fn run(actions: TrayActions, stop: Arc<AtomicBool>) {
+    use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let Some(mut tray) = Tray::new(actions) else {
+        while !stop.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        return;
     };
-    let actions = Arc::new(actions);
     unsafe {
         SetTimer(std::ptr::null_mut(), 0, 1000, None); // refresh check marks, notice Quit
     }
     let mut msg: MSG = unsafe { std::mem::zeroed() };
-    let mut shown: Option<(String, String, bool)> = None;
     loop {
         if stop.load(Ordering::SeqCst) {
             break;
@@ -128,56 +227,59 @@ pub fn run(actions: TrayActions, stop: Arc<AtomicBool>) {
         }
         while let Ok(ev) = TrayIconEvent::receiver().try_recv() {
             if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } | TrayIconEvent::DoubleClick { button: MouseButton::Left, .. } = ev {
-                (actions.open)();
+                (tray.actions.open)();
             }
         }
         while let Ok(ev) = MenuEvent::receiver().try_recv() {
-            if ev.id == open.id() {
-                (actions.open)();
-            } else if ev.id == sync_now.id() {
-                (actions.sync_now)();
-            } else if ev.id == pause.id() {
-                (actions.toggle_pause)();
-            } else if autostart.as_ref().is_some_and(|a| ev.id == *a.id()) {
-                let now = winapi::get_autostart().unwrap_or(false);
-                winapi::set_autostart(!now);
-            } else if ev.id == play.id() {
-                (actions.media)("toggle");
-            } else if ev.id == next.id() {
-                (actions.media)("next");
-            } else if ev.id == prev.id() {
-                (actions.media)("prev");
-            } else if ev.id == quit.id() {
-                (actions.quit)();
-            }
+            tray.chosen(&ev);
         }
-        let np = (actions.now_playing)();
-        if np != shown {
-            match &np {
-                Some((t, a, playing)) => {
-                    let line: String = if a.is_empty() { t.clone() } else { format!("{t} - {a}") }.chars().take(60).collect();
-                    now.set_text(if *playing { format!("Playing: {line}") } else { format!("Paused: {line}") });
-                    play.set_text(if *playing { "Pause" } else { "Play" });
-                    let _ = tray.set_tooltip(Some(format!("SharD: {line}").chars().take(120).collect::<String>()));
-                }
-                None => {
-                    now.set_text("Nothing playing");
-                    play.set_text("Play");
-                    let _ = tray.set_tooltip(Some("SharD"));
-                }
-            }
-            for i in [&play, &next, &prev] {
-                i.set_enabled(np.is_some());
-            }
-            shown = np;
-        }
-        let p = (actions.paused)();
-        sync_now.set_enabled(p.is_some());
-        pause.set_enabled(p.is_some());
-        pause.set_checked(p.unwrap_or(false));
-        if let Some(a) = &autostart {
-            a.set_checked(winapi::get_autostart().unwrap_or(false));
-        }
+        tray.refresh();
     }
-    drop(tray);
+}
+
+/// Run the menu bar icon on this thread until `stop` is set (Quit SharD).
+#[cfg(target_os = "macos")]
+pub fn run(actions: TrayActions, stop: Arc<AtomicBool>) {
+    use std::time::{Duration, Instant};
+    use tao::event::{Event, StartCause};
+    use tao::event_loop::{ControlFlow, EventLoopBuilder};
+    use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS};
+    use tao::platform::run_return::EventLoopExtRunReturn;
+
+    let mut events = EventLoopBuilder::<MenuEvent>::with_user_event().build();
+    events.set_activation_policy(ActivationPolicy::Accessory); // no Dock icon: only the window has one
+    events.set_activate_ignoring_other_apps(false); // and don't take the keyboard at login
+    let proxy = events.create_proxy();
+    MenuEvent::set_event_handler(Some(move |e| {
+        let _ = proxy.send_event(e);
+    }));
+    let mut actions = Some(actions);
+    let mut tray: Option<Tray> = None;
+    let mut next = Instant::now();
+    events.run_return(|event, _, flow| {
+        match event {
+            // the icon can only be made once the loop runs
+            Event::NewEvents(StartCause::Init) => tray = actions.take().and_then(Tray::new),
+            Event::UserEvent(e) => {
+                if let Some(t) = &tray {
+                    t.chosen(&e);
+                }
+                next = Instant::now();
+            }
+            // SharD.app opened again from Finder, Launchpad or Spotlight
+            Event::Reopen { .. } => {
+                if let Some(t) = &tray {
+                    (t.actions.open)();
+                }
+            }
+            _ => {}
+        }
+        if Instant::now() >= next {
+            if let Some(t) = &mut tray {
+                t.refresh();
+            }
+            next = Instant::now() + Duration::from_secs(1);
+        }
+        *flow = if stop.load(Ordering::SeqCst) { ControlFlow::Exit } else { ControlFlow::WaitUntil(next) };
+    });
 }

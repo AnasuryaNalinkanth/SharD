@@ -1,3 +1,4 @@
+import { PC } from '../platform'
 import { formatBytes, type FileKind, type Usage } from '../api'
 
 const KINDS: { kind: FileKind; label: string; cls: string }[] = [
@@ -43,7 +44,7 @@ export function UsageMeter({ usage, provider, onOpen }: { usage: Usage | null; p
       <Bar u={usage} local={local} />
       <div className="text-fg">
         {formatBytes(usage.total)} used
-        {local && <span className="text-fg-2"> · {formatBytes(usage.disk.free)} free on this PC</span>}
+        {local && <span className="text-fg-2"> · {formatBytes(usage.disk.free)} free on this {PC}</span>}
       </div>
     </button>
   )
@@ -88,8 +89,8 @@ export function UsagePanel({
       </ul>
       <p className="mt-3 text-xs text-fg-2">
         {local
-          ? `New uploads are stored on this PC: ${formatBytes(usage.disk.free)} of ${formatBytes(usage.disk.total)} free on this drive.`
-          : 'New uploads go to Discord, which sets no fixed total limit for bot uploads, so there is no "full". SharD still needs free space on this PC while a file is uploading or rebuilding.'}
+          ? `New uploads are stored on this ${PC}: ${formatBytes(usage.disk.free)} of ${formatBytes(usage.disk.total)} free on this drive.`
+          : `New uploads go to Discord, which sets no fixed total limit for bot uploads, so there is no "full". SharD still needs free space on this ${PC} while a file is uploading or rebuilding.`}
         {usage.trash > 0 && ' Emptying the trash frees what it holds.'}
       </p>
       {usage.places.length > 1 && (

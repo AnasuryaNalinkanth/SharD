@@ -2,7 +2,7 @@
 //! PC to SharD). `sync.json` (same layout as Python) holds what was synced
 //! last time; a scan compares size and modification time. New and changed
 //! files are uploaded (the old copy becomes a version), deleted files are
-//! moved to the trash. A file watcher (ReadDirectoryChangesW) scans a folder
+//! moved to the trash. A file watcher (ReadDirectoryChangesW, FSEvents on macOS) scans a folder
 //! once it has been quiet for a few seconds; a full scan still runs on start
 //! and as a fallback (every minute while some folder can't be watched, every
 //! 15 minutes otherwise).
@@ -30,8 +30,9 @@ const MAX_EVENTS: usize = 60;
 
 pub fn skip_name(name: &str) -> bool {
     let low = name.to_lowercase();
-    ["desktop.ini", "thumbs.db", ".ds_store"].contains(&low.as_str())
-        || ["~$", ".~", "~lock."].iter().any(|p| low.starts_with(p))
+    // the last few are macOS Finder bookkeeping ("._x" holds x's Mac-only attributes on other disks)
+    ["desktop.ini", "thumbs.db", ".ds_store", ".localized", ".apdisk", "icon\r"].contains(&low.as_str())
+        || ["~$", ".~", "~lock.", "._"].iter().any(|p| low.starts_with(p))
         || [".tmp", ".part", ".crdownload", ".partial", ".download", ".swp"].iter().any(|s| low.ends_with(s))
 }
 
@@ -185,7 +186,7 @@ impl FolderSync {
         let expanded = expand_vars(raw);
         let p = PathBuf::from(&expanded);
         if !p.is_absolute() || !p.is_dir() {
-            return Err(Error::User("Choose a folder that exists on this PC".into()));
+            return Err(Error::User(format!("Choose a folder that exists on this {}", util::PC)));
         }
         let p = crate::manifest::strip_verbatim(p.canonicalize()?);
         let data_root = crate::manifest::strip_verbatim(self.path.parent().unwrap().canonicalize()?);
@@ -221,7 +222,7 @@ impl FolderSync {
             );
             self.write(&d);
         }
-        self.record("sync_started", &format!("Started syncing the folder {} on this PC", p.display()), json!({"sync_id": sid}));
+        self.record("sync_started", &format!("Started syncing the folder {} on this {}", p.display(), util::PC), json!({"sync_id": sid}));
         self.kick();
         self.get(&sid)
     }
@@ -542,7 +543,7 @@ impl FolderSync {
             Err(_) => {
                 let mut d = self.data.lock().unwrap();
                 if let Some(f) = Self::folders_mut(&mut d).get_mut(sid) {
-                    f["error"] = json!("The folder can't be found on this PC (unplugged drive, renamed or deleted?)");
+                    f["error"] = json!(format!("The folder can't be found on this {} (unplugged drive, renamed or deleted?)", util::PC));
                     f["last_scan_at"] = json!(util::now());
                 }
                 self.write(&d);

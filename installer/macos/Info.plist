@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- build-macos.sh fills in @VERSION@ and @MACOS@ -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>SharD</string>
+	<key>CFBundleDisplayName</key>
+	<string>SharD</string>
+	<key>CFBundleIdentifier</key>
+	<string>io.github.anasuryanalinkanth.shard</string>
+	<key>CFBundleExecutable</key>
+	<string>SharD</string>
+	<key>CFBundleIconFile</key>
+	<string>SharD</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@VERSION@</string>
+	<key>CFBundleSupportedPlatforms</key>
+	<array>
+		<string>MacOSX</string>
+	</array>
+	<key>LSMinimumSystemVersion</key>
+	<string>@MACOS@</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.productivity</string>
+	<!-- SharD lives in the menu bar; its window adds a Dock icon while it is open -->
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSSupportsAutomaticGraphicsSwitching</key>
+	<true/>
+	<!-- the window shows SharD's own server on 127.0.0.1 -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<!-- shown by macOS when it asks for permission -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>SharD transfers files directly between your own computers when they are on the same network.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>SharD reads files here that you upload or back up with folder sync, and saves downloads you put here.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>SharD reads files here that you upload or back up with folder sync, and saves downloads you put here.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>SharD reads files here that you upload or back up with folder sync, and saves downloads you put here.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>SharD reads files here that you upload or back up with folder sync, and saves downloads you put here.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>SharD reads files here that you upload or back up with folder sync, and saves downloads you put here.</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>MIT License</string>
+</dict>
+</plist>
