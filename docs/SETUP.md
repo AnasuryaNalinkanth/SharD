@@ -30,7 +30,8 @@ Terms and Developer Policy, and SharD will not support them.
 ## 2. Sign in
 
 1. Install SharD with `SharD-Setup.exe` from the latest release (or start a
-   portable `SharD.exe`), then open it from the Start menu. The first screen
+   portable `SharD.exe`), then open it from the Start menu. On a Mac, see
+   [Install on a Mac](../README.md#install-on-a-mac). The first screen
    is **Welcome to SharD**.
 2. The first time, paste the Application ID and press **Save**. (It is stored
    in `%LOCALAPPDATA%\SharD\app.json`; **Change Discord application** on the
@@ -44,7 +45,8 @@ Terms and Developer Policy, and SharD will not support them.
 SharD then keeps its own session (`%LOCALAPPDATA%\SharD\session.json`, which
 holds only your Discord user ID), so you stay signed in across restarts. The
 Discord access token is used once to read your name and ID, then revoked; it
-is never written to disk.
+is never written to disk. (On a Mac, `%LOCALAPPDATA%\SharD` is
+`~/Library/Application Support/SharD` throughout.)
 
 Each Discord account gets its own folder under
 `%LOCALAPPDATA%\SharD\users\<discord id>`: file list, keys, thumbnails and

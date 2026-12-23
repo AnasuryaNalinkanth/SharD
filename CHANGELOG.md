@@ -3,6 +3,30 @@
 What changed in each SharD release. The full story, with test results, is in
 [docs/DEVLOG.md](docs/DEVLOG.md); what's next is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
+## 0.12.0 (not released yet)
+
+### SharD for Mac
+- **One app for every Mac** with macOS 13.3 or newer, Apple silicon or
+  Intel: download `SharD-macOS.dmg`, drag SharD into Applications. The first
+  start needs one approval in System Settings, because the app has no paid
+  Apple signature: see [Install on a Mac](README.md#install-on-a-mac).
+- Everything the Windows app does: sign-in, Drive, Photos, Music, Videos,
+  sharing, direct transfers, folder sync and themes, with the same files,
+  keys and links. A Mac and a Windows PC with the same recovery key are each
+  other's direct-transfer partners.
+- **Lives in the menu bar.** Closing the window (or Cmd+W) keeps uploads and
+  folder sync going; the menu bar icon has Open, music controls, Sync now,
+  Pause sync, **Open at login** and Quit. Cmd+Q quits SharD completely.
+- **Updates itself** like on Windows: checked against GitHub's SHA-256 and
+  the app's own signature, then swapped in and reopened.
+- YouTube import finds yt-dlp, FFmpeg and Deno from Homebrew or MacPorts, or
+  fetches the Mac builds.
+- Folder sync skips Finder's own files (`.DS_Store`, `._…`, `.localized`).
+
+### On Windows too
+- Questions such as "Empty the trash?" now appear in SharD's own box, in your
+  theme, instead of the browser's.
+
 ## 0.11.0 (2026-12-18)
 
 ### Everything in the database

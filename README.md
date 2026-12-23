@@ -149,7 +149,9 @@ updating keeps everything. The full build specification is
   Since 0.11.0 folders, albums, playlists, recents and backup references live
   there too, and listings are database queries. New kinds of data always go
   in this database. See [docs/SQLITE_PLAN.md](docs/SQLITE_PLAN.md).
-- **Not yet:** Android, iOS.
+- **macOS (0.12.0):** the same app for Mac, Apple silicon and Intel, living in
+  the menu bar. See [Install on a Mac](#install-on-a-mac).
+- **Not yet:** Linux, Android, iOS.
 
 SharD never uses self-bots, never asks for or stores a Discord account token,
 and never acts as the user's Discord account. Storage goes through a bot the
@@ -170,10 +172,11 @@ user adds to their own server.
 | Sign in with Discord, local HTTP API | `rust/src/app/` |
 | Updates | `rust/src/updates.rs` |
 | Setup wizard (Inno Setup) | `installer/SharD.iss`, `build.ps1` |
-| Tray, window, single instance, Start with Windows | `rust/src/desktop/`, `rust/src/main.rs` |
+| Mac app and disk image | `installer/macos/`, `build-macos.sh` |
+| Tray, window, single instance, start at sign-in | `rust/src/desktop/`, `rust/src/main.rs` |
 | UI (React, TypeScript, Vite, Tailwind) | `frontend/src` |
 
-## Install
+## Install on Windows
 
 Download `SharD-Setup.exe` from the
 [latest release](https://github.com/AnasuryaNalinkanth/SharD/releases/latest)
@@ -209,6 +212,36 @@ Releases ship the setup only. The one exception is the first release with
 the setup (0.8.0), which also carries a bare `SharD.exe` so 0.7.0 and older
 copies, which only know that asset, can update themselves one last time.
 
+## Install on a Mac
+
+Needs macOS 13.3 or newer, on Apple silicon or Intel.
+
+1. Download `SharD-macOS.dmg` from the
+   [latest release](https://github.com/AnasuryaNalinkanth/SharD/releases/latest),
+   open it and drag **SharD** into **Applications**.
+2. Open SharD from Applications. macOS says it can't check the app, because
+   SharD has no Apple Developer ID (that costs $99 a year). Choose **Done**.
+3. Open **System Settings > Privacy & Security**, scroll down to the message
+   about SharD and choose **Open Anyway**, then confirm. This is needed once;
+   SharD's own updates don't ask again.
+
+Good to know:
+
+- SharD lives in the **menu bar**. Closing the window (Cmd+W) leaves uploads
+  and folder sync running; **Quit SharD** in the menu or Cmd+Q stops it.
+- **Open at login** is on after the first start, as on Windows. Turn it off in
+  the menu bar icon's menu, or under System Settings > General > Login Items.
+- macOS asks once before SharD reads Desktop, Documents or Downloads (folder
+  sync) and before it finds your other computers on the network (direct
+  transfers). Without a paid signature macOS can ask again after an update.
+- Your data is in `~/Library/Application Support/SharD`, logs in its `logs`
+  folder. Wherever these docs say `%LOCALAPPDATA%\SharD`, that is the place
+  on a Mac.
+- To remove SharD: turn off Open at login, quit it, and drag it from
+  Applications to the Trash. Your data stays until you delete that folder.
+
+## First start
+
 The first screen is **Sign in with Discord**. One-time setup is in
 `docs/SETUP.md`: create a Discord application, add the redirect
 `http://127.0.0.1:53134/auth/callback`, paste its Application ID, sign in.
@@ -233,8 +266,21 @@ This builds the UI, compiles SharD (the UI is built into the exe), writes
 Microsoft's WebView2 bootstrapper once into `build\installer\` and refuses it
 unless its Authenticode signature is valid and from Microsoft.
 
+On a Mac, with Rust, Node.js and Apple's command line tools
+(`xcode-select --install`):
+
+```bash
+./build-macos.sh            # one app for both chips; --native for this Mac only
+```
+
+This writes `dist/SharD-macOS.dmg` (the download) and `dist/SharD-macOS.zip`
+(what the updater fetches). The app is signed "ad hoc": free, and enough for
+macOS to run it, but not to skip the first-start approval.
+`installer/macos/smoke-test.sh` installs and uses the result on GitHub's Macs.
+
 To release: raise `version` in `rust/Cargo.toml`, build, and publish a
-GitHub release tagged `v<version>` with `SharD-Setup.exe` attached
+GitHub release tagged `v<version>` with `SharD-Setup.exe`, `SharD.exe`,
+`SharD-macOS.dmg` and `SharD-macOS.zip` from the Release build workflow attached
 (installed copies update by running it silently). For 0.8.0 only, also
 attach `dist\SharD.exe` so 0.7.0 copies can still update; after that,
 portable copies are moved to the installed layout by the setup wizard.
@@ -292,7 +338,8 @@ SharD is open source under the [MIT License](LICENSE).
 ## Code signing policy
 
 Releases are not code-signed yet, so Windows SmartScreen shows "Unknown
-publisher" the first time: choose **More info**, then **Run anyway**. Each
+publisher" the first time: choose **More info**, then **Run anyway**. On a
+Mac, approve SharD once in System Settings (see above). Each
 release lists the SHA-256 of its files (GitHub shows it next to each asset).
 
 - Releases are built from this repository's source by the
@@ -319,5 +366,6 @@ SharD has no account with us, no telemetry and no analytics. It talks only to:
   `stun.l.google.com`) used only to learn the PC's public address.
 
 Everything else (files, keys, settings, logs) stays on your PC in
-`%LOCALAPPDATA%\SharD`. Setup asks before installing anything and comes with
+`%LOCALAPPDATA%\SharD` (on a Mac, `~/Library/Application Support/SharD`).
+Setup asks before installing anything and comes with
 an uninstaller in Settings > Apps.
