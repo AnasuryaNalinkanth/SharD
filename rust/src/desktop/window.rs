@@ -256,6 +256,13 @@ fn listen(cfg: &Value, p: EventLoopProxy<UserEvent>) {
     });
 }
 
+/// See host_macos.rs. A closed pipe means the menu bar app is gone, which
+/// `listen` notices too.
+#[cfg(target_os = "macos")]
+fn tell_app(line: &str) {
+    let _ = writeln!(std::io::stdout(), "{line}");
+}
+
 /// Commands from the menu bar app, one per line; end of input means it is gone.
 #[cfg(target_os = "macos")]
 fn listen(_: &Value, p: EventLoopProxy<UserEvent>) {
@@ -392,6 +399,8 @@ pub fn run() {
                 window.set_visible(true);
                 window.set_minimized(false);
                 window.set_focus();
+                #[cfg(target_os = "macos")]
+                tell_app("front");
                 if hidden {
                     hidden = false;
                     let _ = webview.evaluate_script("window.__shardHidden && window.__shardHidden(false)");
@@ -411,8 +420,10 @@ pub fn run() {
             // in the Dock, which mean all of SharD, not only its window
             #[cfg(target_os = "macos")]
             Event::LoopDestroyed if !leaving.get() => {
-                let _ = writeln!(std::io::stdout(), "quit");
+                tell_app("quit");
             }
+            #[cfg(target_os = "macos")]
+            Event::NewEvents(tao::event::StartCause::Init) => tell_app("front"),
             _ => {}
         }
     });

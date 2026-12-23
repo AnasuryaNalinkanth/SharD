@@ -1,7 +1,8 @@
 //! The menu bar app's side of the window process on macOS. The window reads
 //! its settings and then commands ("front", "close", "media 0") from stdin,
-//! one per line; end of input means SharD is gone. It answers "quit" on
-//! stdout when the person chose Quit SharD (Cmd+Q or the Dock).
+//! one per line; end of input means SharD is gone. On stdout it says "front"
+//! when its window is showing and should get the keyboard, and "quit" when the
+//! person chose Quit SharD (Cmd+Q or the Dock).
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
@@ -78,6 +79,7 @@ impl WindowHost {
             for line in BufReader::new(stdout).lines() {
                 match line.as_deref() {
                     Ok("quit") => (me.on_quit)(),
+                    Ok("front") => super::macos::hand_over_focus(pid),
                     Ok(_) => {}
                     Err(_) => break,
                 }

@@ -196,6 +196,26 @@ pub fn refresh_autostart() {
     }
 }
 
+/// Put the window process in front. macOS only lets the app someone just used
+/// (the menu bar app they clicked or opened) hand that on, so the window can't
+/// do it alone: it opened behind other apps the second time.
+pub fn hand_over_focus(pid: u32) {
+    use objc2::{sel, MainThreadMarker};
+    use objc2_app_kit::{NSApplication, NSApplicationActivationOptions as Options, NSRunningApplication};
+    use objc2_foundation::NSObjectProtocol;
+    dispatch2::DispatchQueue::main().exec_async(move || {
+        let (Some(mtm), Ok(pid)) = (MainThreadMarker::new(), i32::try_from(pid)) else { return };
+        let Some(window) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) else { return };
+        #[allow(deprecated)] // its replacement asks nicely, and only on macOS 14 and up
+        NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
+        if window.respondsToSelector(sel!(activateFromApplication:options:)) {
+            window.activateFromApplication_options(&NSRunningApplication::currentApplication(), Options::ActivateAllWindows);
+        } else {
+            window.activateWithOptions(Options::ActivateAllWindows);
+        }
+    });
+}
+
 // --- window ------------------------------------------------------------------------
 
 /// tao's frameless window can't be minimised; put that back.
