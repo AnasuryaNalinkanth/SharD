@@ -103,15 +103,16 @@ open /Applications/SharD.app
 check "it opens again" until_ok 10 has_window
 check "in front again" until_ok 10 is_front
 
-# click through the app (places in a 1200 x 800 window, below the title bar)
+# click through the app (places on the page at the width of the runners' 1024 x 768
+# screen; the page starts below the title bar)
+bar=32
 click() {
   osascript -e 'on run {dx, dy}
     tell application "System Events" to tell (first process whose frontmost is true)
       set {x, y} to position of window 1
-      set {w, h} to size of window 1
-      click at {x + dx, y + h - 800 + dy}
+      click at {x + dx, y + dy}
     end tell
-  end run' "$1" "$2" > /dev/null 2>&1
+  end run' "$1" "$(($2 + bar))" > /dev/null 2>&1
   sleep "${3:-2}"
 }
 osascript -e 'tell application "System Events" to get {position, size} of window 1 of (first process whose frontmost is true)'
@@ -121,12 +122,13 @@ click 127 231; shot 6-videos
 click 340 230 5; shot 7-video-playing
 osascript -e 'tell application "System Events" to key code 53'; sleep 1
 click 127 527; shot 8-settings
-click 498 452; shot 9-classic-theme
-minimized() { [ "$(osascript -e 'tell application "System Events" to get value of attribute "AXMinimized" of window 1 of process "SharD"')" = "$1" ]; }
+click 403 452; shot 9-classic-theme
+minimized() { [ "$(osascript -e 'tell application "System Events" to get value of attribute "AXMinimized" of window 1 of (first process whose unix id is '"$(window_pid)"')' 2> /dev/null)" = "$1" ]; }
 keys m
 check "Cmd+M minimizes a frameless window" until_ok 5 minimized true
 open /Applications/SharD.app
 check "opening brings it back" until_ok 5 minimized false
+sleep 1; shot 10-back-again
 
 # opened while another app is in use
 osascript -e 'tell application "Finder" to activate'

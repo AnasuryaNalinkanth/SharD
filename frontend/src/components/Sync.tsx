@@ -82,7 +82,7 @@ export function SyncView({
           SharD keeps a copy of the folder in Drive and backs up changes a few seconds after you make them, as long as SharD
           is running (closing the window keeps it running in the {TRAY}, and it catches up after a restart). New files are
           uploaded, changed files become a new version, and files you delete on the {PC} go to the SharD trash. It only
-          copies one way: changes made in SharD don't touch the folder on your PC.
+          copies one way: changes made in SharD don't touch the folder on your {PC}.
         </p>
         <AutostartToggle />
         {allPaused && (
