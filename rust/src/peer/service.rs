@@ -53,6 +53,8 @@ pub fn local_ipv4s() -> Vec<String> {
             }
         }
     }
+    // (macOS has only Bonjour names, and looking one up can stall for seconds)
+    #[cfg(not(target_os = "macos"))]
     if let Ok(host) = hostname() {
         if let Ok(addrs) = std::net::ToSocketAddrs::to_socket_addrs(&(host.as_str(), 0)) {
             for a in addrs {
@@ -78,6 +80,17 @@ pub fn hostname() -> std::io::Result<String> {
             return Ok(n);
         }
     }
+    #[cfg(target_os = "macos")]
+    {
+        let mut buf = [0u8; 256];
+        if unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len() - 1) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let name: Vec<u8> = buf.into_iter().take_while(|b| *b != 0).collect();
+        let name = String::from_utf8_lossy(&name).trim_end_matches(".local").to_string();
+        if name.is_empty() { Err(std::io::Error::other("no host name")) } else { Ok(name) }
+    }
+    #[cfg(not(target_os = "macos"))]
     std::env::var("HOSTNAME").map_err(std::io::Error::other)
 }
 
@@ -269,7 +282,7 @@ impl PeerService {
             poll_every: Mutex::new(POLL_EVERY),
             answer_wait: Mutex::new(ANSWER_WAIT),
             poll_answer_every: Mutex::new(1.5),
-            device_name: hostname().unwrap_or_else(|_| "PC".into()).chars().take(60).collect(),
+            device_name: hostname().unwrap_or_else(|_| util::PC.into()).chars().take(60).collect(),
             data: Mutex::new(data),
             inner: Mutex::new(Inner {
                 node: None,

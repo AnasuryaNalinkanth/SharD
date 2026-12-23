@@ -1,5 +1,6 @@
-//! The `--window` process: one SharD window (Edge WebView2 through wry),
-//! gone once it is closed, so WebView2 gives all its memory back while the
+//! The `--window` process: one SharD window (through wry: Edge WebView2 on
+//! Windows, WebKit on macOS), gone once it is closed, so the browser engine
+//! gives all its memory back while the
 //! tray process keeps running. The page talks to the local server over HTTP
 //! as before; the few native features (save dialogs, folder picker, open in
 //! app, autostart) come through the same `window.pywebview.api` bridge the
@@ -13,11 +14,11 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
-use tao::event_loop::{ControlFlow, EventLoopBuilder};
+use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::window::WindowBuilder;
 use wry::{WebContext, WebViewBuilder};
 
-use super::winapi;
+use super::platform;
 
 const BRIDGE: &str = r#"
 (() => {
@@ -147,8 +148,8 @@ fn handle(cfg: &Cfg, method: &str, args: &[Value]) -> Value {
         }
         "pick_folder" => rfd::FileDialog::new().pick_folder().map(|p| json!(p.to_string_lossy())).unwrap_or(Value::Null),
         "open_in_app" => server(cfg, "POST", "/api/desktop/open", Some(&json!({"file_id": s(0)}))),
-        "get_autostart" => json!(winapi::get_autostart()),
-        "set_autostart" => json!(winapi::set_autostart(args.first().and_then(|v| v.as_bool()).unwrap_or(false))),
+        "get_autostart" => json!(platform::get_autostart()),
+        "set_autostart" => json!(platform::set_autostart(args.first().and_then(|v| v.as_bool()).unwrap_or(false))),
         "open_discord_link" => {
             let url = s(0);
             let ok = reqwest::Url::parse(&url).is_ok_and(|u| {
@@ -164,7 +165,7 @@ fn handle(cfg: &Cfg, method: &str, args: &[Value]) -> Value {
     }
 }
 
-/// The retro themes hide the Windows frame and draw a period one; these are
+/// The retro themes hide the system's window frame and draw a period one; these are
 /// its caption buttons, title-bar drag and edge resizing.
 /// Returns true when the window should close.
 fn chrome(window: &tao::window::Window, method: &str, arg: &Value) -> bool {
@@ -173,7 +174,7 @@ fn chrome(window: &tao::window::Window, method: &str, arg: &Value) -> bool {
         "window_frame" => {
             let native = arg.as_bool().unwrap_or(true);
             window.set_decorations(native);
-            winapi::square_corners(window, !native);
+            platform::frame_changed(window, native);
         }
         "window_min" => window.set_minimized(true),
         "window_max" => window.set_maximized(!window.is_maximized()),
@@ -204,6 +205,86 @@ fn chrome(window: &tao::window::Window, method: &str, arg: &Value) -> bool {
     false
 }
 
+/// front / close / parent gone: one thread asleep in WaitForMultipleObjects
+#[cfg(windows)]
+fn listen(cfg: &Value, p: EventLoopProxy<UserEvent>) {
+    let front = super::winapi::Event::open(cfg["front_event"].as_str().unwrap_or(""));
+    let close = super::winapi::Event::open(cfg["close_event"].as_str().unwrap_or(""));
+    let parent = cfg["parent"].as_u64().and_then(|pid| super::winapi::open_process(pid as u32));
+    let media: Vec<Option<super::winapi::Event>> =
+        cfg["media_events"].as_array().map(|a| a.iter().map(|n| super::winapi::Event::open(n.as_str().unwrap_or(""))).collect()).unwrap_or_default();
+    std::thread::spawn(move || {
+        let mut handles = Vec::new();
+        let mut media_at: Vec<(usize, usize)> = Vec::new();
+        for (k, e) in media.iter().enumerate() {
+            if let Some(e) = e {
+                handles.push(e.0);
+                media_at.push((handles.len() - 1, k));
+            }
+        }
+        let fi = front.as_ref().map(|e| {
+            handles.push(e.0);
+            handles.len() - 1
+        });
+        if let Some(e) = close.as_ref() {
+            handles.push(e.0);
+        }
+        if let Some(e) = parent.as_ref() {
+            handles.push(e.0);
+        }
+        if handles.is_empty() {
+            return;
+        }
+        loop {
+            let hit = super::winapi::wait_any(&handles);
+            if let Some(&(_, k)) = media_at.iter().find(|(h, _)| Some(*h) == hit) {
+                let _ = p.send_event(UserEvent::Media(k));
+                continue;
+            }
+            match hit {
+                Some(i) if Some(i) == fi => {
+                    let _ = p.send_event(UserEvent::Front);
+                }
+                Some(_) => {
+                    let _ = p.send_event(UserEvent::Gone);
+                    std::thread::sleep(Duration::from_secs(5));
+                    std::process::exit(0);
+                }
+                None => return,
+            }
+        }
+    });
+}
+
+/// See host_macos.rs. A closed pipe means the menu bar app is gone, which
+/// `listen` notices too.
+#[cfg(target_os = "macos")]
+fn tell_app(line: &str) {
+    let _ = writeln!(std::io::stdout(), "{line}");
+}
+
+/// Commands from the menu bar app, one per line; end of input means it is gone.
+#[cfg(target_os = "macos")]
+fn listen(_: &Value, p: EventLoopProxy<UserEvent>) {
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lines() {
+            let Ok(line) = line else { break };
+            let ev = match line.as_str() {
+                "front" => UserEvent::Front,
+                "close" => break,
+                l => match l.strip_prefix("media ").and_then(|k| k.parse().ok()) {
+                    Some(k) => UserEvent::Media(k),
+                    None => continue,
+                },
+            };
+            let _ = p.send_event(ev);
+        }
+        let _ = p.send_event(UserEvent::Gone);
+        std::thread::sleep(Duration::from_secs(5));
+        std::process::exit(0);
+    });
+}
+
 /// Settings come on stdin, so the access token stays off the command line.
 pub fn run() {
     let mut line = String::new();
@@ -215,56 +296,22 @@ pub fn run() {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
-    // front / close / parent gone: one thread asleep in WaitForMultipleObjects
-    {
+    listen(&cfg, proxy.clone());
+    // kept until the process ends: dropping it would take the menus away
+    #[cfg(target_os = "macos")]
+    let _menu = {
+        use tray_icon::menu::MenuEvent;
         let p = proxy.clone();
-        let front = winapi::Event::open(cfg["front_event"].as_str().unwrap_or(""));
-        let close = winapi::Event::open(cfg["close_event"].as_str().unwrap_or(""));
-        let parent = cfg["parent"].as_u64().and_then(|pid| winapi::open_process(pid as u32));
-        let media: Vec<Option<winapi::Event>> =
-            cfg["media_events"].as_array().map(|a| a.iter().map(|n| winapi::Event::open(n.as_str().unwrap_or(""))).collect()).unwrap_or_default();
-        std::thread::spawn(move || {
-            let mut handles = Vec::new();
-            let mut media_at: Vec<(usize, usize)> = Vec::new();
-            for (k, e) in media.iter().enumerate() {
-                if let Some(e) = e {
-                    handles.push(e.0);
-                    media_at.push((handles.len() - 1, k));
-                }
-            }
-            let fi = front.as_ref().map(|e| {
-                handles.push(e.0);
-                handles.len() - 1
-            });
-            if let Some(e) = close.as_ref() {
-                handles.push(e.0);
-            }
-            if let Some(e) = parent.as_ref() {
-                handles.push(e.0);
-            }
-            if handles.is_empty() {
-                return;
-            }
-            loop {
-                let hit = winapi::wait_any(&handles);
-                if let Some(&(_, k)) = media_at.iter().find(|(h, _)| Some(*h) == hit) {
-                    let _ = p.send_event(UserEvent::Media(k));
-                    continue;
-                }
-                match hit {
-                    Some(i) if Some(i) == fi => {
-                        let _ = p.send_event(UserEvent::Front);
-                    }
-                    Some(_) => {
-                        let _ = p.send_event(UserEvent::Gone);
-                        std::thread::sleep(Duration::from_secs(5));
-                        std::process::exit(0);
-                    }
-                    None => return,
-                }
-            }
-        });
-    }
+        MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
+            let method = match e.id.as_ref() {
+                platform::MENU_CLOSE => "window_close",
+                platform::MENU_MINIMIZE => "window_min",
+                _ => return,
+            };
+            let _ = p.send_event(UserEvent::Chrome(0, method.into(), Value::Null));
+        }));
+        platform::app_menu()
+    };
 
     let window = WindowBuilder::new()
         .with_title("SharD")
@@ -276,7 +323,11 @@ pub fn run() {
     let mut ctx = WebContext::new(Some(storage));
     let ipc_proxy = proxy.clone();
     let ipc_cfg = std::sync::Arc::new(Cfg { base: base.clone(), token: token.clone() });
-    let webview = WebViewBuilder::new_with_web_context(&mut ctx)
+    let builder = WebViewBuilder::new_with_web_context(&mut ctx);
+    // WebKit would slow the page down while music plays with the window hidden
+    #[cfg(target_os = "macos")]
+    let builder = builder.with_background_throttling(wry::BackgroundThrottlingPolicy::Disabled);
+    let webview = builder
         .with_url(format!("{base}/?t={token}"))
         .with_initialization_script(BRIDGE)
         .with_background_color((17, 23, 27, 255))
@@ -298,13 +349,17 @@ pub fn run() {
             });
         })
         .build(&window)
-        .expect("WebView2 (install the Microsoft Edge WebView2 Runtime)");
+        .expect(if cfg!(windows) { "WebView2 (install the Microsoft Edge WebView2 Runtime)" } else { "WebKit" });
 
     // While music plays, closing the window only hides it (the music keeps
     // going, controlled from the tray); once it stops, the page closes the
-    // window for real and WebView2 gives its memory back.
+    // window for real and the browser engine gives its memory back.
     let mut playing = false;
     let mut hidden = false;
+    // SharD itself decided to end this process (not macOS or the Dock)
+    let leaving = std::cell::Cell::new(false);
+    #[cfg(target_os = "macos")]
+    let front = proxy.clone();
     event_loop.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
         let hide_or_exit = |flow: &mut ControlFlow, playing: bool, hidden: &mut bool| {
@@ -313,6 +368,7 @@ pub fn run() {
                 *hidden = true;
                 let _ = webview.evaluate_script("window.__shardHidden && window.__shardHidden(true)");
             } else {
+                leaving.set(true);
                 *flow = ControlFlow::Exit;
             }
         };
@@ -324,7 +380,10 @@ pub fn run() {
                 let _ = webview.evaluate_script(&format!("window.__shardReply({id}, null)"));
                 match method.as_str() {
                     "player_playing" => playing = arg.as_bool().unwrap_or(false),
-                    "window_exit" => *flow = ControlFlow::Exit,
+                    "window_exit" => {
+                        leaving.set(true);
+                        *flow = ControlFlow::Exit;
+                    }
                     _ => {
                         if chrome(&window, &method, &arg) {
                             hide_or_exit(flow, playing, &mut hidden);
@@ -340,6 +399,8 @@ pub fn run() {
                 window.set_visible(true);
                 window.set_minimized(false);
                 window.set_focus();
+                #[cfg(target_os = "macos")]
+                tell_app("front");
                 if hidden {
                     hidden = false;
                     let _ = webview.evaluate_script("window.__shardHidden && window.__shardHidden(false)");
@@ -347,8 +408,22 @@ pub fn run() {
             }
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => hide_or_exit(flow, playing, &mut hidden),
             Event::UserEvent(UserEvent::Gone) => {
+                leaving.set(true);
                 *flow = ControlFlow::Exit;
             }
+            // the Dock icon was clicked
+            #[cfg(target_os = "macos")]
+            Event::Reopen { .. } => {
+                let _ = front.send_event(UserEvent::Front);
+            }
+            // macOS is ending this process without SharD asking: Cmd+Q or Quit
+            // in the Dock, which mean all of SharD, not only its window
+            #[cfg(target_os = "macos")]
+            Event::LoopDestroyed if !leaving.get() => {
+                tell_app("quit");
+            }
+            #[cfg(target_os = "macos")]
+            Event::NewEvents(tao::event::StartCause::Init) => tell_app("front"),
             _ => {}
         }
     });

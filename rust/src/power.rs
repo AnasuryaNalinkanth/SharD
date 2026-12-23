@@ -1,7 +1,8 @@
-//! Be a quiet background app on Windows: below-normal priority while the
-//! window is closed, and Windows efficiency mode (EcoQoS) while also idle.
-//! A transfer turns efficiency mode off so speed is not lost. Only the
-//! desktop app calls `enable()`; elsewhere every call does nothing.
+//! Be a quiet background app. Windows: below-normal priority while the
+//! window is closed, and efficiency mode (EcoQoS) while also idle. macOS:
+//! background priority (efficiency cores, low disk priority) while closed
+//! and idle. A transfer turns efficiency mode off so speed is not lost. Only
+//! the desktop app calls `enable()`; elsewhere every call does nothing.
 
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Mutex;
@@ -12,7 +13,7 @@ static BUSY: AtomicI64 = AtomicI64::new(0);
 static LOCK: Mutex<()> = Mutex::new(());
 
 pub fn enable() {
-    ENABLED.store(cfg!(windows), Ordering::SeqCst);
+    ENABLED.store(cfg!(any(windows, target_os = "macos")), Ordering::SeqCst);
 }
 
 fn apply() {
@@ -37,6 +38,15 @@ fn apply() {
             &state as *const _ as *const core::ffi::c_void,
             std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
         );
+    }
+    #[cfg(target_os = "macos")]
+    {
+        const PRIO_DARWIN_PROCESS: libc::c_int = 4;
+        const PRIO_DARWIN_BG: libc::c_int = 0x1000;
+        let quiet = BACKGROUND.load(Ordering::SeqCst) && BUSY.load(Ordering::SeqCst) == 0;
+        unsafe {
+            libc::setpriority(PRIO_DARWIN_PROCESS, 0, if quiet { PRIO_DARWIN_BG } else { 0 });
+        }
     }
 }
 
@@ -63,7 +73,8 @@ pub fn busy(on: bool) {
     }
 }
 
-/// Give unused memory back to Windows (pages come back if needed).
+/// Give unused memory back to Windows (pages come back if needed). macOS
+/// takes and compresses idle memory by itself.
 pub fn trim() {
     if !ENABLED.load(Ordering::SeqCst) {
         return;

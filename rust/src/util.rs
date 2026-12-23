@@ -11,6 +11,9 @@ use sha2::{Digest, Sha256};
 
 use crate::error::Result;
 
+/// What messages call this computer.
+pub const PC: &str = if cfg!(target_os = "macos") { "Mac" } else { "PC" };
+
 pub fn random_bytes<const N: usize>() -> [u8; N] {
     let mut b = [0u8; N];
     getrandom::getrandom(&mut b).expect("the OS random number generator failed");
@@ -372,10 +375,19 @@ pub fn disk_free(path: &Path) -> (u64, u64) {
         }
         (total, free)
     }
-    #[cfg(not(windows))]
+    #[cfg(unix)]
     {
-        let _ = path;
-        (u64::MAX / 4, u64::MAX / 4)
+        use std::os::unix::ffi::OsStrExt;
+        let unknown = (u64::MAX / 4, u64::MAX / 4);
+        let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return unknown };
+        let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+        if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
+            return unknown;
+        }
+        // the field types differ between macOS and Linux
+        #[allow(clippy::unnecessary_cast)]
+        let (unit, blocks, avail) = (st.f_frsize as u64, st.f_blocks as u64, st.f_bavail as u64);
+        (blocks.saturating_mul(unit), avail.saturating_mul(unit))
     }
 }
 

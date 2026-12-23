@@ -1,6 +1,7 @@
 import { Check, Copy, KeyRound, LoaderCircle } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { api, security, type KeyStatus } from '../api'
+import { OS, PC } from '../platform'
 
 const btn = 'rounded-lg border border-line px-3 py-1.5 hover:bg-surface-2 disabled:opacity-50'
 const primary = 'rounded-lg bg-accent px-3.5 py-1.5 font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50'
@@ -34,8 +35,8 @@ function RecoveryKey() {
     <section aria-labelledby="rk" className="border-b border-line pb-8">
       <h2 id="rk" className="mb-1 text-lg font-semibold">Recovery key</h2>
       <p className="mb-4 max-w-prose text-fg-2">
-        The only way to open your files on another PC, or on this one after Windows is reinstalled. Keep it somewhere
-        safe, away from this PC. Anyone who has it and your Discord server can read your files.
+        The only way to open your files on another PC, or on this one after {OS} is reinstalled. Keep it somewhere
+        safe, away from this {PC}. Anyone who has it and your Discord server can read your files.
       </p>
       {key ? (
         <div className="max-w-md space-y-3">

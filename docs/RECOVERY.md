@@ -2,7 +2,8 @@
 
 ## Where things live
 
-Everything is in `%LOCALAPPDATA%\SharD` (outside OneDrive):
+Everything is in `%LOCALAPPDATA%\SharD` (outside OneDrive). On a Mac that
+folder is `~/Library/Application Support/SharD`; the rest is the same:
 
 | Path | What |
 |---|---|

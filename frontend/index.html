@@ -8,7 +8,7 @@
     <title>SharD</title>
     <script>
       try {
-        // the look chosen in SharD's Settings; otherwise follow Windows
+        // the look chosen in SharD's Settings; otherwise follow the system
         var t = localStorage.getItem('shard-theme');
         if (/^(light|dark|classic|luna|aero|minimal|apple|mono|discord)$/.test(t)) document.documentElement.dataset.theme = t;
       } catch (e) {}

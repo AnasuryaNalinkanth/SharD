@@ -15,6 +15,7 @@ pub fn wide(s: &str) -> Vec<u16> {
     OsStr::new(s).encode_wide().chain(Some(0)).collect()
 }
 
+pub const AUTOSTART_LABEL: &str = "Start with Windows";
 pub const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 pub const RUN_NAME: &str = "SharD";
 pub const APPROVED_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
@@ -205,7 +206,8 @@ pub fn refresh_autostart() {
 }
 
 /// Windows 11 rounds window corners; the retro frames are square.
-pub fn square_corners(window: &tao::window::Window, square: bool) {
+pub fn frame_changed(window: &tao::window::Window, native: bool) {
+    let square = !native;
     use tao::platform::windows::WindowExtWindows;
     use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE};
     window.set_undecorated_shadow(square);

@@ -29,6 +29,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { api, formatTime, type Playlist, type Track } from '../api'
 import { player, usePlayer } from '../player'
 import { Modal, NameDialog } from './Dialogs'
+import { ask } from './Ask'
 
 export type MusicTab = 'songs' | 'albums' | 'artists' | 'playlists'
 export const MUSIC_TABS: { id: MusicTab; label: string }[] = [
@@ -524,14 +525,14 @@ export function MusicView({
             <PencilLine size={16} aria-hidden /> Rename
           </button>
           <button
-            onClick={() =>
-              confirm(`Delete the playlist "${openList.name}"? The songs stay in your library.`) &&
+            onClick={async () => {
+              if (!(await ask(`Delete the playlist "${openList.name}"? The songs stay in your library.`, 'Delete playlist', true))) return
               void api.deletePlaylist(openList.id).then(() => {
                 setOpenList(null)
                 void loadPlaylists()
                 notify('Playlist deleted')
               })
-            }
+            }}
             className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm text-danger hover:bg-surface-2"
           >
             <Trash2 size={16} aria-hidden /> Delete

@@ -5,7 +5,7 @@
 pub mod app;
 pub mod config;
 pub mod crypto;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub mod desktop;
 pub mod engine;
 pub mod error;

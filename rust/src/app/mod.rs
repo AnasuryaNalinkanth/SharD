@@ -6,7 +6,7 @@ pub mod state;
 
 use std::path::Path;
 
-/// Hand a file to the PC's default app for its type (videos, music, pictures).
+/// Hand a file to the computer's default app for its type (videos, music, pictures).
 pub fn shell_open(path: &Path) {
     #[cfg(windows)]
     {
@@ -24,7 +24,16 @@ pub fn shell_open(path: &Path) {
             );
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        let path = path.to_path_buf();
+        std::thread::spawn(move || {
+            if let Err(e) = std::process::Command::new("/usr/bin/open").arg(&path).status() {
+                crate::log_warn!("Could not open {}: {e}", path.display());
+            }
+        });
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = path;
     }

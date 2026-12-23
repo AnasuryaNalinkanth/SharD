@@ -1,9 +1,11 @@
-//! SharD for Windows: the local server, the tray icon and (on Open) the app
-//! window in its own small process. Data lives in %LOCALAPPDATA%\SharD (same
-//! folder and layout as the Python build), outside OneDrive.
+//! SharD for Windows and macOS: the local server, the tray (menu bar) icon
+//! and (on Open) the app window in its own small process. Data lives in
+//! %LOCALAPPDATA%\SharD (same folder and layout as the Python build), outside
+//! OneDrive; on macOS in ~/Library/Application Support/SharD.
 //!
 //!   SharD.exe            start (or show the running copy's window)
-//!   SharD.exe --tray     start hidden (what "Start with Windows" runs)
+//!   SharD.exe --tray     start hidden (what "Start with Windows" and
+//!                        "Open at login" run)
 //!   SharD.exe --browser  open the app in the default browser instead
 //!   SharD.exe --headless server only (prints the URL)
 //!   SharD.exe --get-media-tools [ytdlp,ffmpeg,deno]  fetch the missing ones
@@ -11,7 +13,8 @@
 //!                        optional components
 //!
 //! Installed by the setup wizard (installer/SharD.iss) to
-//! %LOCALAPPDATA%\Programs\SharD, or run as a bare portable SharD.exe.
+//! %LOCALAPPDATA%\Programs\SharD, or run as a bare portable SharD.exe. On
+//! macOS it is SharD.app (installer/macos), with the same options.
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 use std::net::TcpListener;
@@ -38,8 +41,12 @@ fn data_dir() -> PathBuf {
             return PathBuf::from(d);
         }
     }
-    let base = std::env::var("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("."));
-    base.join("SharD")
+    let base = if cfg!(target_os = "macos") {
+        std::env::var("HOME").map(|h| PathBuf::from(h).join("Library/Application Support"))
+    } else {
+        std::env::var("LOCALAPPDATA").map(PathBuf::from)
+    };
+    base.unwrap_or_else(|_| PathBuf::from(".")).join("SharD")
 }
 
 fn app_port() -> u16 {
@@ -66,7 +73,7 @@ fn main() {
     // every SharD process holds this while it runs, so setup can wait for it
     #[cfg(windows)]
     let _running = shard::desktop::winapi::hold_running_mutex();
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     if has("--window") {
         util::set_log_file(&data_dir().join("logs").join("window.log"));
         shard::desktop::window::run();
@@ -85,6 +92,23 @@ fn main() {
             return;
         }
         shard::desktop::winapi::autostart_first_run(&data_dir());
+    }
+    #[cfg(target_os = "macos")]
+    let mut instance = None;
+    #[cfg(target_os = "macos")]
+    if windowed {
+        use shard::desktop::macos;
+        if macos::needs_moving() {
+            macos::ask_to_move();
+            return;
+        }
+        instance = macos::claim(&data_dir(), !has("--tray"));
+        if instance.is_none() {
+            log_info!("SharD is already running; showed its window");
+            return;
+        }
+        macos::autostart_first_run(&data_dir());
+        macos::no_app_nap();
     }
     shard::updates::remove_old_exe(None); // left behind by the last update
 
@@ -160,13 +184,15 @@ fn main() {
         return;
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     {
-        use shard::desktop::{tray, winapi, WindowHost};
+        use shard::desktop::{platform, tray, WindowHost};
         shard::power::enable();
-        winapi::refresh_autostart();
+        platform::refresh_autostart();
         let quitting = Arc::new(AtomicBool::new(false));
         let in_tray = Arc::new(AtomicBool::new(true));
+        #[cfg(target_os = "macos")]
+        let q3 = quitting.clone();
         let (q1, t1, s0) = (quitting.clone(), in_tray.clone(), state.clone());
         let host = WindowHost::new(
             &base,
@@ -180,9 +206,17 @@ fn main() {
                 }
                 shard::power::set_background(true); // keep running in the tray
             }),
+            #[cfg(target_os = "macos")]
+            Box::new(move || q3.store(true, Ordering::SeqCst)), // Cmd+Q
         );
         // another launch asks this copy to show itself
-        if let Some(ev) = winapi::Event::create(&winapi::show_event_name(), false) {
+        #[cfg(target_os = "macos")]
+        if let Some(i) = instance.as_mut() {
+            let h = host.clone();
+            i.on_show(move || h.open());
+        }
+        #[cfg(windows)]
+        if let Some(ev) = platform::Event::create(&platform::show_event_name(), false) {
             let h = host.clone();
             std::thread::spawn(move || {
                 while ev.wait() {
@@ -191,7 +225,7 @@ fn main() {
             });
         }
         if has("--tray") {
-            shard::power::set_background(true); // started with Windows: no window until Open
+            shard::power::set_background(true); // started at sign-in: no window until Open
         } else {
             host.open();
         }
@@ -224,7 +258,7 @@ fn main() {
             state.close_library().await;
         });
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = rt.block_on(server);
     }

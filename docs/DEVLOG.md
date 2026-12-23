@@ -1666,3 +1666,47 @@ Built in a cloud session; Windows exe from the GitHub Actions workflow.
   survive a restart; query vs in-RAM filter agree on 5,200 files.
 - **Not tested yet:** the move on the user's real library.
 
+## 2026-12-23 · 0.12.0: SharD for macOS
+
+**Scope:** the Windows app as a Mac app, with nothing left out, at no cost.
+
+### Built
+- `SharD.app`, one universal program (arm64 and x86_64), macOS 13.3 or newer
+  (the first with WebKit 16.4, which the interface needs). `build-macos.sh`
+  makes the disk image and the update zip; the Release build workflow runs it.
+- **Same two processes as on Windows.** The menu bar app (no Dock icon) holds
+  the server and folder sync; the window is its own process with a Dock icon
+  and WebKit, gone when closed. They talk over the window's stdin and stdout
+  (`desktop/host_macos.rs`) instead of Windows named events.
+- **Single instance:** a lock file in the data folder plus a socket that asks
+  the running copy to show its window. Opening SharD.app again from Finder
+  arrives as macOS's "reopen" event.
+- **Open at login:** a LaunchAgent (`desktop/macos.rs`), on by default once,
+  like Start with Windows. It follows the app if it is moved.
+- **Updates:** `SharD-macOS.zip`, checked against GitHub's SHA-256, unpacked
+  next to the app, `codesign --verify`, two renames, reopened after exit; the
+  old app is put back if anything fails. From the disk image SharD asks to be
+  moved to Applications first, since it can't update itself there.
+- **Quiet in the background:** App Nap is off (it would stall folder sync);
+  instead SharD lowers itself to background priority while the window is
+  closed and nothing is transferring.
+- **YouTube tools:** yt-dlp's Mac build, Deno's, and static FFmpeg builds
+  from the Shaka project (yt-dlp's FFmpeg builds have no Mac version).
+  Homebrew and MacPorts folders are searched too, because an app opened from
+  Finder doesn't get the shell's PATH.
+- The menus a Mac app needs: without an Edit menu, Cmd+C and Cmd+V do
+  nothing in a web view.
+
+### Found on the way
+- WebKit in an app window has no `confirm()`: it answers "No" without showing
+  anything, so Sign out, Empty trash, Delete, Revoke and Update would have
+  silently done nothing. All twelve now use SharD's own box
+  (`components/Ask.tsx`), on Windows too.
+- The folder watcher needs its macOS part (FSEvents) switched on in
+  `Cargo.toml`.
+- The YouTube import tests ran only on Windows; they now run everywhere.
+
+### Known limitations
+- No Apple Developer ID or notarization ($99 a year), so the first start
+  needs **Open Anyway**, and macOS can ask for folder permissions again after
+  an update.

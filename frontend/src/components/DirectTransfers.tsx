@@ -1,3 +1,4 @@
+import { PC } from '../platform'
 import { ArrowLeftRight } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { api, formatBytes, type PeerStatus } from '../api'
@@ -57,9 +58,9 @@ export function DirectTransfers({ notify }: { notify: (text: string, error?: boo
         <input type="checkbox" className="mt-0.5 accent-[var(--accent)]" checked={s.links} disabled={busy}
           onChange={(e) => void set({ links: e.target.checked })} />
         <span>
-          Let people I share with download from this PC while it's on
+          Let people I share with download from this {PC} while it's on
           <span className="block text-xs text-fg-2">
-            Faster for them. Anyone with one of your links can then see this PC's internet address while they download.
+            Faster for them. Anyone with one of your links can then see this {PC}'s internet address while they download.
           </span>
         </span>
       </label>

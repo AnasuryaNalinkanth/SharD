@@ -1,6 +1,7 @@
 import { Bot, Download, LoaderCircle, Sparkles, X } from 'lucide-react'
 import { useState } from 'react'
 import { api, updates, type BotCheck, type UpdateInfo } from '../api'
+import { ask } from './Ask'
 
 /** "SharD x.y.z is available": shown when GitHub has a newer release. */
 export function UpdateBanner({ info, onDismiss }: { info: UpdateInfo; onDismiss: () => void }) {
@@ -13,7 +14,7 @@ export function UpdateBanner({ info, onDismiss }: { info: UpdateInfo; onDismiss:
       api.openLink(info.url)
       return
     }
-    if (!confirm(`Update SharD to ${info.latest}? SharD downloads it, checks it, and restarts. Transfers pause and continue afterwards.`))
+    if (!(await ask(`Update SharD to ${info.latest}? SharD downloads it, checks it, and restarts. Transfers pause and continue afterwards.`, 'Update')))
       return
     setState('installing')
     setError(null)

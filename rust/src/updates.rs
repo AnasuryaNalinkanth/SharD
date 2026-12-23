@@ -12,6 +12,11 @@
 //!   new one in, start it after this process exits. The next start deletes
 //!   `SharD.old.exe`. A release without `SharD.exe` falls back to opening the
 //!   setup wizard, which moves the portable copy to the installed layout.
+//!
+//! On macOS there is one layout, `SharD.app` wherever the person put it
+//! (normally Applications): download the release's `SharD-macOS.zip`, unpack
+//! it next to the app, check its code signature is intact, swap the two
+//! bundles and open the new one after this process exits.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -26,6 +31,8 @@ pub const REPO: &str = "AnasuryaNalinkanth/SharD";
 pub const RELEASES_PAGE: &str = "https://github.com/AnasuryaNalinkanth/SharD/releases";
 pub const ASSET_NAME: &str = "SharD.exe";
 pub const SETUP_ASSET: &str = "SharD-Setup.exe";
+/// The Mac app, zipped (the disk image next to it is for people, this is for updates).
+pub const MAC_ASSET: &str = "SharD-macOS.zip";
 /// Where a verified setup waits to run, next to SharD.exe (removed on the next start).
 pub const SETUP_FILE: &str = "SharD-update-setup.exe";
 /// What setup is started with to update an installed copy.
@@ -46,9 +53,26 @@ pub fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
     Some((p[0].parse().ok()?, p[1].parse().ok()?, p[2].parse().ok()?))
 }
 
-/// The SharD.exe this process runs from (None when run with `cargo run`/tests).
+/// `X.app` for a program at `X.app/Contents/MacOS/SharD`.
+pub fn bundle_of(exe: &Path) -> Option<PathBuf> {
+    let macos = exe.parent().filter(|d| d.ends_with("Contents/MacOS"))?;
+    let app = macos.parent()?.parent()?;
+    app.extension().is_some_and(|e| e == "app").then(|| app.to_path_buf())
+}
+
+/// The disk image, or the read-only place macOS runs a downloaded app from
+/// until it is moved ("app translocation").
+pub fn temporary_place(p: &Path) -> bool {
+    p.starts_with("/Volumes") || p.components().any(|c| c.as_os_str() == "AppTranslocation")
+}
+
+/// The SharD.exe this process runs from, or SharD.app on macOS (None when run
+/// with `cargo run`/tests, or from the Mac disk image).
 pub fn running_exe() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
+    if cfg!(target_os = "macos") {
+        return bundle_of(&exe).filter(|_| !temporary_place(&exe));
+    }
     let name = exe.file_name()?.to_string_lossy().to_lowercase();
     (name.starts_with("shard") && name.ends_with(".exe") && !exe.components().any(|c| c.as_os_str() == "target")).then_some(exe)
 }
@@ -62,6 +86,11 @@ pub fn remove_old_exe(exe: Option<&Path>) {
     if let Some(e) = exe.map(|p| p.to_path_buf()).or_else(running_exe) {
         let _ = std::fs::remove_file(old_exe_path(&e)); // still locked: next start tries again
         let _ = std::fs::remove_file(e.with_file_name(SETUP_FILE));
+        if cfg!(target_os = "macos") {
+            for left in [MAC_OLD, MAC_STAGE] {
+                let _ = std::fs::remove_dir_all(e.with_file_name(left));
+            }
+        }
     }
 }
 
@@ -70,6 +99,11 @@ pub fn is_installed(exe: &Path) -> bool {
     exe.parent().is_some_and(|d| d.join("unins000.exe").is_file())
 }
 
+/// The replaced SharD.app, and where the new one is unpacked: hidden folders
+/// next to the app (same disk, so the swap is two renames).
+pub const MAC_OLD: &str = ".SharD-old.app";
+pub const MAC_STAGE: &str = ".SharD-update";
+
 /// How to start the new version once it is verified.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Relaunch {
@@ -77,6 +111,8 @@ pub enum Relaunch {
     Exe(PathBuf),
     /// a verified setup, started now with these arguments (it waits for SharD to quit)
     Setup(PathBuf, Vec<String>),
+    /// the swapped-in SharD.app, opened after this process exits
+    App(PathBuf),
 }
 
 fn host_ok(url: &str) -> bool {
@@ -94,6 +130,8 @@ pub struct Updater {
     pub exe: Option<PathBuf>,
     /// installed by the setup wizard (see the module notes)
     pub installed: bool,
+    /// updates come as a zipped SharD.app
+    pub mac: bool,
     pub api_latest: String,
     http: reqwest::Client,
     cached: Mutex<Option<(Instant, Value, Value)>>,
@@ -110,6 +148,7 @@ impl Updater {
             current: current.into(),
             installed: exe.as_deref().is_some_and(is_installed),
             exe,
+            mac: cfg!(target_os = "macos"),
             api_latest: format!("https://api.github.com/repos/{REPO}/releases/latest"),
             http: reqwest::Client::builder()
                 .user_agent(format!("SharD-updater/{current}"))
@@ -149,11 +188,13 @@ impl Updater {
             release.get("assets").and_then(|a| a.as_array()).and_then(|a| a.iter().find(|x| x.get("name").and_then(|n| n.as_str()) == Some(name)).cloned())
         };
         // installed: always the setup; portable: the bare exe, else the setup
-        let asset = if self.installed { named(SETUP_ASSET) } else { named(ASSET_NAME).or_else(|| named(SETUP_ASSET)) }.unwrap_or(json!({}));
+        let asset = if self.mac { named(MAC_ASSET) } else if self.installed { named(SETUP_ASSET) } else { named(ASSET_NAME).or_else(|| named(SETUP_ASSET)) }.unwrap_or(json!({}));
         let latest = release.get("tag_name").and_then(|t| t.as_str()).unwrap_or("").trim_start_matches('v').to_string();
         let notes: String = release.get("body").and_then(|b| b.as_str()).unwrap_or("").chars().take(4000).collect();
         let avail = matches!((parse_version(&latest), parse_version(&self.current)), (Some(l), Some(m)) if l > m);
         let has_asset = asset.as_object().is_some_and(|o| !o.is_empty());
+        // a release made for Windows only is no news on a Mac
+        let avail = avail && (has_asset || !self.mac);
         let info = json!({
             "current": self.current, "latest": latest, "notes": notes,
             "url": release.get("html_url").and_then(|u| u.as_str()).unwrap_or(RELEASES_PAGE),
@@ -177,9 +218,9 @@ impl Updater {
         if !info["update_available"].as_bool().unwrap_or(false) {
             return Err(Error::Update("You already have the latest SharD".into()));
         }
-        let exe = self.exe.clone().ok_or_else(|| Error::Update("Updates install only in SharD.exe. Download it from the releases page.".into()))?;
+        let exe = self.exe.clone().ok_or_else(|| Error::Update("Updates install only in the SharD app. Download it from the releases page.".into()))?;
         if !asset.as_object().is_some_and(|o| !o.is_empty()) {
-            return Err(Error::Update(format!("That release has no {} to download", if self.installed { SETUP_ASSET } else { ASSET_NAME })));
+            return Err(Error::Update(format!("That release has no {} to download", if self.mac { MAC_ASSET } else if self.installed { SETUP_ASSET } else { ASSET_NAME })));
         }
         let name = asset.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string();
         let is_setup = name == SETUP_ASSET;
@@ -199,7 +240,11 @@ impl Updater {
         let part = exe.with_file_name(".SharD-update.part");
         let r = async {
             self.download(url, &part, size, sha).await?;
-            if is_setup {
+            if self.mac {
+                let (app, zip) = (exe.clone(), part.clone());
+                tokio::task::spawn_blocking(move || swap_app(&app, &zip)).await.map_err(|e| Error::Update(e.to_string()))??;
+                Ok(Relaunch::App(exe.clone()))
+            } else if is_setup {
                 let setup = exe.with_file_name(SETUP_FILE);
                 crate::util::replace(&part, &setup)?;
                 let args = if self.installed { &SETUP_ARGS_SILENT[..] } else { &SETUP_ARGS_WIZARD[..] };
@@ -211,7 +256,7 @@ impl Updater {
         .await;
         let _ = std::fs::remove_file(&part);
         let relaunch = r?;
-        crate::log_info!("Updating SharD {} -> {} ({}); restarting", self.current, info["latest"], if is_setup { "setup" } else { "exe swap" });
+        crate::log_info!("Updating SharD {} -> {} ({}); restarting", self.current, info["latest"], if self.mac { "app swap" } else if is_setup { "setup" } else { "exe swap" });
         if let Some(f) = self.restart.lock().unwrap().as_ref() {
             f(&relaunch);
         } else {
@@ -233,7 +278,8 @@ impl Updater {
             return Err(Error::Update(format!("Downloading the update failed ({})", r.status().as_u16())));
         }
         let mut out = std::fs::File::create(dest).map_err(|_| {
-            Error::Update("SharD can't write next to SharD.exe. Move it to a folder you can write to, or download the update from the releases page.".into())
+            let name = if self.mac { "SharD.app" } else { "SharD.exe" };
+            Error::Update(format!("SharD can't write next to {name}. Move it to a folder you can write to, or download the update from the releases page."))
         })?;
         let mut h = Sha256::new();
         let mut got = 0u64;
@@ -265,6 +311,37 @@ pub fn swap(exe: &Path, new: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Unpack a verified SharD-macOS.zip next to `app` and put it in its place.
+/// The running copy moves aside (macOS keeps running it from there) and comes
+/// back if anything fails.
+pub fn swap_app(app: &Path, zip: &Path) -> Result<()> {
+    let bad = |m: &str| Error::Update(format!("The update couldn't be installed: {m}. Download it from the releases page instead."));
+    let run = |cmd: &str, args: &[&std::ffi::OsStr]| std::process::Command::new(cmd).args(args).output().is_ok_and(|o| o.status.success());
+    let stage = app.with_file_name(MAC_STAGE);
+    let old = app.with_file_name(MAC_OLD);
+    let _ = std::fs::remove_dir_all(&stage);
+    let _ = std::fs::remove_dir_all(&old);
+    let done = (|| {
+        std::fs::create_dir_all(&stage)?;
+        // ditto keeps the links, permissions and signature a plain unzip can lose
+        if !run("/usr/bin/ditto", &["-x".as_ref(), "-k".as_ref(), zip.as_os_str(), stage.as_os_str()]) {
+            return Err(bad("it didn't unpack"));
+        }
+        let new = stage.join("SharD.app");
+        if !new.join("Contents/MacOS/SharD").is_file() || !run("/usr/bin/codesign", &["--verify".as_ref(), "--deep".as_ref(), "--strict".as_ref(), new.as_os_str()]) {
+            return Err(bad("the new app is damaged"));
+        }
+        std::fs::rename(app, &old).map_err(|_| bad("macOS didn't let SharD replace itself"))?;
+        if std::fs::rename(&new, app).is_err() {
+            let _ = std::fs::rename(&old, app);
+            return Err(bad("macOS didn't let SharD replace itself"));
+        }
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&stage);
+    done
+}
+
 /// Start the new version, then exit. A swapped exe starts after this process
 /// has exited (it frees the port); setup starts now and itself waits until
 /// every SharD process is gone (the `Local\SharD-running` mutex).
@@ -285,9 +362,20 @@ pub fn restart_into(how: &Relaunch) {
             Relaunch::Setup(setup, args) => {
                 let _ = std::process::Command::new(setup).args(args).creation_flags(DETACHED_PROCESS).spawn();
             }
+            Relaunch::App(_) => {}
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    if let Relaunch::App(app) = how {
+        use std::os::unix::process::CommandExt;
+        // its own process group, so it isn't ended together with SharD
+        let _ = std::process::Command::new("/bin/sh")
+            .args(["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; exec /usr/bin/open \"$2\"", "sh", &std::process::id().to_string()])
+            .arg(app)
+            .process_group(0)
+            .spawn();
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     let _ = how;
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_millis(500));
@@ -307,6 +395,16 @@ mod tests {
         assert!(host_ok("https://github.com/AnasuryaNalinkanth/SharD/releases/download/v1/SharD.exe"));
         assert!(!host_ok("http://github.com/x"));
         assert!(!host_ok("https://evil.example/x"));
+    }
+
+    #[test]
+    fn mac_bundles() {
+        let exe = Path::new("/Applications/SharD.app/Contents/MacOS/SharD");
+        assert_eq!(bundle_of(exe), Some(PathBuf::from("/Applications/SharD.app")));
+        assert_eq!(bundle_of(Path::new("/x/target/release/SharD")), None);
+        assert!(!temporary_place(exe));
+        assert!(temporary_place(Path::new("/Volumes/SharD/SharD.app/Contents/MacOS/SharD")));
+        assert!(temporary_place(Path::new("/private/var/folders/a/T/AppTranslocation/1-2/d/SharD.app/Contents/MacOS/SharD")));
     }
 
     #[test]

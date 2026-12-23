@@ -165,11 +165,18 @@ In priority order. Details and test results in DEVLOG.
     ([SQLITE_PLAN.md](SQLITE_PLAN.md), section 10). Still to do: test the
     move on a copy of the real library, then the real one.
 
-Not in this round: Android, iOS.
+16. **0.12.0: macOS.** One universal `SharD.app` (Apple silicon and Intel,
+    macOS 13.3+): menu bar app, WebKit window, Open at login (LaunchAgent),
+    updates by swapping the app, Mac builds of the YouTube tools, a disk
+    image. Built, tested and tried on GitHub's Macs. Possible follow-ups: an
+    Apple Developer ID and notarization ($99 a year, so not now), media keys
+    while the window is closed, a Homebrew cask.
+
+Not in this round: Linux, Android, iOS.
 
 ## Later
 
-An installer that bundles everything SharD needs, then Linux, macOS,
+An installer that bundles everything SharD needs, then Linux,
 Android, iOS.
 
 ## Rules that stay

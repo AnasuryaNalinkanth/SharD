@@ -3,6 +3,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { api, type SyncedFolder } from '../api'
 import { AutostartToggle } from './Autostart'
 import { DirectTransfers } from './DirectTransfers'
+import { ask } from './Ask'
+import { isMac, PC, TRAY } from '../platform'
 
 const btn = 'inline-flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1 text-sm hover:bg-surface-2 disabled:opacity-50'
 
@@ -75,12 +77,12 @@ export function SyncView({
   return (
     <div className="mx-auto max-w-3xl space-y-6">
       <section className="space-y-2">
-        <h2 className="font-semibold">Back up a folder from this PC</h2>
+        <h2 className="font-semibold">Back up a folder from this {PC}</h2>
         <p className="text-sm text-fg-2">
           SharD keeps a copy of the folder in Drive and backs up changes a few seconds after you make them, as long as SharD
-          is running (closing the window keeps it running in the tray, and it catches up after a restart). New files are
-          uploaded, changed files become a new version, and files you delete on the PC go to the SharD trash. It only
-          copies one way: changes made in SharD don't touch the folder on your PC.
+          is running (closing the window keeps it running in the {TRAY}, and it catches up after a restart). New files are
+          uploaded, changed files become a new version, and files you delete on the {PC} go to the SharD trash. It only
+          copies one way: changes made in SharD don't touch the folder on your {PC}.
         </p>
         <AutostartToggle />
         {allPaused && (
@@ -111,8 +113,8 @@ export function SyncView({
             <input
               value={path}
               onChange={(e) => setPath(e.target.value)}
-              placeholder="C:\Users\you\Pictures"
-              aria-label="Folder on this PC"
+              placeholder={isMac ? '/Users/you/Pictures' : 'C:\\Users\\you\\Pictures'}
+              aria-label={`Folder on this ${PC}`}
               className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 py-1.5 text-sm outline-none focus:border-accent"
             />
             <button className={btn} disabled={!path.trim() || busy !== null}>
@@ -151,10 +153,10 @@ export function SyncView({
                   className={btn}
                   aria-label={`Stop syncing ${f.name}`}
                   disabled={busy !== null}
-                  onClick={() =>
-                    confirm(`Stop syncing "${f.name}"? What is already backed up stays in SharD.`) &&
-                    void act(`remove-${f.id}`, () => api.syncRemove(f.id), 'Stopped syncing that folder')
-                  }
+                  onClick={async () => {
+                    if (await ask(`Stop syncing "${f.name}"? What is already backed up stays in SharD.`, 'Stop syncing'))
+                      void act(`remove-${f.id}`, () => api.syncRemove(f.id), 'Stopped syncing that folder')
+                  }}
                 >
                   <X size={14} aria-hidden />
                 </button>

@@ -1,6 +1,7 @@
-# Builds SharD.exe and SharD-Setup.exe from this repository's source on
-# GitHub's own Windows runner, the verifiable build SignPath signs. Runs on a
-# version tag (v1.2.3) or by hand. It only uploads the files as a workflow
+# Builds SharD for Windows (SharD.exe, SharD-Setup.exe) and macOS
+# (SharD-macOS.dmg, SharD-macOS.zip) from this repository's source on GitHub's
+# own runners, a verifiable build. Runs on a version tag (v1.2.3) or by hand,
+# for both systems or one of them. It only uploads the files as a workflow
 # artifact; publishing a release stays a manual step.
 name: Release build
 
@@ -8,12 +9,19 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      system:
+        description: Which system to build for
+        type: choice
+        options: [both, windows, macos]
+        default: both
 
 permissions:
   contents: read
 
 jobs:
   build:
+    if: inputs.system != 'macos'
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -55,3 +63,71 @@ jobs:
             dist/SharD.exe
             dist/SharD-Setup.exe
           if-no-files-found: error
+
+  macos:
+    if: inputs.system != 'windows'
+    runs-on: macos-latest # Apple silicon
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: cargo-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}
+
+      # not --release: the tests don't need the slow, fully optimised link
+      - name: Tests
+        working-directory: rust
+        run: cargo test
+
+      - name: Build SharD.app, the disk image and the update zip
+        run: ./build-macos.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SharD-macOS-${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+          path: |
+            dist/SharD-macOS.dmg
+            dist/SharD-macOS.zip
+          if-no-files-found: error
+
+  # install the disk image and use the app, on both kinds of Mac
+  macos-try:
+    needs: macos
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: SharD-macOS-${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+          path: dist
+
+      - name: Install it and use it
+        env:
+          GH_TOKEN: ${{ github.token }} # public downloads without the shared hourly limit
+        run: installer/macos/smoke-test.sh dist/SharD-macOS.dmg try-screenshots
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-${{ matrix.os }}
+          path: try-screenshots

@@ -2,6 +2,7 @@ import { CircleCheck, Copy, ExternalLink, HardDrive, KeyRound, LoaderCircle, Loc
 import { useEffect, useState, type ReactNode } from 'react'
 import { api, type BotInfo, type StorageSettings as Current } from '../api'
 import { AutostartToggle } from './Autostart'
+import { PC } from '../platform'
 
 const PORTAL = 'https://discord.com/developers/applications'
 
@@ -120,12 +121,12 @@ export function StorageSettings({
             </p>
             <button className={secondary} disabled={busy !== null} onClick={useLocal}>
               {busy === 'local' && <LoaderCircle size={14} className="animate-spin" />}
-              Use this PC instead
+              Use this {PC} instead
             </button>
           </div>
         ) : (
           <p className="flex items-center gap-2">
-            <HardDrive size={18} aria-hidden /> This PC
+            <HardDrive size={18} aria-hidden /> This {PC}
           </p>
         )}
         <p className="mt-2 text-xs text-fg-2">
@@ -138,7 +139,7 @@ export function StorageSettings({
       <section className={card}>
         <p className="flex items-center gap-2 text-sm">
           <Lock size={16} className="text-success" aria-hidden />
-          Every piece is encrypted on this PC (AES-256-GCM) before it is stored, so Discord only sees
+          Every piece is encrypted on this {PC} (AES-256-GCM) before it is stored, so Discord only sees
           unreadable data.
         </p>
         {current?.backup && (
@@ -154,7 +155,7 @@ export function StorageSettings({
           <KeyRound size={18} aria-hidden /> Recovery key
         </h2>
         <p className="mb-3 text-sm text-fg-2">
-          Your files can only be decrypted with this key. Save it somewhere safe outside this PC, such as a
+          Your files can only be decrypted with this key. Save it somewhere safe outside this {PC}, such as a
           password manager or on paper. You need it to open your files on a new PC, and SharD cannot recover
           it for you.
         </p>
@@ -220,7 +221,7 @@ export function StorageSettings({
           <Step n={1} title="Create your own bot">
             <p className="text-sm text-fg-2">
               In the Discord Developer Portal choose <b>New Application</b>, open <b>Bot</b>, then{' '}
-              <b>Reset Token</b> and copy it. Treat the token like a password: it only stays on this PC.
+              <b>Reset Token</b> and copy it. Treat the token like a password: it only stays on this {PC}.
             </p>
             <button className={secondary} onClick={() => api.openLink(PORTAL)}>
               Open Developer Portal <ExternalLink size={14} aria-hidden />
