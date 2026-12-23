@@ -4,6 +4,7 @@ import { formatBytes, sharing, type Contact, type FileKind, type Job, type Recei
 import { FileIcon } from './FileIcon'
 import { Modal } from './Dialogs'
 import { ask } from './Ask'
+import { copyText } from '../copy'
 
 const DAY = 86_400
 const btn = 'inline-flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1 text-sm hover:bg-surface-2 disabled:opacity-50'
@@ -32,8 +33,8 @@ function CopyButton({ text, label = 'Copy link' }: { text: string; label?: strin
     <button
       className={btn}
       onClick={() =>
-        void navigator.clipboard.writeText(text).then(() => {
-          setCopied(true)
+        void copyText(text).then((ok) => {
+          setCopied(ok)
           window.setTimeout(() => setCopied(false), 2000)
         })
       }

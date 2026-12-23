@@ -1,6 +1,7 @@
 import { Check, Copy, KeyRound, LoaderCircle } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { api, security, type KeyStatus } from '../api'
+import { copyText } from '../copy'
 import { OS, PC } from '../platform'
 
 const btn = 'rounded-lg border border-line px-3 py-1.5 hover:bg-surface-2 disabled:opacity-50'
@@ -18,7 +19,7 @@ function KeyBlock({ value }: { value: string }) {
         ))}
       </code>
       <button
-        onClick={() => void navigator.clipboard.writeText(value).then(() => setCopied(true))}
+        onClick={() => void copyText(value).then(setCopied)}
         className="mt-3 flex items-center gap-1.5 text-fg-2 hover:text-fg"
       >
         {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}

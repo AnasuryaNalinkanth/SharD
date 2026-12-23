@@ -3,6 +3,14 @@
 What changed in each SharD release. The full story, with test results, is in
 [docs/DEVLOG.md](docs/DEVLOG.md); what's next is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
+## 0.12.1 (2026-12-23)
+
+- **Clearer Discord sign-in setup.** The return address is shown whole instead
+  of cut off, and while you sign in SharD explains Discord's "Invalid OAuth2
+  redirect_uri" message, with the address to add and a button to the right page
+  of your Discord application.
+- Copy buttons have a second way to copy when the system refuses the first.
+
 ## 0.12.0 (2026-12-23)
 
 ### SharD for Mac

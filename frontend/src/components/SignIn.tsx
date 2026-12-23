@@ -1,6 +1,7 @@
 import { Copy, ExternalLink, LoaderCircle, ShieldCheck } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, type AuthState, type DiscordUser } from '../api'
+import { copyText } from '../copy'
 import { AutostartToggle } from './Autostart'
 
 const PORTAL = 'https://discord.com/developers/applications'
@@ -17,12 +18,27 @@ function DiscordMark() {
   )
 }
 
+/** The page of one application where its redirects are; the list of applications without an ID. */
+const redirectsPage = (id: string) => (/^\d{15,22}$/.test(id) ? `${PORTAL}/${id}/oauth2` : PORTAL)
+
+/** The address Discord sends people back to, shown whole so it can also be copied by hand. */
+function RedirectAddress({ uri }: { uri: string }) {
+  const [copied, setCopied] = useState(false)
+  return (
+    <div className="mt-1.5 flex items-center gap-2">
+      <code className="min-w-0 flex-1 rounded-md bg-bg px-2 py-1 text-[11px] break-all select-all">{uri}</code>
+      <button className={secondary} aria-label="Copy redirect address" onClick={() => void copyText(uri).then(setCopied)}>
+        <Copy size={14} aria-hidden /> {copied ? 'Copied' : 'Copy'}
+      </button>
+    </div>
+  )
+}
+
 /** One-time setup when this install has no Discord application ID yet. */
 function ClientIdSetup({ auth, onSaved, onCancel }: { auth: AuthState; onSaved: (a: AuthState) => void; onCancel?: () => void }) {
   const [id, setId] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [copied, setCopied] = useState(false)
 
   const save = async () => {
     setBusy(true)
@@ -50,19 +66,8 @@ function ClientIdSetup({ auth, onSaved, onCancel }: { auth: AuthState; onSaved: 
           </button>
         </li>
         <li>
-          Under <b>OAuth2 → Redirects</b>, add this address exactly and save:
-          <div className="mt-1.5 flex items-center gap-2">
-            <code className="min-w-0 flex-1 truncate rounded-md bg-bg px-2 py-1 text-xs">{auth.redirect_uri}</code>
-            <button
-              className={secondary}
-              aria-label="Copy redirect address"
-              onClick={() => {
-                void navigator.clipboard.writeText(auth.redirect_uri).then(() => setCopied(true))
-              }}
-            >
-              <Copy size={14} aria-hidden /> {copied ? 'Copied' : 'Copy'}
-            </button>
-          </div>
+          Under <b>OAuth2 → Redirects</b>, add this address exactly and press <b>Save Changes</b>:
+          <RedirectAddress uri={auth.redirect_uri} />
         </li>
         <li>
           Copy the <b>Application ID</b> from General Information and paste it here. It is public; never paste a
@@ -93,6 +98,28 @@ function ClientIdSetup({ auth, onSaved, onCancel }: { auth: AuthState; onSaved: 
           {error}
         </p>
       )}
+    </div>
+  )
+}
+
+/** While the browser is on Discord: what to do when Discord refuses the application. */
+function RefusedHelp({ auth, onRetry }: { auth: AuthState; onRetry: () => void }) {
+  return (
+    <div className="space-y-3 rounded-lg border border-line p-4 text-left text-sm">
+      <p className="font-medium">Does Discord say “Invalid OAuth2 redirect_uri”?</p>
+      <p className="text-fg-2">
+        Then this address is missing from the application with the ID <span className="num select-all">{auth.client_id}</span>.
+        Add it under <b>Redirects</b>, press <b>Save Changes</b>, then try again.
+      </p>
+      <RedirectAddress uri={auth.redirect_uri} />
+      <div className="flex flex-wrap gap-2">
+        <button className={secondary} onClick={() => api.openLink(redirectsPage(auth.client_id))}>
+          Open its Redirects <ExternalLink size={12} aria-hidden />
+        </button>
+        <button className={secondary} onClick={onRetry}>
+          Try again
+        </button>
+      </div>
     </div>
   )
 }
@@ -166,6 +193,7 @@ function SignInScreen({ auth, onAuth }: { auth: AuthState; onAuth: (a: AuthState
               <button className={secondary} onClick={stop}>
                 Cancel
               </button>
+              <RefusedHelp auth={auth} onRetry={() => void signIn()} />
             </div>
           ) : (
             <button className={`${primary} w-full py-2.5`} onClick={signIn}>
@@ -190,7 +218,12 @@ function SignInScreen({ auth, onAuth }: { auth: AuthState; onAuth: (a: AuthState
           </span>
         </p>
         {!setup && !auth.problem && (
-          <button className="mt-3 text-xs text-fg-2 hover:text-fg" onClick={() => setChangingId(true)}>
+          <button className="mt-3 text-xs text-fg-2 hover:text-fg" 
+            onClick={() => {
+              stop()
+              setChangingId(true)
+            }}
+          >
             Change Discord application
           </button>
         )}

@@ -331,10 +331,12 @@ async fn spa(State(api): S, req: Request) -> Response {
 
 fn me_value(api: &Api) -> Value {
     let s = &api.state;
-    let oauth = s.oauth.read().unwrap().is_some();
+    let client_id = s.oauth.read().unwrap().as_ref().map(|o| o.client_id.clone()).unwrap_or_default();
+    let oauth = !client_id.is_empty();
     json!({
         "signed_in": s.user().is_some(), "user": s.public_user(),
         "sign_in_available": oauth && s.oauth_problem.is_empty(), "needs_client_id": !oauth,
+        "client_id": client_id,
         "redirect_uri": s.redirect_uri, "problem": if s.oauth_problem.is_empty() { Value::Null } else { json!(s.oauth_problem) },
     })
 }

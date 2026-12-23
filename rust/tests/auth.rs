@@ -40,7 +40,8 @@ async fn signed_out_first_launch_and_launch_token() {
     let d = tempfile::tempdir().unwrap();
     let s = app(&f, d.path(), true, "").await;
     let (_, me) = s.json(s.get("/api/auth/me")).await;
-    assert_eq!(me, json!({"signed_in": false, "user": null, "sign_in_available": true, "needs_client_id": false, "redirect_uri": REDIRECT, "problem": null}));
+    assert_eq!(me, json!({"signed_in": false, "user": null, "sign_in_available": true, "needs_client_id": false,
+        "client_id": CLIENT_ID, "redirect_uri": REDIRECT, "problem": null}));
     let (c, v) = s.json(s.get("/api/files")).await;
     assert!(c == 401 && v["code"] == "signed_out");
     assert_eq!(s.get("/api/settings/storage").send().await.unwrap().status(), 401);

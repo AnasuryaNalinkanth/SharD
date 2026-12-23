@@ -2,6 +2,7 @@ import { CircleCheck, Copy, ExternalLink, HardDrive, KeyRound, LoaderCircle, Loc
 import { useEffect, useState, type ReactNode } from 'react'
 import { api, type BotInfo, type StorageSettings as Current } from '../api'
 import { AutostartToggle } from './Autostart'
+import { copyText } from '../copy'
 import { PC } from '../platform'
 
 const PORTAL = 'https://discord.com/developers/applications'
@@ -165,7 +166,7 @@ export function StorageSettings({
             <button
               className={secondary}
               onClick={() => {
-                void navigator.clipboard.writeText(recovery).then(() => setCopied(true))
+                void copyText(recovery).then(setCopied)
               }}
             >
               <Copy size={14} aria-hidden /> {copied ? 'Copied' : 'Copy'}

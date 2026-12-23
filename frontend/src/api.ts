@@ -139,6 +139,8 @@ export interface AuthState {
   user: DiscordUser | null
   sign_in_available: boolean
   needs_client_id: boolean
+  /** The Discord application used for sign-in ("" before setup); its ID is public. */
+  client_id: string
   redirect_uri: string
   problem: string | null
 }
