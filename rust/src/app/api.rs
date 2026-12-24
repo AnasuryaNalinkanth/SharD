@@ -1439,22 +1439,33 @@ struct TokenIn {
     server_name: String,
 }
 
+/// The bot token to use: the one sent, or the saved one when none is sent, so
+/// changing servers doesn't need the token again (Discord shows it only once).
+fn token_or_saved(api: &Api, sent: &str) -> Result<String, ApiError> {
+    if sent.is_empty() {
+        let saved = UserConfig::load(&cfg_path(api)?).discord_bot_token;
+        if !saved.is_empty() {
+            return Ok(saved);
+        }
+    }
+    len_ok(sent, 20, 200)?;
+    Ok(clean_token(sent))
+}
+
 async fn settings_verify(State(api): S, b: Bytes) -> R {
     let b: TokenIn = need(&b)?;
-    len_ok(&b.bot_token, 20, 200)?;
     api.lib()?;
-    ok((api.make_setup)(&clean_token(&b.bot_token)).describe().await.map_err(|e| ApiError::new(400, e.to_string()))?)
+    ok((api.make_setup)(&token_or_saved(&api, &b.bot_token)?).describe().await.map_err(|e| ApiError::new(400, e.to_string()))?)
 }
 
 async fn settings_connect(State(api): S, b: Bytes) -> R {
     let b: TokenIn = need(&b)?;
-    len_ok(&b.bot_token, 20, 200)?;
     len_ok(&b.server_name, 0, 100)?;
     if !util::is_snowflake(&b.server_id) {
         return Err(ApiError::new(422, "Invalid request: server_id"));
     }
     let lib = api.lib()?;
-    let token = clean_token(&b.bot_token);
+    let token = token_or_saved(&api, &b.bot_token)?;
     let bad = |e: Error| ApiError::new(400, e.to_string());
     let setup = (api.make_setup)(&token);
     let storage_ch = setup.ensure_storage_channel(&b.server_id, STORAGE_CHANNEL_NAME).await.map_err(bad)?;

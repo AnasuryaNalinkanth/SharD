@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { api, type StorageSettings as Current } from '../api'
 import { AutostartToggle } from './Autostart'
 import { RestoreForm } from './Onboarding'
+import { SignInApplication } from './SignIn'
 import { copyText } from '../copy'
 import { PC } from '../platform'
 
@@ -22,7 +23,7 @@ export function StorageSettings({
   onConnect: () => void
 }) {
   const [current, setCurrent] = useState<Current | null>(null)
-  const [busy, setBusy] = useState<'local' | 'key' | null>(null)
+  const [busy, setBusy] = useState<'local' | 'discord' | 'key' | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [recovery, setRecovery] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
@@ -57,6 +58,15 @@ export function StorageSettings({
     }
   }
 
+  // the bot and server from before, with the saved token
+  const connectAgain = async () => {
+    if (!current) return
+    const res = await run('discord', () => api.connectDiscord('', current.server_id, current.server_name))
+    if (!res) return
+    onChanged(res)
+    api.storageSettings().then(setCurrent, () => setCurrent(res))
+  }
+
   return (
     <div className="mx-auto max-w-2xl space-y-5">
       <section className={card}>
@@ -67,7 +77,9 @@ export function StorageSettings({
           <div className="flex items-center justify-between gap-4">
             <p className="flex items-center gap-2">
               <CircleCheck size={18} className="text-success" aria-hidden />
-              Discord: <strong>{current.server_name || current.server_id}</strong>, #shard-storage
+              <span>
+                Discord: <strong>{current.server_name || current.server_id}</strong>, #shard-storage
+              </span>
             </p>
             <div className="flex shrink-0 flex-wrap justify-end gap-2">
               <button className={secondary} onClick={onConnect}>
@@ -84,21 +96,38 @@ export function StorageSettings({
             <p className="flex items-center gap-2">
               <HardDrive size={18} aria-hidden /> This {PC} only
             </p>
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-accent-soft px-4 py-3">
-              <p className="min-w-0 flex-1 text-sm">
-                Connect a Discord server of your own and new files are stored there, encrypted, instead of filling up
-                this {PC}. SharD guides you through it in about three minutes.
-              </p>
-              <button className={primary} onClick={onConnect}>
-                Connect Discord
-              </button>
-            </div>
+            {current.has_token ? (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-accent-soft px-4 py-3">
+                <p className="min-w-0 flex-1 text-sm">
+                  Your bot is still set up for <b>{current.server_name || current.server_id}</b>.
+                </p>
+                <button className={secondary} disabled={busy !== null} onClick={onConnect}>
+                  Change bot or server
+                </button>
+                <button className={primary} disabled={busy !== null} onClick={() => void connectAgain()}>
+                  {busy === 'discord' && <LoaderCircle size={14} className="animate-spin" />}
+                  Use Discord again
+                </button>
+              </div>
+            ) : (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-accent-soft px-4 py-3">
+                <p className="min-w-0 flex-1 text-sm">
+                  Connect a Discord server of your own and new files are stored there, encrypted, instead of filling up
+                  this {PC}. SharD guides you through it in about three minutes.
+                </p>
+                <button className={primary} onClick={onConnect}>
+                  Connect Discord
+                </button>
+              </div>
+            )}
           </>
         )}
         <p className="mt-2 text-xs text-fg-2">
           Switching only affects new uploads. Files you already stored keep working where they are.
         </p>
       </section>
+
+      <SignInApplication className={card} />
 
       <AutostartToggle className={card} />
 
@@ -123,7 +152,7 @@ export function StorageSettings({
         <p className="mb-3 text-sm text-fg-2">
           Your files can only be decrypted with this key. Save it somewhere safe outside this {PC}, such as a
           password manager or on paper. You need it to open your files on a new PC, and SharD cannot recover
-          it for you.
+          it for you. To replace it with a new one, open Security and choose Change encryption key.
         </p>
         {recovery ? (
           <div className="flex flex-wrap items-center gap-2">

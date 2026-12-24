@@ -8,6 +8,7 @@ const port = Number(process.argv[2])
 const APP = '123456789012345678'
 const GUILD = '222222222222222222'
 const TOKEN = 'GOOD.token-for-the-walkthrough-000'
+const OTHER = 'OTHER.token-of-a-second-bot-00000'
 let nextId = 10000
 let joined = false
 const channels = []
@@ -19,6 +20,7 @@ function answer(method, path, headers, body) {
   if (path === '/oauth2/token') return [200, { access_token: 'a', token_type: 'Bearer' }]
   if (path === '/oauth2/token/revoke') return [200, {}]
   if (headers.authorization === 'Bearer a') return [200, { id: '80351110224678912', username: 'nelly', global_name: 'Nelly', avatar: null }]
+  if (headers.authorization === `Bot ${OTHER}`) return [200, path.endsWith('/guilds') ? [] : { id: '987654321098765432', name: 'Second bot' }]
   if (headers.authorization !== `Bot ${TOKEN}`) return [401, {}]
   if (path === '/oauth2/applications/@me') return [200, { id: APP, name: 'SharD' }]
   if (path === '/users/@me') return [200, { id: APP }]

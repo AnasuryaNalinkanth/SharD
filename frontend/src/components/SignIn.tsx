@@ -104,6 +104,50 @@ function ClientIdSetup({ auth, onSaved, onCancel }: { auth: AuthState; onSaved: 
   )
 }
 
+/** In Settings: the application used for signing in, and changing it. */
+export function SignInApplication({ className }: { className: string }) {
+  const [auth, setAuth] = useState<AuthState | null>(null)
+  const [state, setState] = useState<'' | 'changing' | 'saved'>('')
+  useEffect(() => {
+    api.me().then(setAuth, () => undefined)
+  }, [])
+  if (!auth) return null
+  return (
+    <section className={className}>
+      <div className="flex items-center justify-between gap-4">
+        <div className="min-w-0">
+          <h2 className="font-semibold">Discord application</h2>
+          <p className="text-sm text-fg-2">
+            Used to sign in. Application ID <span className="num select-all">{auth.client_id}</span>
+          </p>
+        </div>
+        {state !== 'changing' && (
+          <button className={`${secondary} shrink-0`} onClick={() => setState('changing')}>
+            Change application
+          </button>
+        )}
+      </div>
+      {state === 'saved' && (
+        <p role="status" className="mt-2 text-sm text-success">
+          Saved. You stay signed in; SharD uses it the next time you sign in.
+        </p>
+      )}
+      {state === 'changing' && (
+        <div className="mt-4 border-t border-line pt-4">
+          <ClientIdSetup
+            auth={auth}
+            onSaved={(a) => {
+              setAuth(a)
+              setState('saved')
+            }}
+            onCancel={() => setState('')}
+          />
+        </div>
+      )}
+    </section>
+  )
+}
+
 /** While the browser is on Discord: what to do when Discord refuses the application. */
 function RefusedHelp({ auth, onRetry }: { auth: AuthState; onRetry: () => void }) {
   return (

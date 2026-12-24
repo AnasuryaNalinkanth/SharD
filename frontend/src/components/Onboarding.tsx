@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, type BotInfo, type StorageSettings } from '../api'
 import { copyText } from '../copy'
 import { PC } from '../platform'
+import { ask } from './Ask'
 
 const PORTAL = 'https://discord.com/developers/applications'
 const DISCORD = 'https://discord.com/channels/@me'
@@ -66,7 +67,7 @@ const Again = ({ label = 'Change', onClick }: { label?: string; onClick: () => v
   </button>
 )
 
-function ConnectStorage({ onConnected }: { onConnected: (s: StorageSettings) => void }) {
+function ConnectStorage({ saved, onConnected }: { saved: boolean; onConnected: (s: StorageSettings) => void }) {
   const [at, setAt] = useState(1)
   const [appId, setAppId] = useState('')
   const [token, setToken] = useState('')
@@ -77,16 +78,45 @@ function ConnectStorage({ onConnected }: { onConnected: (s: StorageSettings) => 
   const [error, setError] = useState<string | null>(null)
   // the servers the bot was in before the invite was opened
   const before = useRef(new Set<string>())
+  const savedBot = useRef<BotInfo | null>(null)
 
   useEffect(() => {
     api.me().then((a) => setAppId(a.client_id), () => undefined)
   }, [])
 
+  // a bot connected earlier: its saved token works without being sent again
+  // (an empty token means "the saved one"), so only the server is left to pick
+  useEffect(() => {
+    if (!saved) return
+    api.verifyBot('').then(
+      (b) => {
+        savedBot.current = b
+        setBot(b)
+        setAt(3)
+      },
+      () => undefined, // the token was reset: start from the beginning
+    )
+  }, [saved])
+
   const check = async (value: string) => {
     setChecking(true)
     setError(null)
     try {
-      setBot(await api.verifyBot(value))
+      const found = await api.verifyBot(value)
+      const old = savedBot.current
+      if (
+        old &&
+        old.application_id !== found.application_id &&
+        !(await ask(
+          `Switch to a different bot? Files you already stored on Discord are in channels only ${old.bot_name} can see, so they won't open with ${found.bot_name} unless you give it access to those channels in Discord first.`,
+          'Switch bot',
+          true,
+        ))
+      ) {
+        setToken('')
+        return
+      }
+      setBot(found)
       setAt(3)
     } catch (e) {
       setError((e as Error).message)
@@ -471,15 +501,17 @@ export function Onboarding({
         <div className="rounded-2xl border border-line bg-surface p-7 pt-6 shadow-xl">
           <SetupProgress step={step === 'storage' ? 1 : 2} />
           <h1 className="mt-6 text-xl font-semibold tracking-tight">
-            {step === 'key' ? 'Save your recovery key' : first ? `Hi ${name}, let's connect your storage` : 'Connect your Discord storage'}
+            {step === 'key' ? 'Save your recovery key' : first ? `Hi ${name}, let's connect your storage` : storage.has_token ? 'Change your bot or server' : 'Connect your Discord storage'}
           </h1>
           {step === 'storage' ? (
             <>
               <p className="mt-1 mb-2 text-sm text-fg-2">
                 {first ? "You're signed in, but SharD has nowhere to put your files yet. " : ''}
-                Your files go to a private Discord server that you own. This takes about three minutes, once.
+                {storage.has_token
+                  ? 'New uploads go to the server you pick here. Files you already stored stay where they are, so keep the old server and keep the bot in it.'
+                  : 'Your files go to a private Discord server that you own. This takes about three minutes, once.'}
               </p>
-              <ConnectStorage onConnected={connected} />
+              <ConnectStorage saved={storage.has_token} onConnected={connected} />
               <p className="mt-2 flex items-start gap-2 border-t border-line pt-4 text-xs text-fg-2">
                 <Lock size={14} className="mt-px shrink-0 text-success" aria-hidden />
                 Everything is encrypted on this {PC} first, so Discord only sees unreadable data.

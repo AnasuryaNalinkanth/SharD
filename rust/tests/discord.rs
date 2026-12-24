@@ -203,6 +203,8 @@ async fn connect_flow_switches_uploads_to_discord_and_back() {
     let (c, v) = srv.json(srv.post("/api/settings/discord/verify").json(&json!({"bot_token": TOKEN}))).await;
     assert_eq!((c, v["servers"][0]["id"].clone()), (200, json!(GUILD_ID)));
 
+    // no token sent and none saved
+    assert_eq!(srv.json(srv.post("/api/settings/discord/verify").json(&json!({"bot_token": ""}))).await.0, 422);
     // a bad token changes nothing
     let (c, _) = srv.json(srv.post("/api/settings/discord/connect").json(&json!({"bot_token": "WRONG.token-value-xxxxxxxxxxxx", "server_id": GUILD_ID}))).await;
     assert_eq!(c, 400);
@@ -236,5 +238,11 @@ async fn connect_flow_switches_uploads_to_discord_and_back() {
     assert_eq!(l["provider"], "local");
     let got = srv.get(&format!("/api/files/{}/content", up["id"].as_str().unwrap())).send().await.unwrap().bytes().await.unwrap();
     assert_eq!(got.len(), 2500);
+    // and back again with the saved token, which never leaves the server
+    let (c, v) = srv.json(srv.post("/api/settings/discord/verify").json(&json!({"bot_token": ""}))).await;
+    assert!(c == 200 && v["servers"][0]["id"] == GUILD_ID && !v.to_string().contains(TOKEN));
+    let (c, v) = srv.json(srv.post("/api/settings/discord/connect").json(&json!({"bot_token": "", "server_id": GUILD_ID, "server_name": "SharD"}))).await;
+    assert!(c == 200 && v["provider"] == "discord" && v["channel_id"] == json!(ch));
+    assert_eq!(st.library().unwrap().engine.adapter().caps().name, "discord");
     assert_eq!(srv.http.get(srv.url("/api/settings/storage")).send().await.unwrap().status(), 401);
 }

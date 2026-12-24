@@ -73,7 +73,11 @@ paste that computer's key on the same screen to bring its files here.
 
 **Skip for now** keeps files only on this computer. A reminder at the top of
 the window opens the setup again, and so does **Settings > Connect Discord**
-(**Change bot or server** once connected).
+(**Change bot or server** once connected; the bot token is kept, so only the
+server has to be picked again). Files already on Discord sit in channels only
+the current bot can see, so switching to a different bot means giving it access
+to those channels in Discord first; SharD warns before switching. **Settings > Discord application** changes the
+application used to sign in.
 
 The bot token is a bot credential, not your account token. It stays in your
 user folder's `config.json` and is only ever sent to discord.com.

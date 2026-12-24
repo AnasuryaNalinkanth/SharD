@@ -104,6 +104,17 @@ press "Show my recovery key"
 press "I saved it, open SharD"
 sees "New uploads go to Discord"
 shot 0-9-ready
+# everything chosen during setup can be changed in Settings
+press Settings
+press "Use this Mac instead"
+press "Use Discord again"
+press "Change bot or server"
+press "Use My SharD"
+press "Change application"
+paste_into "Discord application ID" 123456789012345679
+press Save
+sees "You stay signed in"
+shot 0-10-settings
 keys q; check "it quits" until_ok 15 gone
 kill $fake; pkill -x Safari
 rm -rf "$data/app.json" "$data/session.json" "$data/users"

@@ -20,6 +20,10 @@ What changed in each SharD release. The full story, with test results, is in
 - The browser tab after signing in says there is one more step.
 - **Settings** shows where new files go with one button to connect Discord (or
   change the bot or server), which opens the same guide.
+- **Every choice can be changed later in Settings:** the Discord application you
+  sign in with, the bot, the server, and Discord or this computer. Changing the
+  server or going back to Discord uses the saved bot token, so you don't have to
+  reset it.
 - If you use SharD without a bot, the guide shows once after this update.
 
 ### Also
