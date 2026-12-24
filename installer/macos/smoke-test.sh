@@ -57,7 +57,9 @@ does() { "$ui" "$(window_pid)" "$1" "$2"; }
 press() { check "press $1" until_ok 6 does press "$1"; sleep 1; }
 # what was on the screen when something is missing
 look() { echo "in front: $(front)"; "$ui" "$(window_pid)" list | grep -E "AXStaticText|AXButton|AXTextField"; }
-sees() { check "it says: $1" until_ok 6 does sees "$1"; }
+sees() {
+  if until_ok 6 does sees "$1"; then ok "it says: $1"; else bad "it says: $1"; look; fi
+}
 paste_into() { # with Cmd+V, like a person
   printf %s "$2" | pbcopy
   open /Applications/SharD.app; until_ok 10 is_front
