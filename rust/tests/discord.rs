@@ -189,6 +189,33 @@ async fn setup_describe_channels_and_permissions() {
     assert!(r["ok"] == false && r["in_server"] == false && r["invite_url"].is_string());
 }
 
+/// A kept-open connection can be closed by the other side just as it is used
+/// again; checking the bot must not fail because of that.
+#[tokio::test(flavor = "multi_thread")]
+async fn setup_checks_survive_a_dropped_connection() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = format!("http://{}/api/v10", listener.local_addr().unwrap());
+    let dropped = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = dropped.clone();
+    tokio::spawn(async move {
+        for n in 0.. {
+            let (mut c, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let got = c.read(&mut buf).await.unwrap_or(0);
+            if n % 2 == 0 {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                continue; // hang up without an answer
+            }
+            let body = if String::from_utf8_lossy(&buf[..got]).contains("/guilds") { r#"[{"id":"2222","name":"SharD"}]"# } else { r#"{"id":"1111","name":"Bot"}"# };
+            let _ = c.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}", body.len()).as_bytes()).await;
+        }
+    });
+    let d = DiscordSetup::new(&shard::storage::discord::Net::new(&api), TOKEN).describe().await.unwrap();
+    assert_eq!(d["servers"][0]["id"], "2222");
+    assert_eq!(dropped.load(std::sync::atomic::Ordering::SeqCst), 2, "each request was dropped once and asked again");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn connect_flow_switches_uploads_to_discord_and_back() {
     std::env::set_var("CHUNK_SIZE_BYTES", "1000");

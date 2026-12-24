@@ -513,7 +513,19 @@ impl DiscordSetup {
     }
 
     async fn get(&self, path: &str) -> Result<(u16, Value)> {
-        let resp = self.req(Method::GET, path).send().await.map_err(|_| Error::Transient("Could not reach Discord".into()))?;
+        // Asking again is safe for a GET. A kept-open connection can be closed by
+        // the other side at the moment it is used again, which isn't "unreachable".
+        let mut tries = 0;
+        let resp = loop {
+            match self.req(Method::GET, path).send().await {
+                Ok(r) => break r,
+                Err(e) if tries < 2 && !e.is_timeout() => {
+                    tries += 1;
+                    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                }
+                Err(_) => return Err(Error::Transient("Could not reach Discord".into())),
+            }
+        };
         let s = resp.status().as_u16();
         if s == 401 {
             return Err(Error::Auth("Discord did not accept this bot token".into()));
