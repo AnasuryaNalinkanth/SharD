@@ -27,6 +27,8 @@ What changed in each SharD release. The full story, with test results, is in
 - If you use SharD without a bot, the guide shows once after this update.
 
 ### Also
+- Checking the bot no longer fails with "Could not reach Discord" when a
+  connection drops for a moment; SharD asks again.
 - In a low window the sidebar scrolls by itself instead of the whole window.
 - Right-clicking an empty spot no longer opens the browser's menu (Back,
   Reload, Print). Text fields and selected text keep theirs.
