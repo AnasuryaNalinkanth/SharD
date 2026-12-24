@@ -42,7 +42,7 @@ export function DirectTransfers({ notify }: { notify: (text: string, error?: boo
         arrive. If the PCs can't reach each other, Discord is used as usual.
       </p>
       {!s.available && (
-        <p className="text-sm text-fg-2">Connect your Discord bot on the Storage screen first: it's how your PCs find each other.</p>
+        <p className="text-sm text-fg-2">Connect your Discord bot in Settings first: it's how your PCs find each other.</p>
       )}
       <label className="flex items-start gap-2 text-sm">
         <input type="checkbox" className="mt-0.5 accent-[var(--accent)]" checked={s.own} disabled={busy}

@@ -250,6 +250,7 @@ pub fn router(api: Arc<Api>) -> Router {
         .route("/api/settings/discord/connect", post(settings_connect))
         .route("/api/settings/discord/permissions", get(settings_permissions))
         .route("/api/settings/storage/local", post(settings_local))
+        .route("/api/settings/setup", axum::routing::put(settings_setup))
         .route("/api/settings/recovery-key", get(settings_recovery_key))
         .route("/api/settings/restore", post(settings_restore))
         // desktop window helpers
@@ -334,7 +335,7 @@ fn me_value(api: &Api) -> Value {
     let client_id = s.oauth.read().unwrap().as_ref().map(|o| o.client_id.clone()).unwrap_or_default();
     let oauth = !client_id.is_empty();
     json!({
-        "signed_in": s.user().is_some(), "user": s.public_user(),
+        "signed_in": s.user().is_some(), "user": s.public_user(), "first_run": s.first_run(),
         "sign_in_available": oauth && s.oauth_problem.is_empty(), "needs_client_id": !oauth,
         "client_id": client_id,
         "redirect_uri": s.redirect_uri, "problem": if s.oauth_problem.is_empty() { Value::Null } else { json!(s.oauth_problem) },
@@ -400,7 +401,14 @@ async fn auth_callback(State(api): S, Query(q): Query<HashMap<String, String>>) 
     let code = q.get("code").cloned().unwrap_or_default();
     let st = q.get("state").cloned().unwrap_or_default();
     match api.state.complete_sign_in(&code, &st, q.get("iss").map(|s| s.as_str())).await {
-        Ok(user) => page(&format!("Signed in as {}", util::as_str(user.get("display_name"))), "You can close this tab and go back to SharD.", true),
+        Ok(user) => {
+            let next = if storage_undecided(&api) {
+                "Almost done: go back to SharD to connect your storage. You can close this tab."
+            } else {
+                "You can close this tab and go back to SharD."
+            };
+            page(&format!("Signed in as {}", util::as_str(user.get("display_name"))), next, true)
+        }
         Err(e) => page("Sign-in failed", &format!("{e} Use the SharD window to try again."), false),
     }
 }
@@ -1380,10 +1388,43 @@ fn clean_token(t: &str) -> String {
     }
 }
 
+/// How far the first-run setup got, kept in the user's index.db: "" (never
+/// asked), "later" (skipped, remind), "local" (this computer on purpose),
+/// "key" (connected, recovery key not saved yet) or "done".
+const SETUP_KEY: &str = "setup";
+
+fn setup_state(lib: &Library) -> String {
+    lib.store().db().and_then(|db| db.meta(SETUP_KEY).ok().flatten()).unwrap_or_default()
+}
+
+/// Signed in, but nobody has chosen where files go yet.
+fn storage_undecided(api: &Api) -> bool {
+    let (Ok(lib), Ok(path)) = (api.lib(), cfg_path(api)) else { return false };
+    UserConfig::load(&path).discord_bot_token.is_empty() && setup_state(&lib).is_empty()
+}
+
+#[derive(Deserialize, Default)]
+struct SetupIn {
+    #[serde(default)]
+    setup: String,
+}
+
+async fn settings_setup(State(api): S, b: Bytes) -> R {
+    let b: SetupIn = need(&b)?;
+    if !["later", "local", "key", "done"].contains(&b.setup.as_str()) {
+        return Err(ApiError::new(422, "Invalid request: setup"));
+    }
+    let lib = api.lib()?;
+    let db = lib.store().db().ok_or_else(|| ApiError::new(503, "Your file list isn't in the database yet"))?;
+    db.transaction(|tx| crate::index_db::meta_set(tx, SETUP_KEY, &b.setup))?;
+    ok(json!({"setup": b.setup}))
+}
+
 async fn settings_storage(State(api): S) -> R {
     let lib = api.lib()?;
     let mut out = UserConfig::load(&cfg_path(&api)?).public();
     out["encrypted"] = json!(lib.engine.encrypt);
+    out["setup"] = json!(setup_state(&lib));
     out["backup"] = lib.backup().map(|b| b.status()).unwrap_or(Value::Null);
     ok(out)
 }

@@ -524,6 +524,10 @@ impl Server {
         self.http.post(self.url(path)).header("X-SharD-Token", APP_TOKEN).header("Content-Type", "application/json")
     }
 
+    pub fn put(&self, path: &str) -> reqwest::RequestBuilder {
+        self.http.put(self.url(path)).header("X-SharD-Token", APP_TOKEN).header("Content-Type", "application/json")
+    }
+
     pub fn req(&self, m: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
         self.http.request(m, self.url(path)).header("X-SharD-Token", APP_TOKEN).header("Content-Type", "application/json")
     }

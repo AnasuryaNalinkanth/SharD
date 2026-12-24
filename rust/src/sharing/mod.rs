@@ -204,7 +204,7 @@ impl Sharing {
     fn host(&self) -> Result<(DiscordSetup, String)> {
         let cfg = crate::config::UserConfig::load(&self.root.join("config.json"));
         if !cfg.has_bot() {
-            return Err(Error::User("Share links need your Discord bot. Connect it on the Storage screen first.".into()));
+            return Err(Error::User("Share links need your Discord bot. Connect it in Settings first.".into()));
         }
         Ok((DiscordSetup::new(&self.net, &cfg.discord_bot_token), cfg.discord_guild_id))
     }

@@ -1719,3 +1719,27 @@ checked on GitHub's Macs (`open` passes it on unchanged), so the application
 whose ID was entered most likely lacks the return address. The setup screen
 invited that: it cut the address off, and nothing in SharD explained Discord's
 message. Both are fixed, with a link straight to the application's OAuth2 page.
+
+## 0.13.0: setup that finishes (2026-12-24)
+
+Report: people finished the first sign-in, thought they were done, and never
+found the bot setup in Settings, so their files stayed on one computer.
+
+### Built
+- `components/Onboarding.tsx`: sign in, connect storage, save the recovery key,
+  with the same progress line on every screen. It replaces the app inside the
+  window (retro frames included) while it is open. Settings and the reminder
+  open the same guide, so there is one way to connect a bot, not two.
+- After the invite opens, SharD asks Discord every 3 seconds (up to 10 minutes)
+  which servers the bot is in and connects to the new one.
+- How far setup got is the `setup` row in `index.db`'s `meta` table, set with
+  `PUT /api/settings/setup`: `later`, `local`, `key` or `done`. No row and no bot
+  token means nobody was asked yet, which opens the guide.
+
+### Tests
+- `installer/try/fake-discord.cjs` stands in for Discord, so the packaged apps
+  can go through the whole setup without an account.
+- New `windows-try` job: the built SharD.exe in its own WebView2 window, from
+  the first screen to a connected bot, then Empty trash. The Mac smoke test does
+  the same setup in SharD.app and finds buttons by name instead of by place
+  (`installer/macos/ui.swift`).

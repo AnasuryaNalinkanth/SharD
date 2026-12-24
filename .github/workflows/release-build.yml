@@ -104,6 +104,31 @@ jobs:
             dist/SharD-macOS.zip
           if-no-files-found: error
 
+  # set the app up and use it in its own window
+  windows-try:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: SharD-${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+          path: dist
+
+      - name: Set it up and use it
+        shell: bash
+        run: |
+          npm install --no-save --no-package-lock playwright-core@1.56.1
+          node installer/try/windows.mjs dist/SharD.exe try-screenshots
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-windows
+          path: try-screenshots
+
   # install the disk image and use the app, on both kinds of Mac
   macos-try:
     needs: macos

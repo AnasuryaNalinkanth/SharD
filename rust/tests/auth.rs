@@ -40,7 +40,7 @@ async fn signed_out_first_launch_and_launch_token() {
     let d = tempfile::tempdir().unwrap();
     let s = app(&f, d.path(), true, "").await;
     let (_, me) = s.json(s.get("/api/auth/me")).await;
-    assert_eq!(me, json!({"signed_in": false, "user": null, "sign_in_available": true, "needs_client_id": false,
+    assert_eq!(me, json!({"signed_in": false, "user": null, "first_run": true, "sign_in_available": true, "needs_client_id": false,
         "client_id": CLIENT_ID, "redirect_uri": REDIRECT, "problem": null}));
     let (c, v) = s.json(s.get("/api/files")).await;
     assert!(c == 401 && v["code"] == "signed_out");
@@ -57,15 +57,23 @@ async fn sign_in_round_trip_keeps_no_discord_token() {
     let s = app(&f, d.path(), true, "").await;
     let (c, text) = sign_in(&s, &f).await;
     assert!(c == 200 && text.contains("Signed in as Nelly"), "{text}");
+    assert!(text.contains("connect your storage"), "the browser tab says setup isn't finished: {text}");
     let form = f.s().token_forms[0].clone();
     assert!(form["grant_type"] == "authorization_code" && form["client_id"] == CLIENT_ID);
     assert!(!form.contains_key("client_secret") && form["code_verifier"].len() >= 43);
     let (_, me) = s.json(s.get("/api/auth/me")).await;
-    assert!(me["signed_in"] == true && me["user"]["display_name"] == "Nelly");
+    assert!(me["signed_in"] == true && me["user"]["display_name"] == "Nelly" && me["first_run"] == false);
+    // once storage is decided, signing in again doesn't mention setup
+    assert_eq!(s.json(s.get("/api/settings/storage")).await.1["setup"], "");
+    assert_eq!(s.json(s.put("/api/settings/setup").json(&json!({"setup": "nonsense"}))).await.0, 422);
+    assert_eq!(s.json(s.put("/api/settings/setup").json(&json!({"setup": "later"}))).await.0, 200);
+    let (_, text) = sign_in(&s, &f).await;
+    assert!(!text.contains("connect your storage"));
+    assert_eq!(s.json(s.get("/api/settings/storage")).await.1["setup"], "later", "kept across sign-ins");
     assert!(me["user"]["avatar_url"].as_str().unwrap().starts_with("https://cdn.discordapp.com/avatars/80351110224678912/"));
     assert_eq!(s.json(s.get("/api/files")).await.1, json!([]));
     // the access token was used once, revoked, and never written to disk
-    assert_eq!(f.s().revoked, ["access-1"]);
+    assert_eq!(f.s().revoked, ["access-1", "access-2"]);
     assert!(f.s().live_tokens.is_empty());
     let mut on_disk = String::new();
     for p in stored_files(&d.path().join("data")) {

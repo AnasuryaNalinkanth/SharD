@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, type AuthState, type DiscordUser } from '../api'
 import { copyText } from '../copy'
 import { AutostartToggle } from './Autostart'
+import { SetupProgress } from './Onboarding'
 
 const PORTAL = 'https://discord.com/developers/applications'
 const primary =
@@ -55,12 +56,13 @@ function ClientIdSetup({ auth, onSaved, onCancel }: { auth: AuthState; onSaved: 
   return (
     <div className="space-y-4 text-left">
       <p className="text-sm text-fg-2">
-        One-time setup. SharD signs you in through your own Discord application, the same one your storage bot
-        belongs to (or a new one).
+        SharD works through a Discord application of your own. You make it once: first it signs you in, and in the
+        next step its bot stores your files.
       </p>
       <ol className="list-decimal space-y-3 pl-5 text-sm">
         <li>
-          Open the Discord Developer Portal and pick your application.{' '}
+          In the Discord Developer Portal, press <b>New Application</b> and name it SharD (or open the one you
+          have).{' '}
           <button className="text-accent hover:underline" onClick={() => api.openLink(PORTAL)}>
             Open portal <ExternalLink size={12} className="inline" aria-hidden />
           </button>
@@ -164,69 +166,76 @@ function SignInScreen({ auth, onAuth }: { auth: AuthState; onAuth: (a: AuthState
   const setup = auth.needs_client_id || changingId
 
   return (
-    <div className="flex h-full items-center justify-center overflow-y-auto p-6">
-      <div className="w-full max-w-md rounded-2xl border border-line bg-surface p-8 text-center shadow-xl">
-        <img src="/favicon.svg" alt="" className="mx-auto mb-4 size-12" />
-        <h1 className="text-2xl font-semibold tracking-tight">Welcome to SharD</h1>
-        <p className="mt-1 text-sm text-fg-2">Your digital life. Piece by piece.</p>
-
-        <div className="mt-7">
-          {auth.problem ? (
-            <p role="alert" className="rounded-lg border border-danger px-3 py-2 text-sm text-danger">
-              {auth.problem}
-            </p>
-          ) : setup ? (
-            <ClientIdSetup
-              auth={auth}
-              onSaved={(a) => {
-                setChangingId(false)
-                onAuth(a)
-              }}
-              onCancel={auth.needs_client_id ? undefined : () => setChangingId(false)}
-            />
-          ) : waiting ? (
-            <div role="status" className="space-y-3">
-              <p className="flex items-center justify-center gap-2 text-sm">
-                <LoaderCircle size={16} className="animate-spin text-accent" aria-hidden />
-                Finish signing in on discord.com in your browser…
-              </p>
-              <button className={secondary} onClick={stop}>
-                Cancel
-              </button>
-              <RefusedHelp auth={auth} onRetry={() => void signIn()} />
+    <div className="flex h-full overflow-y-auto p-6">
+      <div className="m-auto w-full max-w-md">
+        <div className="rounded-2xl border border-line bg-surface p-8 pt-6 text-center shadow-xl">
+          {(auth.first_run || auth.needs_client_id) && !auth.problem && (
+            <div className="mb-6">
+              <SetupProgress step={0} />
             </div>
-          ) : (
-            <button className={`${primary} w-full py-2.5`} onClick={signIn}>
-              <DiscordMark /> Sign in with Discord
+          )}
+          <img src="/favicon.svg" alt="" className="mx-auto mb-4 size-12" />
+          <h1 className="text-2xl font-semibold tracking-tight">Welcome to SharD</h1>
+          <p className="mt-1 text-sm text-fg-2">Your digital life. Piece by piece.</p>
+
+          <div className="mt-5">
+            {auth.problem ? (
+              <p role="alert" className="rounded-lg border border-danger px-3 py-2 text-sm text-danger">
+                {auth.problem}
+              </p>
+            ) : setup ? (
+              <ClientIdSetup
+                auth={auth}
+                onSaved={(a) => {
+                  setChangingId(false)
+                  onAuth(a)
+                }}
+                onCancel={auth.needs_client_id ? undefined : () => setChangingId(false)}
+              />
+            ) : waiting ? (
+              <div role="status" className="space-y-3">
+                <p className="flex items-center justify-center gap-2 text-sm">
+                  <LoaderCircle size={16} className="animate-spin text-accent" aria-hidden />
+                  Finish signing in on discord.com in your browser…
+                </p>
+                <button className={secondary} onClick={stop}>
+                  Cancel
+                </button>
+                <RefusedHelp auth={auth} onRetry={() => void signIn()} />
+              </div>
+            ) : (
+              <button className={`${primary} w-full py-2.5`} onClick={signIn}>
+                <DiscordMark /> Sign in with Discord
+              </button>
+            )}
+          </div>
+
+          {!setup && !auth.problem && <AutostartToggle className="mt-5" />}
+
+          {error && (
+            <p role="alert" className="mt-4 text-sm text-danger">
+              {error}
+            </p>
+          )}
+
+          <p className="mt-5 flex items-start gap-2 text-left text-xs text-fg-2">
+            <ShieldCheck size={16} className="mt-px shrink-0 text-success" aria-hidden />
+            <span>
+              Sign-in happens on Discord's own page. SharD only learns your Discord name and ID; it never sees your
+              password or account token and can't read your messages or post as you.
+            </span>
+          </p>
+          {!setup && !auth.problem && (
+            <button className="mt-3 text-xs text-fg-2 hover:text-fg" 
+              onClick={() => {
+                stop()
+                setChangingId(true)
+              }}
+            >
+              Change Discord application
             </button>
           )}
         </div>
-
-        {!setup && !auth.problem && <AutostartToggle className="mt-5" />}
-
-        {error && (
-          <p role="alert" className="mt-4 text-sm text-danger">
-            {error}
-          </p>
-        )}
-
-        <p className="mt-7 flex items-start gap-2 text-left text-xs text-fg-2">
-          <ShieldCheck size={16} className="mt-px shrink-0 text-success" aria-hidden />
-          <span>
-            Sign-in happens on Discord's own page. SharD only learns your Discord name and ID; it never sees your
-            password or account token and can't read your messages or post as you.
-          </span>
-        </p>
-        {!setup && !auth.problem && (
-          <button className="mt-3 text-xs text-fg-2 hover:text-fg" 
-            onClick={() => {
-              stop()
-              setChangingId(true)
-            }}
-          >
-            Change Discord application
-          </button>
-        )}
       </div>
     </div>
   )

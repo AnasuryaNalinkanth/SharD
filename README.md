@@ -61,7 +61,7 @@ updating keeps everything. The full build specification is
   right-click Download / Rename / Move / Check integrity / Move to trash, transfer progress, and
   light/dark themes.
 - **Discord storage (testing):** each install connects its own bot and server
-  in the app's Storage screen; no token is built into the .exe.
+  in the guided setup; no token is built into the .exe.
 - **Encryption and file-list backup:** AES-256-GCM per piece, recovery key,
   encrypted catalog in #shard-index.
 - **Sign in with Discord (first-launch screen):** official OAuth2

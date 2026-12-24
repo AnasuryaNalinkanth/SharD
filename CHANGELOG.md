@@ -3,6 +3,30 @@
 What changed in each SharD release. The full story, with test results, is in
 [docs/DEVLOG.md](docs/DEVLOG.md); what's next is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
+## 0.13.0 (not released yet)
+
+### Setting up, from start to finish
+- **SharD now takes you all the way.** Signing in used to drop you into an
+  empty Drive that kept files only on your computer, with the bot setup hidden
+  in Settings. Now three steps follow each other: sign in, connect your
+  storage, save your recovery key.
+- **Connecting the bot is guided.** One thing at a time, with buttons that open
+  the right Discord page of your own application. Paste the token and SharD
+  checks it; add the bot to your server and SharD notices, makes its private
+  channels, tests them and moves on by itself.
+- **You can skip it,** and SharD says so at the top of the window until you
+  finish or choose to keep files on this computer. The same goes for a recovery
+  key you haven't saved.
+- The browser tab after signing in says there is one more step.
+- **Settings** shows where new files go with one button to connect Discord (or
+  change the bot or server), which opens the same guide.
+- If you use SharD without a bot, the guide shows once after this update.
+
+### Also
+- In a low window the sidebar scrolls by itself instead of the whole window.
+- Right-clicking an empty spot no longer opens the browser's menu (Back,
+  Reload, Print). Text fields and selected text keep theirs.
+
 ## 0.12.1 (2026-12-23)
 
 - **Clearer Discord sign-in setup.** The return address is shown whole instead

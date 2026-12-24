@@ -31,7 +31,7 @@ import {
   MonitorPlay,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
-import { api, formatBytes, sharing, updates, type BotCheck, type BulkAction, type Share, type UpdateInfo, type DiscordUser, type FileInfo, type FileKind, type FolderInfo, type Job, type RecentFile, type Usage, type Album, type DuplicateGroup } from './api'
+import { api, formatBytes, sharing, updates, type BotCheck, type BulkAction, type Share, type UpdateInfo, type DiscordUser, type FileInfo, type FileKind, type FolderInfo, type Job, type RecentFile, type StorageSettings as StorageInfo, type Usage, type Album, type DuplicateGroup } from './api'
 import { ContextMenu } from './components/ContextMenu'
 import { MoveDialog, NameDialog } from './components/Dialogs'
 import { FileGrid } from './components/FileGrid'
@@ -43,6 +43,7 @@ import { VersionDialog } from './components/Versions'
 import { SyncView } from './components/Sync'
 import { ShareDialog, SharingView } from './components/Sharing'
 import { StorageSettings } from './components/StorageSettings'
+import { Onboarding, SetupBanner, type SetupState } from './components/Onboarding'
 import { AppearanceSettings, THEMES, isTheme, type Theme } from './components/Appearance'
 import { RetroFrame, ThemeContext, isFramed, isRetro, useNativeFrame, type Menu } from './components/RetroFrame'
 import { RetroIcon, type RetroIconName } from './components/RetroIcons'
@@ -190,7 +191,9 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
   const [update, setUpdate] = useState<UpdateInfo | null>(null)
   const [checkingUpdate, setCheckingUpdate] = useState(false)
   const [botCheck, setBotCheck] = useState<BotCheck | null>(null)
-  const [storage, setStorage] = useState<{ provider: string; server_name: string; channel_id?: string } | null>(null)
+  const [storage, setStorage] = useState<StorageInfo | null>(null)
+  // the guided setup, while it is open in place of the app
+  const [setup, setSetup] = useState<{ start: 'storage' | 'key'; first: boolean } | null>(null)
   const [usage, setUsage] = useState<Usage | null>(null)
   const [recents, setRecents] = useState<RecentFile[]>([])
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -234,8 +237,22 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
 
   useEffect(() => {
     void refresh()
-    api.storageSettings().then(setStorage, () => undefined)
+    api.storageSettings().then(
+      (s) => {
+        setStorage(s)
+        // signed in, but nobody chose where files go: finish setting up first
+        if (s.provider === 'local' && !s.has_token && s.setup === '') setSetup({ start: 'storage', first: true })
+      },
+      () => undefined,
+    )
   }, [refresh])
+
+  const saveSetup = (value: SetupState) => {
+    if (!value) return
+    setStorage((s) => s && { ...s, setup: value })
+    void api.setSetup(value).catch(() => undefined)
+  }
+  const reminder = storage?.setup === 'key' ? 'key' : storage?.setup === 'later' && storage.provider === 'local' ? 'later' : null
 
   const patch = (key: string, p: Partial<LocalUpload>) =>
     setTransfers((ts) => ts.map((t) => (t.key === key ? { ...t, ...p } : t)))
@@ -836,7 +853,24 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     </div>
   )
 
-  const app = (
+  const app = setup && storage ? (
+    <Onboarding
+      start={setup.start}
+      first={setup.first}
+      name={user.display_name}
+      storage={storage}
+      onStorage={(s) => {
+        setStorage({ ...s, setup: storage.setup })
+        void checkBot().then(setBotCheck)
+      }}
+      onRestored={() => void refresh()}
+      onClose={(value) => {
+        setSetup(null)
+        if (value) saveSetup(value)
+        if (value === 'done') notify('SharD is ready. Drop files anywhere to upload them.')
+      }}
+    />
+  ) : (
     <div
       className="flex h-full"
       onDragOver={(e) => {
@@ -851,7 +885,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
         addUploads(e.dataTransfer.files)
       }}
     >
-      <aside className="flex w-56 shrink-0 flex-col border-r border-line p-3 max-md:w-16">
+      <aside className="flex w-56 shrink-0 flex-col overflow-y-auto border-r border-line p-3 max-md:w-16">
         <div className="mb-6 flex items-center gap-2.5 px-2 pt-1">
           <img src="/favicon.svg" alt="" className="size-6" />
           <span className="text-lg font-semibold tracking-[-0.02em] max-md:hidden">SharD</span>
@@ -880,13 +914,18 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
             </DropButton>
           ))}
         </nav>
-        <div className="mt-auto space-y-3 px-2 pb-1">
+        <div className="mt-auto space-y-3 px-2 pt-3 pb-1">
           <div className="space-y-1 text-xs text-fg-2 max-md:hidden">
             <UsageMeter usage={usage} provider={storage?.provider} onOpen={() => setView('settings')} />
             <div>
               {storage?.provider === 'discord'
                 ? `New uploads go to Discord (${storage.server_name || 'your server'})`
-                : `New uploads stay on this ${PC}`}
+                : `New uploads stay on this ${PC}. `}
+              {storage?.provider === 'local' && (
+                <button className="text-accent hover:underline" onClick={() => setSetup({ start: 'storage', first: false })}>
+                  Connect Discord
+                </button>
+              )}
             </div>
           </div>
           <div className="flex items-center gap-2 border-t border-line pt-3">
@@ -933,6 +972,13 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
 
       <main className="flex min-w-0 flex-1 flex-col">
         {update && <UpdateBanner info={update} onDismiss={() => setUpdate(null)} />}
+        {reminder && (
+          <SetupBanner
+            setup={reminder}
+            onOpen={() => setSetup({ start: reminder === 'key' ? 'key' : 'storage', first: false })}
+            onStop={() => saveSetup(reminder === 'key' ? 'done' : 'local')}
+          />
+        )}
         {botCheck && <BotBanner check={botCheck} onDismiss={() => setBotCheck(null)} />}
         <header className="flex flex-wrap items-center gap-3 border-b border-line px-6 py-3">
           {view === 'drive' && crumbs.length > 0 && !searching ? (
@@ -1196,7 +1242,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
             <>
               <AppearanceSettings theme={theme} onChange={setTheme} />
               <UsagePanel usage={usage} provider={storage?.provider} channelId={storage?.channel_id} serverName={storage?.server_name} />
-              <StorageSettings onChanged={(s) => setStorage(s)} onLibraryChanged={() => void refresh()} />
+              <StorageSettings onChanged={(s) => setStorage((old) => ({ ...s, setup: old?.setup }))} onConnect={() => setSetup({ start: 'storage', first: false })} onLibraryChanged={() => void refresh()} />
             </>
           ) : view === 'transfers' ? (
             <TransferList
@@ -1542,14 +1588,14 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
       <RetroFrame
         retro={framed}
         title={retro ? `SharD - ${searching ? 'Search' : title}` : 'SharD'}
-        menus={menus}
-        status={status}
+        menus={setup ? [] : menus}
+        status={setup ? ['Setting up SharD'] : status}
         center={
-          framed !== 'aero' && framed !== 'apple'
+          setup || (framed !== 'aero' && framed !== 'apple')
             ? undefined
             : { label: 'Upload files', icon: ic('upload', <Upload size={22} aria-hidden />, 22), onClick: () => inputRef.current?.click() }
         }
-        side={[
+        side={setup ? undefined : [
           { label: 'New folder', icon: ic('newfolder', <FolderPlus size={18} aria-hidden />, 18), onClick: () => (setView('drive'), setDialog({ kind: 'new-folder' })) },
           { label: 'Transfers', icon: ic('transfers', <ArrowUpDown size={18} aria-hidden />, 18), onClick: go('transfers') },
         ]}

@@ -638,7 +638,7 @@ impl DiscordSetup {
         let st = made.status().as_u16();
         if st == 403 {
             return Err(Error::Auth(format!(
-                "The bot needs the Manage Channels permission to create #{name}. Re-invite it with the link SharD shows, or create the channel yourself."
+                "The bot needs the Manage Channels permission to create #{name}. Add the bot again with every permission ticked, or create the channel yourself."
             )));
         }
         if st != 200 && st != 201 {
@@ -670,7 +670,7 @@ impl DiscordSetup {
         let s = resp.status().as_u16();
         if s == 403 {
             return Err(Error::Auth(
-                "Your SharD bot needs the Manage Webhooks permission to make share links. On the Storage screen, open the bot invite link again and authorize it for your server (nothing is lost).".into(),
+                "Your SharD bot needs the Manage Webhooks permission to make share links. Press Check for updates, then Re-add bot at the top of the window (nothing is lost).".into(),
             ));
         }
         if s != 200 && s != 201 {
