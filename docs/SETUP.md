@@ -4,8 +4,8 @@ SharD needs two things from Discord, both from **your own** Discord
 application in the Developer Portal. One application can do both jobs.
 
 1. **Sign in with Discord** (who you are). Official OAuth2, `identify` scope.
-2. **A storage bot** in a server you own (where file pieces go). Optional:
-   without it, files stay on this PC.
+2. **A storage bot** in a server you own (where file pieces go). You can skip
+   it; without it, files stay only on this PC.
 
 SharD never asks for your Discord password or account token, never logs in as
 you, and never posts as you. Self-bots and account tokens are against Discord's
@@ -53,11 +53,31 @@ Each Discord account gets its own folder under
 bot settings. Files added before sign-in existed move to the first account
 that signs in. Sign out (the arrow next to your name) keeps your files.
 
-## 3. Connect the storage bot (optional)
+## 3. Connect the storage bot
 
-In the app: **Storage**, then follow the four steps (create the bot, paste its
-bot token, invite it to a server you own, choose the server and connect).
-Connect does a real upload, download and delete test before switching.
+Right after the first sign-in SharD continues with **Connect storage**:
+
+1. **Make a Discord server for your files.** In Discord press **+**, choose
+   **Create My Own** and name it SharD. Bots can't create servers, so this part
+   is yours.
+2. **Paste your bot's token.** The button opens the **Bot** page of the
+   application you signed in with; press **Reset Token**, then **Copy**. SharD
+   checks the token as soon as you paste it.
+3. **Add the bot to your server.** The button opens Discord's page; pick the
+   server and press **Authorize** with every permission ticked. SharD notices
+   the bot, creates the private channels #shard-storage and #shard-index, does
+   a real upload, download and delete test, and switches over.
+
+Then **save your recovery key**. If you already use SharD on another computer,
+paste that computer's key on the same screen to bring its files here.
+
+**Skip for now** keeps files only on this computer. A reminder at the top of
+the window opens the setup again, and so does **Settings > Connect Discord**
+(**Change bot or server** once connected; the bot token is kept, so only the
+server has to be picked again). Files already on Discord sit in channels only
+the current bot can see, so switching to a different bot means giving it access
+to those channels in Discord first; SharD warns before switching. **Settings > Discord application** changes the
+application used to sign in.
 
 The bot token is a bot credential, not your account token. It stays in your
 user folder's `config.json` and is only ever sent to discord.com.
@@ -65,8 +85,8 @@ user folder's `config.json` and is only ever sent to discord.com.
 ## 4. Share links (optional)
 
 Share links need the storage bot to have **Manage Webhooks**. Bots invited
-before 2026-11-27 don't have it: on the Storage screen, open the invite link
-again and authorize it for the same server (nothing is lost). The person
+before 2026-11-27 don't have it: press **Re-add bot** in the message at the top
+of the window and authorize it for the same server (nothing is lost). The person
 you send a link to only needs SharD and a sign-in; they don't need a bot to
 open it, and their own storage (Discord or this PC) is where **Add to my
 SharD** puts their copy.

@@ -49,37 +49,80 @@ for t in "yt-dlp --version" "ffmpeg -version" "ffprobe -version" "deno --version
 done
 [ $got = 0 ] || grep -q "GitHub answered 403" "$data/logs/shard.log" || bad "getting the media tools"
 
-# signed out: the Copy button, and the address the browser gets for the sign-in
-# (places from the middle of the page, which holds the sign-in card)
-click_middle() {
-  osascript -e 'on run {dx, dy}
-    tell application "System Events" to tell (first process whose frontmost is true)
-      set {x, y} to position of window 1
-      set {w, h} to size of window 1
-      click at {x + (w div 2) + dx, y + 32 + ((h - 32) div 2) + dy}
-    end tell
-  end run' -- "$1" "$2" > /dev/null 2>&1
+# The whole setup, from the first start to a connected bot, against a stand-in
+# for Discord. Controls are found by their names, so the layout can change.
+ui=$(mktemp -d)/ui
+swiftc -O -o "$ui" installer/macos/ui.swift || bad "compiling ui.swift"
+does() { "$ui" "$(window_pid)" "$1" "$2"; }
+press() { check "press $1" until_ok 6 does press "$1"; sleep 1; }
+# what was on the screen when something is missing
+look() { echo "in front: $(front)"; "$ui" "$(window_pid)" list | grep -E "AXStaticText|AXButton|AXTextField"; }
+sees() {
+  if until_ok 6 does sees "$1"; then ok "it says: $1"; else bad "it says: $1"; look; fi
 }
-# the first scripted click after the start only wakes WebKit's accessibility tree
-wake_page() { click_middle -400 0; sleep 1; }
+paste_into() { # with Cmd+V, like a person
+  printf %s "$2" | pbcopy
+  open /Applications/SharD.app; until_ok 10 is_front
+  check "focus $1" until_ok 6 does focus "$1"
+  echo "      pasting, in front: $(front)"
+  keys v; sleep 1
+}
+discord=http://127.0.0.1:9911
 callback=http://127.0.0.1:53134/auth/callback
+node installer/try/fake-discord.cjs 9911 &
+fake=$!
 echo nothing | pbcopy
-open /Applications/SharD.app
+open --env SHARD_DISCORD_API=$discord/api/v10 /Applications/SharD.app
 until_ok 20 has_window; sleep 6
-shot 0-setup
-wake_page; click_middle 151 60; sleep 1
+"$ui" "$(window_pid)" list > /dev/null # the first look only wakes WebKit's accessibility tree
+sleep 2
+sees "Welcome to SharD"
+shot 0-1-discord-application
+press "Copy redirect address"
 check "Copy fills the clipboard (now: $(pbpaste))" test "$(pbpaste)" = "$callback"
-keys q; until_ok 15 gone
-echo '{"discord_client_id": "100000000000000001"}' > "$data/app.json"
-open /Applications/SharD.app
-until_ok 20 has_window; sleep 6
-wake_page; click_middle 0 -34; sleep 3
-visited() { sqlite3 "file:$HOME/Library/Safari/History.db?mode=ro" 'select url from history_items' 2> /dev/null | grep -F "discord.com" | grep -qF "http%3A%2F%2F127.0.0.1%3A53134%2Fauth%2Fcallback"; }
-check "the browser gets the whole sign-in address" until_ok 30 visited
+paste_into "Discord application ID" 123456789012345678
+press Save
+shot 0-2-sign-in
+press "Sign in with Discord"
+visited() { sqlite3 "file:$HOME/Library/Safari/History.db?mode=ro" 'select url from history_items' 2> /dev/null | grep -F "discord.com" | grep -F "http%3A%2F%2F127.0.0.1%3A53134%2Fauth%2Fcallback"; }
+has_visited() { [ -n "$(visited)" ]; }
+check "the browser gets the whole sign-in address" until_ok 30 has_visited
+state=$(visited | grep -oE 'state(=|%3D)[A-Za-z0-9_-]+' | head -1 | sed -E 's/state(=|%3D)//')
 open /Applications/SharD.app; until_ok 10 is_front; sleep 1
-shot 0-waiting-for-discord
+shot 0-3-waiting-for-discord
+curl -s "$callback?code=c&state=$state" | grep -q "connect your storage"
+check "the browser tab says there is one more step" test $? = 0
+sees "connect your storage"
+shot 0-4-make-a-server
+press "I have a server"
+shot 0-5-bot-token
+paste_into "Bot token" GOOD.token-for-the-walkthrough-000
+sees "Discord opens in your browser"
+shot 0-6-add-the-bot
+press "Add the bot to my server"
+open /Applications/SharD.app; until_ok 10 is_front; sleep 1
+shot 0-7-waiting-for-the-bot
+curl -s -X POST $discord/__join > /dev/null
+sees "Save your recovery key"
+shot 0-8-recovery-key
+press "Show my recovery key"
+press "I saved it, open SharD"
+sees "New uploads go to Discord"
+shot 0-9-ready
+# everything chosen during setup can be changed in Settings
+press Settings
+press "Use this Mac instead"
+press "Use Discord again"
+press "Change bot or server"
+press "Use My SharD"
+press "Change application"
+paste_into "Discord application ID" 123456789012345679
+press Save
+sees "You stay signed in"
+shot 0-10-settings
 keys q; check "it quits" until_ok 15 gone
-pkill -x Safari; rm -f "$data/app.json"
+kill $fake; pkill -x Safari
+rm -rf "$data/app.json" "$data/session.json" "$data/users"
 
 # a signed-in profile with a few files
 id=100000000000000001
@@ -106,6 +149,7 @@ for f in Clip.mp4 Tone.mp3 Picture.png Notes.txt; do
 done
 until_ok 20 sh -c "[ \$(curl -s -H 'X-SharD-Token: $token' $base/api/files | grep -o '\"sha256\"' | wc -l) -ge 4 ]"
 check "files stored" test $? = 0
+curl -fsS -X PUT -H "X-SharD-Token: $token" -H "Content-Type: application/json" -d '{"setup": "local"}' "$base/api/settings/setup" || bad "keep files on this Mac"
 curl -s -H "X-SharD-Token: $token" "$base/api/storage/usage" | head -c 600; echo
 kill %1; wait 2> /dev/null
 

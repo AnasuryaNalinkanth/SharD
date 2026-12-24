@@ -97,6 +97,11 @@ impl AppState {
         Ok(self.user_dir(util::as_str(u.get("id")))?.join("config.json"))
     }
 
+    /// Nobody has signed in on this computer yet.
+    pub fn first_run(&self) -> bool {
+        std::fs::read_dir(&self.users_root).map_or(true, |mut d| d.next().is_none())
+    }
+
     pub fn owner_name(&self) -> String {
         let u = self.user().unwrap_or(Value::Null);
         let d = util::as_str(u.get("display_name"));

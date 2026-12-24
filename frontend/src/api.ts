@@ -109,6 +109,9 @@ export interface StorageSettings {
   backup?: { backed_up: number; pending: number } | null
   restored?: number
   not_private?: string[]
+  /** first-run setup: "" never asked, "later" skipped, "local" this computer on
+   * purpose, "key" recovery key not saved yet, "done" */
+  setup?: '' | 'later' | 'local' | 'key' | 'done'
 }
 
 export interface RestoreResult {
@@ -137,6 +140,8 @@ export interface DiscordUser {
 export interface AuthState {
   signed_in: boolean
   user: DiscordUser | null
+  /** nobody has signed in on this computer yet */
+  first_run: boolean
   sign_in_available: boolean
   needs_client_id: boolean
   /** The Discord application used for sign-in ("" before setup); its ID is public. */
@@ -405,6 +410,7 @@ export const api = {
   connectDiscord: (bot_token: string, server_id: string, server_name: string) =>
     post<StorageSettings>('/api/settings/discord/connect', { bot_token, server_id, server_name }),
   useLocal: () => post<StorageSettings>('/api/settings/storage/local'),
+  setSetup: (setup: 'later' | 'local' | 'key' | 'done') => send<{ setup: string }>('PUT', '/api/settings/setup', { setup }),
   recoveryKey: () => request<{ recovery_key: string; key_id: string }>('/api/settings/recovery-key'),
   restore: (recovery_key: string) => post<RestoreResult>('/api/settings/restore', { recovery_key }),
   openLink(url: string) {

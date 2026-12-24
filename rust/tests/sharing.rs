@@ -171,7 +171,7 @@ async fn bad_links_missing_permissions_and_no_bot() {
     assert_eq!(f.s().guild_channels.len(), before, "the half-made channel was deleted");
 
     let (mine, _) = add(&fr, d.path(), 100, "y.txt").await;
-    assert!(fr.sharing.create_many(&[mine.id], &[], 30, None, None, None).await.unwrap_err().to_string().contains("Storage screen"));
+    assert!(fr.sharing.create_many(&[mine.id], &[], 30, None, None, None).await.unwrap_err().to_string().contains("in Settings"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

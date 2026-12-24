@@ -70,7 +70,7 @@ never deleted.
 
 ## New PC, or the PC was wiped
 
-You need the **recovery key** (Storage screen, **Show recovery key**; write it
+You need the **recovery key** (Settings, **Show recovery key**; write it
 down somewhere safe now) and your storage bot's Discord server.
 
 1. Install SharD, sign in with the **same Discord account**.
