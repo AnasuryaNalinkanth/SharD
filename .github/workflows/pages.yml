@@ -3,10 +3,7 @@
 name: Web pages
 
 on:
-  push:
-    branches: [main]
-    paths: ["web/**", ".github/workflows/pages.yml"]
-  workflow_dispatch:
+  workflow_dispatch: # by hand only while QuickSharDs is switched off
 
 permissions:
   contents: read

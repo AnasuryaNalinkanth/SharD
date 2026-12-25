@@ -119,14 +119,6 @@ updating keeps everything. The full build specification is
   (opening it again takes a second or two), SharD drops to low priority and
   Windows efficiency mode while nothing is transferring, and memory used by a
   transfer is handed back when it ends.
-- **QuickSharDs (files sent to you):** **Sharing**, **Receive files** (or
-  right-click a folder, **Receive files here**) makes a link you can send to
-  anyone. They open it in a browser, on a phone too, and drop their files in;
-  they don't need SharD and can't see anything you have. Files are encrypted
-  in their browser, wait in a private channel of your own server, and land in
-  the folder you chose while SharD is running. A link lasts 1 to 30 days, can
-  have a password and a size limit, and can be turned off at any time. See
-  `docs/QUICKSHARDS.md`.
 - **Share links:** right-click a file, **Share link**. Anyone with SharD can
   open it under **Sharing**, preview it and add it to their own SharD. Links
   can be revoked any time and end automatically after the days you pick
@@ -181,7 +173,6 @@ user adds to their own server.
 | Durable transfers, folder sync, key change | `rust/src/library/transfers.rs`, `sync.rs`, `rekey.rs` |
 | File-list backup and activity log | `rust/src/library/backup.rs`, `activity.rs` |
 | Share links and link keys | `rust/src/sharing/` |
-| QuickSharDs: receiving, and the page senders open | `rust/src/sharing/receive.rs`, `web/send/` |
 | Direct PC-to-PC transfers | `rust/src/peer/` |
 | Music tags, playlists, YouTube import (yt-dlp) | `rust/src/media/` |
 | Sign in with Discord, local HTTP API | `rust/src/app/` |
@@ -421,7 +412,7 @@ page inside the app.
 The app window only ever shows SharD: web links open in the browser. Requests
 that don't name 127.0.0.1 or localhost are refused.
 
-Files that came from other people (share links, QuickSharDs) are treated with
+Files that came from other people (share links) are treated with
 care when you download them: SharD warns about ones that can run code, has
 Windows' installed antivirus check them, and marks them as coming from the
 internet. It never blocks a download; you decide. Your own files are not scanned.

@@ -51,12 +51,16 @@ export function fileMenu(f: FileInfo): MenuItems {
   ]
 }
 
+/** QuickSharDs (people send you files through a link) is finished but switched off
+    for now: this one line brings its screens back. See docs/QUICKSHARDS.md. */
+export const QUICKSHARDS: boolean = false
+
 export const FOLDER_MENU: MenuItems = [
   { action: 'open', label: 'Open', Icon: FolderOpen },
   ...SELECT,
   { action: 'save', label: 'Download as .zip', Icon: FileArchive },
   { action: 'share', label: 'Share link', Icon: Link2 },
-  { action: 'receive', label: 'Receive files here', Icon: Inbox },
+  ...(QUICKSHARDS ? [{ action: 'receive', label: 'Receive files here', Icon: Inbox } as const] : []),
   '-',
   { action: 'rename', label: 'Rename', Icon: PencilLine },
   { action: 'move', label: 'Move to…', Icon: FolderInput },

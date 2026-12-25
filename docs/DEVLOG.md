@@ -1846,6 +1846,12 @@ Request: remove metadata from photos and videos before encrypting them.
 
 Design, link and message formats, and limits: [QUICKSHARDS.md](QUICKSHARDS.md).
 
+**Switched off for now (surya, 2026-12-25).** `QUICKSHARDS` in
+`frontend/src/menus.ts` hides every screen, and `pages.yml` only runs by hand,
+so the page isn't published. The backend stays, and does nothing without links.
+To bring it back: set that to true, give `pages.yml` its push trigger again,
+switch on GitHub Pages, and add it to README and CHANGELOG.
+
 ### Built
 - `sharing/receive.rs`: makes the channel, webhook and key of a link, looks for
   files once a minute (only while a link is open), and stores them through the
@@ -1869,8 +1875,10 @@ read). Without that, senders would have needed SharD.
   Discord: contents, names and senders never reach Discord readable; password,
   limit and last day; damaged, swapped, missing and lying files refused without
   holding up good ones; Discord failing half way; a new PC.
-- The Windows and Mac try-outs make a link in the packaged app and send files
-  from the real page, in Edge and in WebKit (Safari's engine).
+- The Windows and Mac try-outs made a link in the packaged app and sent files
+  from the real page, in Edge and in WebKit (Safari's engine). While it is
+  switched off, both check that it doesn't show, and the Windows one makes its
+  link through the API, to have files from someone else for the warnings.
 - Not tested: real Discord.
 
 ## Files from other people (2026-12-25)

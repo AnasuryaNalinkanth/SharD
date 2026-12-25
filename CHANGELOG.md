@@ -92,22 +92,9 @@ What changed in each SharD release. The full story, with test results, is in
 - Invisible characters that make "photo.exe" look like a picture are removed
   from file names.
 
-### QuickSharDs: let people send files to you
-- **Make a link, get files.** Sharing > Receive files, or right-click a folder >
-  Receive files here. Whoever has the link opens it in any browser and drops
-  files in. They don't need SharD, an account or Discord, and they can't see
-  anything you have, nor what others sent.
-- **Encrypted in their browser.** Only your SharD can open the files.
-- **You stay in charge:** 1 to 30 days, an optional password, a limit on how much
-  it takes, and Turn off at any time.
-- Files arrive while SharD is running, in the tray too. Sent while your computer
-  is off, they wait for you. A file named like one you have never replaces it.
-
 ### Shard by
 - **Files from someone else say who sent them.** "Shard by: @username" on files
   you add from a share link, with the sharer's Discord username.
-- On files from a QuickSharDs link it is the name the sender typed, marked
-  **unverified** and never shown with an @, because anyone can type any name.
 - The line stays with the file, on a new computer too. Files you added before
   this update don't have it.
 
