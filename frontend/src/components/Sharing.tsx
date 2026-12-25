@@ -5,6 +5,7 @@ import { FileIcon } from './FileIcon'
 import { Modal } from './Dialogs'
 import { ask } from './Ask'
 import { btn, CopyButton, DAY, daysLeft, primary, when } from './LinkBits'
+import { QUICKSHARDS } from '../menus'
 import { QuickShards } from './QuickShards'
 import { RISK_NAME, riskOf } from '../risk'
 import { SharedByLine } from './SharedByLine'
@@ -324,7 +325,7 @@ export function SharingView({
 
   return (
     <div className="mx-auto max-w-3xl space-y-8">
-      <QuickShards notify={notify} folders={folders} into={receiveInto} onIntoOpened={onReceiveOpened} onOpenFolder={onOpenFolder} />
+      {QUICKSHARDS && <QuickShards notify={notify} folders={folders} into={receiveInto} onIntoOpened={onReceiveOpened} onOpenFolder={onOpenFolder} />}
 
       <section className="space-y-2">
         <h2 className="font-semibold">Open a share link</h2>

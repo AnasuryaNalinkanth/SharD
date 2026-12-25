@@ -1,6 +1,7 @@
 import { FolderOpen, Inbox, KeyRound, LoaderCircle, Lock, Power, RefreshCw, TriangleAlert } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { formatBytes, receive, type FolderInfo, type ReceiveLink, type ReceiveState } from '../api'
+import { QUICKSHARDS } from '../menus'
 import { treeOrder } from '../menus'
 import { ask } from './Ask'
 import { Modal } from './Dialogs'
@@ -20,6 +21,7 @@ type Notify = (text: string, error?: boolean) => void
 export function useReceiveNews(notify: Notify, onFiles: () => void) {
   const seen = useRef<Map<string, number> | null>(null)
   useEffect(() => {
+    if (!QUICKSHARDS) return
     const look = async () => {
       const { links } = await receive.list()
       const before = seen.current

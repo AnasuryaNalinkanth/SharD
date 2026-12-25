@@ -109,24 +109,11 @@ press "Show my recovery key"
 press "I saved it, open SharD"
 sees "New uploads go to Discord"
 shot 0-9-ready
-# QuickSharDs: a link made in the app, files sent from Safari's engine
+# QuickSharDs is switched off for now
 press Sharing
-press "Receive files"
-paste_into Name "Goa trip photos"
-shot 0-9a-receive-files
-press "Create link"
-sees "is ready"
-press "Copy link"
-link=$(pbpaste)
-check "Copy gives the link" test "${link%%#*}" = https://anasuryanalinkanth.github.io/SharD/send/
-osascript -e 'tell application "System Events" to key code 53'; sleep 1 # a button named Close also closes the window
-FROM=Priya node installer/try/send-page.mjs webkit $discord "$shots/0-9b-send-page.jpg" "$link" installer/macos/icon.png README.md
-check "a sender's browser sends files" test $? = 0
-press "Check now"
-sees "2 files"
-shot 0-9c-received
-press "Open folder"
-sees "icon.png"
+sees "Open a share link"
+check "QuickSharDs stays hidden" sh -c '! "$1" "$2" list | grep -qiE "QuickSharDs|Receive files"' sh "$ui" "$(window_pid)"
+shot 0-9a-sharing
 # everything chosen during setup can be changed in Settings
 press "Account menu"; press Settings
 press "Use this Mac instead"

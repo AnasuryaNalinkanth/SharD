@@ -1,5 +1,7 @@
 # QuickSharDs: files other people send to you
 
+**Built, but switched off for now** (`QUICKSHARDS` in `frontend/src/menus.ts`).
+
 The reverse of a share link. You make a link; whoever has it opens a web page
 and sends files, which land in a folder of your SharD. Senders need a browser
 from about 2025 or later (Chrome 133, Firefox 130, Safari 17), nothing else.

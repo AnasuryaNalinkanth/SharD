@@ -179,16 +179,20 @@ try {
   })
   check('the stored photo has no metadata', photo.includes('SECRETartist') && stored.text.length > 100 && !stored.text.includes('SECRETartist'))
   check('its date is kept for Photos', stored.taken?.startsWith('2023-05-0'))
-  // QuickSharDs: a link made in the app, files sent from Edge
+  // QuickSharDs is switched off for now: no screen shows it
   await button('Sharing').click()
-  await button('Receive files').click()
-  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Goa trip photos')
-  await page.getByLabel('Ask for a password').check()
-  await page.getByLabel('Link password').fill('sunny beach')
-  await shot('receive-files')
-  await button('Create link').click()
-  const link = await page.getByRole('textbox', { name: 'QuickSharDs link' }).inputValue()
-  await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click()
+  await page.getByRole('heading', { name: 'Open a share link' }).waitFor()
+  check('QuickSharDs stays hidden', !/QuickSharDs|Receive files/i.test(await page.locator('body').innerText()))
+  await shot('sharing')
+  // its link, made without the screens, brings in files from someone else
+  const receive = (method, path = '', body = undefined) =>
+    page.evaluate(async ([method, path, body]) => {
+      const headers = { 'X-SharD-Token': sessionStorage.getItem('shard-token'), 'Content-Type': 'application/json' }
+      const r = await fetch(`/api/receive${path}`, { method, headers, body: body && JSON.stringify(body) })
+      if (!r.ok) throw new Error(`${path} ${r.status} ${await r.text()}`)
+      return method === 'DELETE' ? null : r.json()
+    }, [method, path, body])
+  const { id: linkId, link } = await receive('POST', '', { title: 'Goa trip photos', days: 7, password: 'sunny beach', max_bytes: 0 })
   // Microsoft's harmless sample that every antivirus must flag, in two halves so none reacts to this file
   const sample = join(tmpdir(), 'holiday photos.bat')
   writeFileSync(sample, ['AMSI Test Sample: 7e72c3ce-861b-4339-', '8740-0ac1484c1386'].join(''))
@@ -197,11 +201,14 @@ try {
     shot: `${shots}/${String(++n).padStart(2, '0')}-send-page.jpg`,
   })
   check(`the page says who gets the files (${title})`, title === 'Send files to Nelly')
-  await button('Check now').click()
-  await page.getByText('3 files,').waitFor()
-  await page.getByText('What came in').click()
-  await shot('received')
-  await button('Open folder').click()
+  const got = await receive('POST', '/check')
+  check('3 files came in', got.links[0].count === 3)
+  await page.reload() // the screens don't watch for these files while it is off
+  await button('Drive').click()
+  await page.getByText('Goa trip photos').first().click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Share link' }).waitFor()
+  check('nor does the folder menu', (await page.getByRole('menuitem', { name: /Receive/ }).count()) === 0)
+  await page.getByRole('menuitem', { name: 'Open' }).click()
   await page.getByText('icon.png').first().waitFor()
   await page.getByText('Shard by: Priya').first().waitFor()
   await shot('shard-by')
@@ -229,10 +236,7 @@ try {
   await page.getByText('Saved to').first().waitFor()
   check('the person can keep it', existsSync(saved))
   check('it is marked as coming from the internet', readFileSync(`${saved}:Zone.Identifier`, 'utf8').includes('ZoneId=3'))
-  await button('Sharing').click()
-  await button('Turn off Goa trip photos').click()
-  await page.getByRole('dialog').getByRole('button', { name: 'Turn off' }).click()
-  await page.getByText('is turned off').waitFor()
+  await receive('DELETE', `/${linkId}`)
   check('files sent through a link arrive', true)
 
   // everything chosen during setup can be changed in Settings
