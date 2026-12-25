@@ -1,5 +1,6 @@
-import { Download, Eye, FileArchive, History, Link2, FolderInput, FolderOpen, PencilLine, RotateCcw, ShieldCheck, Star, StarOff, Trash2, X } from 'lucide-react'
+import { CircleCheck, Download, Eye, FileArchive, History, Link2, FolderInput, FolderOpen, PencilLine, RotateCcw, ShieldCheck, Star, StarOff, Trash2, X } from 'lucide-react'
 import type { FileInfo, FolderInfo } from './api'
+import { isAndroid } from './platform'
 
 export type MenuAction =
   | 'open'
@@ -13,6 +14,7 @@ export type MenuAction =
   | 'delete'
   | 'star'
   | 'versions'
+  | 'select'
 
 export interface MenuItem {
   action: MenuAction
@@ -21,9 +23,13 @@ export interface MenuItem {
   danger?: boolean
 }
 
+/** With a mouse, the check mark on each item (or Ctrl-click) starts a selection. */
+const SELECT: MenuItem[] = isAndroid ? [{ action: 'select', label: 'Select', Icon: CircleCheck }] : []
+
 export function fileMenu(f: FileInfo): MenuItem[] {
   return [
     { action: 'open', label: 'Open', Icon: Eye },
+    ...SELECT,
     { action: 'save', label: 'Download', Icon: Download },
     { action: 'share', label: 'Share link', Icon: Link2 },
     f.starred
@@ -39,6 +45,7 @@ export function fileMenu(f: FileInfo): MenuItem[] {
 
 export const FOLDER_MENU: MenuItem[] = [
   { action: 'open', label: 'Open', Icon: FolderOpen },
+  ...SELECT,
   { action: 'save', label: 'Download as .zip', Icon: FileArchive },
   { action: 'share', label: 'Share link', Icon: Link2 },
   { action: 'rename', label: 'Rename', Icon: PencilLine },
@@ -47,6 +54,7 @@ export const FOLDER_MENU: MenuItem[] = [
 ]
 
 export const TRASH_MENU: MenuItem[] = [
+  ...SELECT,
   { action: 'restore', label: 'Restore', Icon: RotateCcw },
   { action: 'delete', label: 'Delete forever', Icon: X, danger: true },
 ]

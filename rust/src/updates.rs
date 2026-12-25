@@ -33,6 +33,9 @@ pub const ASSET_NAME: &str = "SharD.exe";
 pub const SETUP_ASSET: &str = "SharD-Setup.exe";
 /// The Mac app, zipped (the disk image next to it is for people, this is for updates).
 pub const MAC_ASSET: &str = "SharD-macOS.zip";
+/// The Android app. SharD can't replace it by itself: the browser downloads it
+/// and Android asks the person to install it.
+pub const ANDROID_ASSET: &str = "SharD-Android.apk";
 /// Where a verified setup waits to run, next to SharD.exe (removed on the next start).
 pub const SETUP_FILE: &str = "SharD-update-setup.exe";
 /// What setup is started with to update an installed copy.
@@ -132,6 +135,8 @@ pub struct Updater {
     pub installed: bool,
     /// updates come as a zipped SharD.app
     pub mac: bool,
+    /// updates are an .apk the person installs
+    pub android: bool,
     pub api_latest: String,
     http: reqwest::Client,
     cached: Mutex<Option<(Instant, Value, Value)>>,
@@ -149,6 +154,7 @@ impl Updater {
             installed: exe.as_deref().is_some_and(is_installed),
             exe,
             mac: cfg!(target_os = "macos"),
+            android: cfg!(target_os = "android"),
             api_latest: format!("https://api.github.com/repos/{REPO}/releases/latest"),
             http: reqwest::Client::builder()
                 .user_agent(format!("SharD-updater/{current}"))
@@ -188,16 +194,21 @@ impl Updater {
             release.get("assets").and_then(|a| a.as_array()).and_then(|a| a.iter().find(|x| x.get("name").and_then(|n| n.as_str()) == Some(name)).cloned())
         };
         // installed: always the setup; portable: the bare exe, else the setup
-        let asset = if self.mac { named(MAC_ASSET) } else if self.installed { named(SETUP_ASSET) } else { named(ASSET_NAME).or_else(|| named(SETUP_ASSET)) }.unwrap_or(json!({}));
+        let asset = if self.android {
+            named(ANDROID_ASSET)
+        } else if self.mac { named(MAC_ASSET) } else if self.installed { named(SETUP_ASSET) } else { named(ASSET_NAME).or_else(|| named(SETUP_ASSET)) }.unwrap_or(json!({}));
         let latest = release.get("tag_name").and_then(|t| t.as_str()).unwrap_or("").trim_start_matches('v').to_string();
         let notes: String = release.get("body").and_then(|b| b.as_str()).unwrap_or("").chars().take(4000).collect();
         let avail = matches!((parse_version(&latest), parse_version(&self.current)), (Some(l), Some(m)) if l > m);
         let has_asset = asset.as_object().is_some_and(|o| !o.is_empty());
-        // a release made for Windows only is no news on a Mac
-        let avail = avail && (has_asset || !self.mac);
+        // a release made for Windows only is no news on a Mac or a phone
+        let avail = avail && (has_asset || !(self.mac || self.android));
+        let page = release.get("html_url").and_then(|u| u.as_str()).unwrap_or(RELEASES_PAGE);
+        // on a phone the button downloads the .apk itself
+        let url = if self.android { asset["browser_download_url"].as_str().unwrap_or(page) } else { page };
         let info = json!({
             "current": self.current, "latest": latest, "notes": notes,
-            "url": release.get("html_url").and_then(|u| u.as_str()).unwrap_or(RELEASES_PAGE),
+            "url": url,
             "published_at": release.get("published_at"), "update_available": avail,
             "can_install": avail && has_asset && self.exe.is_some(),
         });

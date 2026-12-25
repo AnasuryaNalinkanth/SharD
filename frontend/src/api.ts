@@ -251,7 +251,7 @@ export interface CheckResult {
 interface DesktopBridge {
   save_file(id: string): Promise<{ ok: boolean; cancelled?: boolean; path?: string; job?: Job; error?: string }>
   save_zip(file_ids: string[], folder_ids: string[], name: string): Promise<{ ok: boolean; cancelled?: boolean; path?: string; job?: Job; error?: string }>
-  pick_folder(): Promise<string | null>
+  pick_folder?(): Promise<string | null>
   open_in_app(id: string): Promise<{ ok: boolean; path?: string; error?: string }>
   open_discord_link(url: string): Promise<boolean>
   /** null when SharD runs from source (there is no .exe to start) */
@@ -372,7 +372,7 @@ const token = (() => {
 
 const headers = { 'X-SharD-Token': token }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(path, { ...init, headers: { ...headers, ...init.headers } })
   if (!res.ok) {
     const body = await res.json().catch(() => ({}))
@@ -390,7 +390,7 @@ const send = <T,>(method: string, path: string, body?: unknown) =>
     headers: { 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
-const post = <T,>(path: string, body?: unknown) => send<T>('POST', path, body)
+export const post = <T,>(path: string, body?: unknown) => send<T>('POST', path, body)
 
 function query(p: SearchParams): string {
   const u = new URLSearchParams()
@@ -461,7 +461,7 @@ export const api = {
   setPeer: (body: { own?: boolean; links?: boolean }) => send<PeerStatus>('PUT', '/api/peer', body),
   syncNow: (id: string) => post<{ uploaded: number; trashed: number; folder: SyncedFolder }>(`/api/sync/${id}/run`),
   /** native folder picker in the app; null when cancelled or in a browser */
-  pickFolder: async (): Promise<string | null> => (window.pywebview?.api?.pick_folder ? window.pywebview.api.pick_folder() : null),
+  pickFolder: async (): Promise<string | null> => ((await window.pywebview?.api?.pick_folder?.()) ?? null),
   /** The SharD app can hand videos, music and pictures to the PC's own player. */
   canOpenInApp: () => !!window.pywebview?.api?.open_in_app,
   async openInApp(id: string): Promise<void> {

@@ -72,9 +72,9 @@ export function UpdateBanner({ info, onDismiss }: { info: UpdateInfo; onDismiss:
 export function BotBanner({ check, onDismiss }: { check: BotCheck; onDismiss: () => void }) {
   const server = check.server_name || 'your server'
   return (
-    <div role="alert" className="flex flex-wrap items-center gap-3 border-b border-line bg-surface-2 px-6 py-2.5 text-sm">
+    <div role="alert" className="flex flex-wrap items-center gap-3 border-b border-line bg-surface-2 px-6 py-2.5 text-sm max-sm:px-3">
       <Bot size={16} className="shrink-0 text-warning" aria-hidden />
-      <span className="min-w-0 flex-1 text-fg">
+      <span className="min-w-0 flex-1 text-fg max-sm:basis-[80%]">
         {check.in_server === false
           ? `Your SharD bot is no longer in ${server}. Add it again to keep using Discord storage.`
           : `Your SharD bot needs to be re-added to ${server} (missing: ${(check.missing ?? []).join(', ')}).`}{' '}

@@ -1,7 +1,7 @@
-# Builds SharD for Windows (SharD.exe, SharD-Setup.exe) and macOS
-# (SharD-macOS.dmg, SharD-macOS.zip) from this repository's source on GitHub's
+# Builds SharD for Windows (SharD.exe, SharD-Setup.exe), macOS
+# (SharD-macOS.dmg, SharD-macOS.zip) and Android (SharD-Android.apk) from this repository's source on GitHub's
 # own runners, a verifiable build. Runs on a version tag (v1.2.3) or by hand,
-# for both systems or one of them. It only uploads the files as a workflow
+# for every system or one of them. It only uploads the files as a workflow
 # artifact; publishing a release stays a manual step.
 name: Release build
 
@@ -13,15 +13,15 @@ on:
       system:
         description: Which system to build for
         type: choice
-        options: [both, windows, macos]
-        default: both
+        options: [all, windows, macos, android]
+        default: all
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: inputs.system != 'macos'
+    if: contains(fromJSON('["", "all", "windows"]'), inputs.system || '')
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -65,7 +65,7 @@ jobs:
           if-no-files-found: error
 
   macos:
-    if: inputs.system != 'windows'
+    if: contains(fromJSON('["", "all", "macos"]'), inputs.system || '')
     runs-on: macos-latest # Apple silicon
     timeout-minutes: 60
     steps:
@@ -155,4 +155,98 @@ jobs:
         if: always()
         with:
           name: screenshots-${{ matrix.os }}
+          path: try-screenshots
+
+  android:
+    if: contains(fromJSON('["", "all", "android"]'), inputs.system || '')
+    runs-on: ubuntu-latest # has the Android SDK and NDK
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            rust/target
+          key: android-${{ hashFiles('rust/Cargo.lock', 'android/**/*.gradle') }}
+
+      # without the secrets (a fork, or before the key exists) it is signed with a throwaway key
+      - name: Build SharD-Android.apk
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SHARD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/shard.keystore"
+            export SHARD_KEYSTORE="$RUNNER_TEMP/shard.keystore"
+          else
+            echo "::warning::No signing key: this .apk can't update an installed SharD, and can't be a release"
+          fi
+          ./build-android.sh
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs dist/SharD-Android.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SharD-Android-${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+          path: dist/SharD-Android.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-debug
+          path: dist/SharD-Android-debug.apk
+
+  # install the app on an emulated phone and use it
+  android-try:
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-debug
+          path: dist
+
+      - name: Start a phone
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          image="system-images;android-35;google_apis;x86_64"
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          (yes || true) | "$tools/sdkmanager" --install platform-tools emulator "$image" > /dev/null
+          echo no | "$tools/avdmanager" create avd -n phone -k "$image" -d pixel_6
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
+          timeout 300 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+
+      - name: Install it and use it
+        run: |
+          npm install --no-save --no-package-lock playwright-core@1.56.1
+          node installer/try/android.mjs dist/SharD-Android-debug.apk try-screenshots
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-android
           path: try-screenshots

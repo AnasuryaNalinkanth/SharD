@@ -1,3 +1,4 @@
+import { place } from '../platform'
 import { ArrowDown, ArrowUp, CircleAlert, CircleCheck, CircleSlash, LoaderCircle, RotateCw, X } from 'lucide-react'
 import { formatBytes, type Job } from '../api'
 
@@ -55,7 +56,7 @@ function jobLabel(j: Job): string {
       return `Connection problem, retrying in ${secs}s (try ${j.attempt + 1}) · ${j.error ?? ''}`
     }
     case 'done':
-      return j.kind === 'upload' ? 'Uploaded and checked' : `Saved to ${j.dest ?? 'disk'}${direct(j)}`
+      return j.kind === 'upload' ? 'Uploaded and checked' : `Saved to ${place(j.dest) ?? 'disk'}${direct(j)}`
     case 'failed':
       return j.error ?? 'Failed'
     case 'cancelled':

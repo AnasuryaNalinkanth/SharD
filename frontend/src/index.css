@@ -6,6 +6,9 @@
 @import '@fontsource/ibm-plex-mono/400.css';
 @import '@fontsource/ibm-plex-mono/500.css';
 
+/* touch:… applies where there is no mouse to hover with */
+@custom-variant touch (@media (hover: none));
+
 /*
  * SharD tokens. Six named colours, each with a light and a dark value:
  *   paper   the page and quiet surfaces (cool grey, never cream)
@@ -143,6 +146,35 @@ body {
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+/* Android: no grey flash or text selection when touching and holding, and the
+   window frames of some looks are left out, so the names they carry come back */
+.android {
+  -webkit-tap-highlight-color: transparent;
+}
+.android body {
+  -webkit-user-select: none;
+  user-select: none;
+  overscroll-behavior: none;
+}
+.android :is(input, textarea, .select-all, code) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+/* no room for the Discord look's server rail */
+.android .retro-discord .retro-client > div {
+  padding-left: 0;
+}
+.android .retro-discord .retro-client > div::before,
+.android .retro-discord .retro-client > div::after {
+  display: none;
+}
+.android .retro-window header > h1 {
+  display: block;
+}
+.android .retro-window aside > div:first-child {
+  display: flex;
 }
 
 /* a numbers-only column (sizes, speeds) lines up */

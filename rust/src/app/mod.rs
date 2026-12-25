@@ -2,6 +2,7 @@
 
 pub mod api;
 pub mod oauth;
+pub mod server;
 pub mod state;
 
 use std::path::Path;

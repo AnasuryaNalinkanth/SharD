@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import type { MenuAction, MenuItem } from '../menus'
+import { isAndroid } from '../platform'
 
 interface Props {
   x: number
@@ -32,7 +33,7 @@ export function ContextMenu({ x, y, items, onAction, onClose }: Props) {
   }, [onClose])
 
   const left = Math.min(x, window.innerWidth - 232)
-  const top = Math.min(y, window.innerHeight - (items.length * 34 + 12))
+  const top = Math.min(y, window.innerHeight - (items.length * (isAndroid ? 44 : 34) + 12))
 
   return (
     <div
@@ -56,7 +57,7 @@ export function ContextMenu({ x, y, items, onAction, onClose }: Props) {
             onClose()
             onAction(action)
           }}
-          className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm hover:bg-surface-2 focus-visible:bg-surface-2 focus-visible:outline-none ${danger ? 'text-danger' : ''}`}
+          className={`flex w-full items-center gap-2.5 rounded-md px-2.5 ${isAndroid ? 'py-[11px]' : 'py-1.5'} text-sm hover:bg-surface-2 focus-visible:bg-surface-2 focus-visible:outline-none ${danger ? 'text-danger' : ''}`}
         >
           <Icon size={16} strokeWidth={1.8} aria-hidden />
           {label}

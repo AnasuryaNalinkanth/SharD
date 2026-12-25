@@ -1,6 +1,7 @@
 import { Check, ChevronDown, ChevronRight, Copy, Eye, Fingerprint, HardDriveDownload, KeyRound, Link2, LoaderCircle, Lock, Trash2, UserRound, X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { formatBytes, sharing, type Contact, type FileKind, type Job, type ReceivedLink, type Share, type ShareOptions } from '../api'
+import { MENU_CLICK } from '../platform'
 import { FileIcon } from './FileIcon'
 import { Modal } from './Dialogs'
 import { ask } from './Ask'
@@ -444,7 +445,7 @@ export function SharingView({ notify, onSaved }: { notify: (text: string, error?
         {shares === null ? (
           <p role="status" className="text-sm text-fg-2">Loading…</p>
         ) : shares.length === 0 ? (
-          <p className="text-sm text-fg-2">No active links. Right-click a file and choose Share link.</p>
+          <p className="text-sm text-fg-2">No active links. {MENU_CLICK} a file and choose Share link.</p>
         ) : (
           <ul className="divide-y divide-line rounded-xl border border-line">
             {shares.map((s) => (

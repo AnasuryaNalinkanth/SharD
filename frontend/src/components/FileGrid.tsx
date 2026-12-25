@@ -1,12 +1,15 @@
 import { Check, Play, Star } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from 'react'
 import { api, formatBytes, type FileInfo, type FolderInfo } from '../api'
+import { isAndroid } from '../platform'
 import { DRAG_TYPE, fileKey, folderKey, useDropTarget } from '../selection'
 import { FileIcon, FolderIcon } from './FileIcon'
 
 /** Lists longer than this draw only the rows near the screen. */
 const WINDOW_AT = 150
 const OVERSCAN = 3
+/** narrowest tile, as in the grid classes below: a phone fits three photos or two files across */
+const TILE = isAndroid ? { photo: 104, file: 140 } : { photo: 150, file: 168 }
 
 function scrollParent(el: HTMLElement | null): HTMLElement | null {
   for (let p = el?.parentElement; p; p = p.parentElement) {
@@ -125,7 +128,7 @@ function Tick({ on, visible, onClick, label }: { on: boolean; visible: boolean; 
       }}
       className={`flex size-5 shrink-0 items-center justify-center rounded-full border transition-opacity ${
         on ? 'border-accent bg-accent text-on-accent' : 'border-fg-2 bg-surface/80 text-transparent'
-      } ${visible || on ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'}`}
+      } ${visible || on ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 touch:pointer-events-none touch:opacity-0'}`}
     >
       <Check size={13} strokeWidth={3} aria-hidden />
     </span>
@@ -197,7 +200,7 @@ export function FileGrid({
   onDropInto,
   dragFor,
 }: Props) {
-  const gridRows = useRows(files.length, mosaic ? 150 : 168, mosaic ? 3 : 12, mosaic ? 0 : 38)
+  const gridRows = useRows(files.length, mosaic ? TILE.photo : TILE.file, mosaic ? 3 : 12, mosaic ? 0 : 38)
   const listRows = useRows(files.length, 0, 0, 0, 53)
   const ordered = [...folders.map(folderKey), ...files.map(fileKey)]
   const selecting = selected.size > 0
@@ -207,7 +210,8 @@ export function FileGrid({
     else open()
   }
   const tick = (key: string) => (e: MouseEvent) => onSelect?.(key, e, ordered)
-  const drag = (key: string) => (dragFor ? dragFor(key) : undefined)
+  // touching and holding opens the menu instead
+  const drag = (key: string) => (dragFor && !isAndroid ? dragFor(key) : undefined)
 
   const folderList = folders.length > 0 && (
     <div role="list" aria-label="Folders" className="mb-6 grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-2">
@@ -290,7 +294,7 @@ export function FileGrid({
 
   if (mosaic) {
     return (
-      <Windowed rows={gridRows} className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-[3px]">
+      <Windowed rows={gridRows} className={`grid ${isAndroid ? 'grid-cols-[repeat(auto-fill,minmax(104px,1fr))]' : 'grid-cols-[repeat(auto-fill,minmax(150px,1fr))]'} gap-[3px]`}>
         {files.slice(gridRows.first, gridRows.last).map((f) => {
           const isSel = selected.has(fileKey(f))
           return (
@@ -341,7 +345,7 @@ export function FileGrid({
   return (
     <>
       {folderList}
-      <Windowed rows={gridRows} className="grid grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-3">
+      <Windowed rows={gridRows} className={`grid ${isAndroid ? 'grid-cols-[repeat(auto-fill,minmax(140px,1fr))]' : 'grid-cols-[repeat(auto-fill,minmax(168px,1fr))]'} gap-3`}>
         {files.slice(gridRows.first, gridRows.last).map((f) => {
           const isSel = selected.has(fileKey(f))
           return (

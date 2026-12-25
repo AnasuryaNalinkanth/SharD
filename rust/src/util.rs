@@ -12,7 +12,13 @@ use sha2::{Digest, Sha256};
 use crate::error::Result;
 
 /// What messages call this computer.
-pub const PC: &str = if cfg!(target_os = "macos") { "Mac" } else { "PC" };
+pub const PC: &str = if cfg!(target_os = "macos") {
+    "Mac"
+} else if cfg!(target_os = "android") {
+    "phone"
+} else {
+    "PC"
+};
 
 pub fn random_bytes<const N: usize>() -> [u8; N] {
     let mut b = [0u8; N];
