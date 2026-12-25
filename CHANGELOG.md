@@ -19,6 +19,20 @@ What changed in each SharD release. The full story, with test results, is in
 - The local server answers only to 127.0.0.1 and localhost (DNS rebinding).
 - A malformed file type in a share link no longer breaks its preview.
 
+### Files from other people
+- **A warning before you download something that can run.** Programs, apps
+  (.exe, .apk, .dmg), scripts, shortcuts and Office files with macros that came
+  through a link are named before they are saved. You decide.
+- **Windows: your own antivirus checks them** (Defender or whichever you have).
+  If it finds something, the download waits in Transfers for you to delete it or
+  keep it anyway.
+- **They are marked as coming from the internet**, so Windows and macOS show
+  their own warnings when you open them.
+- Your own files are never scanned, and nothing runs in the background. Files
+  you added from links before this version aren't known to be someone else's.
+- Invisible characters that make "photo.exe" look like a picture are removed
+  from file names.
+
 ### QuickSharDs: let people send files to you
 - **Make a link, get files.** Sharing > Receive files, or right-click a folder >
   Receive files here. Whoever has the link opens it in any browser and drops

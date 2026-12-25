@@ -332,6 +332,11 @@ page inside the app.
 The app window only ever shows SharD: web links open in the browser. Requests
 that don't name 127.0.0.1 or localhost are refused.
 
+Files that came from other people (share links, QuickSharDs) are treated with
+care when you download them: SharD warns about ones that can run code, has
+Windows' installed antivirus check them, and marks them as coming from the
+internet. It never blocks a download; you decide. Your own files are not scanned.
+
 Known limits: the encryption key and the bot token are stored unencrypted in
 SharD's data folder, so anything running as you can read them. Whoever has a
 share link can also delete it or post to its channel, because Discord webhooks

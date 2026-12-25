@@ -61,6 +61,7 @@ import { ImportView } from './components/Import'
 import { player } from './player'
 import type { Track } from './api'
 import { ask } from './components/Ask'
+import { downloadWarning } from './risk'
 import { PC } from './platform'
 
 type View = 'drive' | 'recent' | 'starred' | 'photos' | 'videos' | 'music' | 'import' | 'sharing' | 'sync' | 'trash' | 'transfers' | 'security' | 'settings'
@@ -285,6 +286,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
           )
         }
         if (j.state === 'done' && j.kind !== 'upload') notify(`Saved a verified copy to ${j.dest}`)
+        if (j.state === 'held') notify(`${j.name}: ${j.error ?? ''} Choose under Transfers whether to keep it.`, true)
         if (j.state === 'failed') notify(`${j.name}: ${j.error ?? 'transfer failed'}`, true)
       }
       jobStates.current.set(j.id, j.state)
@@ -412,6 +414,8 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
 
   const save = useCallback(
     async (f: FileInfo) => {
+      const warning = downloadWarning([f])
+      if (warning && !(await ask(warning, 'Download anyway', true))) return
       try {
         const job = await api.save(f)
         if (job) {
@@ -472,6 +476,14 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
 
   const saveZip = useCallback(
     async (fileIds: string[], folderIds: string[], name: string) => {
+      const inside = new Set(folderIds)
+      for (let n = -1; n !== inside.size; ) {
+        n = inside.size
+        for (const f of folders) if (inside.has(f.parent)) inside.add(f.id)
+      }
+      const all = [...(files ?? []), ...trashFiles].filter((f) => fileIds.includes(f.id) || inside.has(f.folder_id))
+      const warning = downloadWarning(all)
+      if (warning && !(await ask(warning, 'Download anyway', true))) return
       try {
         const job = await api.saveZip(fileIds, folderIds, name)
         if (job) {
@@ -482,7 +494,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
         notify((e as Error).message, true)
       }
     },
-    [notify, trackJob],
+    [notify, trackJob, files, folders, trashFiles],
   )
 
   /** Change files on screen at once (star, rename, move), then ask SharD; put them back if it says no. */
@@ -826,7 +838,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
   }, [canSelect, visibleKeys, sel, view, viewing, dialog, menu, bulk, clearSelection])
   const activeTransfers =
     transfers.filter((t) => t.state === 'queued' || t.state === 'receiving').length +
-    jobs.filter((j) => ['queued', 'running', 'retrying'].includes(j.state)).length
+    jobs.filter((j) => ['queued', 'running', 'retrying', 'held'].includes(j.state)).length
 
   const nav: { id: View; label: string; Icon: typeof HardDrive; badge?: number }[] = [
     { id: 'drive', label: 'Drive', Icon: HardDrive },

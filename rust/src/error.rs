@@ -39,6 +39,8 @@ pub enum Error {
     /// A share link needs a password ("password") or is for someone else ("person").
     LinkLocked { needs: &'static str, message: String },
     Update(String),
+    /// The antivirus calls a finished download malware: the person decides.
+    Flagged(String),
     Cancelled,
     Stopping,
     Io(std::io::Error),
@@ -82,7 +84,7 @@ impl fmt::Display for Error {
             Transient(m) | Storage(m) | ObjectNotFound(m) | TooLarge(m) | Auth(m) | LinkGone(m) | Manifest(m)
             | MissingKey(m) | ChunkMissing(m) | ChunkCorrupt(m) | Integrity(m) | UnknownFile(m) | UnknownFolder(m)
             | Folder(m) | UnknownAlbum(m) | NotFound(m) | Invalid(m) | User(m) | DiskSpace(m) | OAuth(m)
-            | Update(m) => f.write_str(m),
+            | Update(m) | Flagged(m) => f.write_str(m),
             LinkLocked { message, .. } => f.write_str(message),
             NotSignedIn => f.write_str("Sign in with Discord first"),
             Cancelled => f.write_str("Cancelled"),

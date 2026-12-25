@@ -1770,3 +1770,28 @@ read). Without that, senders would have needed SharD.
 - The Windows and Mac try-outs make a link in the packaged app and send files
   from the real page, in Edge and in WebKit (Safari's engine).
 - Not tested: real Discord.
+
+## Files from other people (2026-12-25)
+
+### Decisions (surya)
+SharD warns, the person decides: nothing is blocked. It must not cost speed or
+idle memory.
+
+### Built
+- `files.from_others` (schema 4, `Manifest.from_others`, in the backup too): set
+  when a file arrives through a share link or QuickSharDs.
+- `frontend/src/risk.ts`: `riskOf(name)` gives the kind of a file that can run
+  something, and `downloadWarning(files)` the question asked before a download.
+  Shared by every app that uses this interface.
+- `rust/src/guard.rs`: `scan` asks the installed antivirus through AMSI, `mark`
+  writes Zone.Identifier (Windows) or com.apple.quarantine (Mac). amsi.dll is
+  loaded for one scan and freed again. Only downloads of `from_others` files get
+  here, so the person's own files cost nothing.
+- A flagged download becomes `held` in Transfers: Delete or Keep anyway.
+
+### Limits
+- Files over 256 MB are marked but not scanned.
+- macOS has no way for an app to ask for a scan; XProtect checks marked apps
+  when they first open.
+- No antivirus sees inside a .zip with a password.
+- If the antivirus deletes a file by itself, SharD can't overrule it.

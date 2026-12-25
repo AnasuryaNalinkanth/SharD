@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, Eye, Fingerprint, HardDriveDownload, KeyRound, Link2, LoaderCircle, Lock, Trash2, UserRound, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, Eye, Fingerprint, HardDriveDownload, KeyRound, Link2, LoaderCircle, Lock, Trash2, TriangleAlert, UserRound, X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { formatBytes, sharing, type Contact, type FileKind, type FolderInfo, type Job, type ReceivedLink, type Share, type ShareOptions } from '../api'
 import { FileIcon } from './FileIcon'
@@ -6,6 +6,7 @@ import { Modal } from './Dialogs'
 import { ask } from './Ask'
 import { btn, CopyButton, DAY, daysLeft, primary, when } from './LinkBits'
 import { QuickShards } from './QuickShards'
+import { RISK_NAME, riskOf } from '../risk'
 
 function kindOf(mime: string): FileKind {
   const major = mime.split('/')[0]
@@ -189,6 +190,17 @@ export function ShareDialog({
   )
 }
 
+/** Says so when a file from someone else can run code. */
+function RiskTag({ name }: { name: string }) {
+  const risk = riskOf(name)
+  if (!risk) return null
+  return (
+    <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-warning" title={`This is ${RISK_NAME[risk]}. Only open it if you know the sender and were expecting it.`}>
+      <TriangleAlert size={12} aria-hidden /> Can run code
+    </span>
+  )
+}
+
 function LinkPreview({ link, index, onClose }: { link: ReceivedLink; index: number; onClose: () => void }) {
   const [failed, setFailed] = useState(false)
   const item = link.files[index] ?? { name: link.name, size: link.size, mime: link.mime }
@@ -367,7 +379,8 @@ export function SharingView({
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 truncate text-sm font-medium">
                         {r.protection !== 'plain' && <Lock size={12} className="shrink-0 text-fg-2" aria-label="Protected link" />}
-                        {r.name}
+                        <span className="truncate">{r.name}</span>
+                        {!many && <RiskTag name={r.files[0]?.name ?? r.name} />}
                       </div>
                       <div className="text-xs text-fg-2">
                         {many && `${r.count} files · `}
@@ -404,6 +417,7 @@ export function SharingView({
                             {f.has_thumbnail ? <img src={sharing.thumbnailUrl(r.id, f.index)} alt="" loading="lazy" className="size-full object-cover" /> : <FileIcon kind={kindOf(f.mime)} size={14} />}
                           </span>
                           <span className="min-w-0 flex-1 truncate" title={f.path}>{f.path}</span>
+                          <RiskTag name={f.name} />
                           <span className="text-xs text-fg-2">{formatBytes(f.size)}</span>
                           <button className={btn} aria-label={`Preview ${f.name}`} onClick={() => setPreviewing({ link: r, index: f.index })}>
                             <Eye size={14} aria-hidden />

@@ -4,8 +4,9 @@
 //   node installer/try/windows.mjs dist/SharD.exe <folder for screenshots>
 // Needs playwright-core; it drives the app's own WebView2 window.
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdirSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { chromium } from 'playwright-core'
 import { sendFromPage } from './send-page.mjs'
 
@@ -168,17 +169,44 @@ try {
   await button('Create link').click()
   const link = await page.getByRole('textbox', { name: 'QuickSharDs link' }).inputValue()
   await button('Close').click()
+  // Microsoft's harmless sample that every antivirus must flag, in two halves so none reacts to this file
+  const sample = join(tmpdir(), 'holiday photos.bat')
+  writeFileSync(sample, ['AMSI Test Sample: 7e72c3ce-861b-4339-', '8740-0ac1484c1386'].join(''))
   const title = await sendFromPage({
-    browser: 'msedge', discord, link, password: 'sunny beach', from: 'Priya', files: ['installer/macos/icon.png', 'README.md'],
+    browser: 'msedge', discord, link, password: 'sunny beach', from: 'Priya', files: ['installer/macos/icon.png', 'README.md', sample],
     shot: `${shots}/${String(++n).padStart(2, '0')}-send-page.jpg`,
   })
   check(`the page says who gets the files (${title})`, title === 'Send files to Nelly')
   await button('Check now').click()
-  await page.getByText('2 files,').waitFor()
+  await page.getByText('3 files,').waitFor()
   await page.getByText('What came in').click()
   await shot('received')
   await button('Open folder').click()
   await page.getByText('icon.png').first().waitFor()
+  // a program from someone else: SharD warns, the person decides
+  await page.getByText('holiday photos.bat').first().click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Download' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Download anyway' }).waitFor()
+  check('a program from someone else is warned about', true)
+  await shot('risky-download')
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
+  // past the warning (the Save dialog is Windows' own, so this names the place itself)
+  const saved = join(tmpdir(), 'saved holiday photos.bat')
+  await page.evaluate(async (dest) => {
+    const headers = { 'X-SharD-Token': sessionStorage.getItem('shard-token'), 'Content-Type': 'application/json' }
+    const file = (await (await fetch('/api/files', { headers })).json()).find((f) => f.name === 'holiday photos.bat')
+    await fetch('/api/desktop/download', { method: 'POST', headers, body: JSON.stringify({ file_id: file.id, dest }) })
+  }, saved)
+  await page.reload()
+  await page.getByRole('button', { name: /^Transfers/ }).first().click()
+  await button('Keep holiday photos.bat anyway').waitFor()
+  check('the antivirus flags it and it is not in the folder yet', !existsSync(saved))
+  await shot('flagged')
+  await button('Keep holiday photos.bat anyway').click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Keep anyway' }).click()
+  await page.getByText('Saved to').first().waitFor()
+  check('the person can keep it', existsSync(saved))
+  check('it is marked as coming from the internet', readFileSync(`${saved}:Zone.Identifier`, 'utf8').includes('ZoneId=3'))
   await button('Sharing').click()
   await button('Turn off Goa trip photos').click()
   await page.getByRole('dialog').getByRole('button', { name: 'Turn off' }).click()

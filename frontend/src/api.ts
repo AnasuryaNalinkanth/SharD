@@ -23,6 +23,8 @@ export interface FileInfo {
   version_of: string
   /** photos: when it was taken (EXIF), if known */
   taken_at: string | null
+  /** it came through a share link or QuickSharDs */
+  from_others: boolean
 }
 
 /** A folder on this PC backed up into SharD automatically (one way). */
@@ -157,7 +159,8 @@ export interface Job {
   name: string
   size: number
   file_id: string
-  state: 'queued' | 'running' | 'retrying' | 'done' | 'failed' | 'cancelled'
+  /** held: the antivirus flagged this download and the person hasn't chosen yet */
+  state: 'queued' | 'running' | 'retrying' | 'held' | 'done' | 'failed' | 'cancelled'
   done_bytes: number
   done_chunks: number
   total_chunks: number
@@ -478,6 +481,7 @@ export const api = {
   },
   transfers: () => request<Job[]>('/api/transfers'),
   cancelTransfer: (id: string) => post<Job>(`/api/transfers/${id}/cancel`),
+  /** also keeps a held download */
   retryTransfer: (id: string) => post<Job>(`/api/transfers/${id}/retry`),
   clearTransfers: () => post<void>('/api/transfers/clear'),
   thumbnailUrl: (id: string) => `/api/files/${id}/thumbnail?t=${encodeURIComponent(token)}`,

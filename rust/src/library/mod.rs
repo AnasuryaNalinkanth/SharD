@@ -46,12 +46,16 @@ pub const OPEN_EXTERNALLY: [&str; 3] = ["video", "audio", "image"];
 const NEVER_OPEN: [&str; 13] = ["svg", "svgz", "m3u", "m3u8", "m4u", "mxu", "pls", "asx", "nsc", "ram", "wax", "wmx", "wvx"];
 
 /// Keep only a safe display name: no folders, control or reserved chars.
+/// Invisible characters that turn the text after them around: "photo\u{202e}gpj.exe"
+/// is shown as "photoexe.jpg".
+const REVERSING: [char; 9] = ['\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}', '\u{202e}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}'];
+
 pub fn clean_filename(name: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
     let name: String = name.nfc().collect();
     let name = name.replace('\\', "/");
     let name = name.rsplit('/').next().unwrap_or("");
-    let cleaned: String = name.chars().map(|c| if (c as u32) < 0x20 || c == '\x7f' || "<>:\"/\\|?*".contains(c) { '_' } else { c }).collect();
+    let cleaned: String = name.chars().map(|c| if (c as u32) < 0x20 || c == '\x7f' || "<>:\"/\\|?*".contains(c) || REVERSING.contains(&c) { '_' } else { c }).collect();
     let mut name = cleaned.trim_matches(|c| c == ' ' || c == '.').to_string();
     if name.chars().count() > MAX_NAME_LEN {
         let (stem, ext) = match name.rfind('.') {
@@ -117,6 +121,8 @@ pub struct FileInfo {
     pub versions: usize,
     pub version_of: String,
     pub taken_at: Option<String>,
+    /// came through a share link or QuickSharDs
+    pub from_others: bool,
     #[serde(skip)]
     pub created_ts: f64,
     #[serde(skip)]
@@ -511,6 +517,7 @@ impl Library {
             versions,
             version_of: m.version_of.clone(),
             taken_at: m.taken_at.filter(|t| *t != 0.0).map(util::iso_utc),
+            from_others: m.from_others,
             created_ts: s.mtime,
             trashed_ts: m.trashed_at,
         }
@@ -995,6 +1002,9 @@ impl Library {
         let dest = folder.join(format!("{} {}", &id[..8], info.name));
         if std::fs::metadata(&dest).ok().map(|m| m.len()) != Some(info.size) {
             self.restore_to(id, &dest, true).await?;
+        }
+        if info.from_others {
+            crate::guard::mark(&dest);
         }
         let _ = util::set_mtime(&dest, util::now());
         Ok(dest)
