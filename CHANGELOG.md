@@ -11,6 +11,14 @@ What changed in each SharD release. The full story, with test results, is in
   Default light you get Whitespace; Default dark and System default become
   Monochrome. Any other look you picked stays as it is. Change it in
   Settings > Appearance.
+- **The sidebar is in groups:** Files, Media, Share and sync, then Transfers and
+  Trash. It has 10 items instead of 13.
+- **Your name at the bottom opens a menu** with Settings, Security, themes, Check
+  for updates and Sign out.
+- **New replaces Upload** and holds Upload files, New folder and Import from
+  YouTube. Dropping files anywhere still uploads them.
+- Right-click menus are split into parts, and the menu bar in Classic, Luna and
+  Aero has a Go menu for the pages.
 
 ## 0.13.0 (2026-12-24)
 

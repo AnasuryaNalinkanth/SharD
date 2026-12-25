@@ -21,7 +21,7 @@ func visit(_ e: AXUIElement, _ depth: Int = 0) -> Bool {
   let role = text(e, kAXRoleAttribute)
   let names = [text(e, kAXTitleAttribute), text(e, kAXDescriptionAttribute)]
   switch what {
-  case "press" where (role == "AXButton" || role == "AXLink") && names.contains(wanted):
+  case "press" where ["AXButton", "AXLink", "AXMenuItem"].contains(role) && names.contains(wanted):
     return AXUIElementPerformAction(e, kAXPressAction as CFString) == .success
   case "pick" where role == "AXRadioButton" && names.contains(where: { $0.hasPrefix(wanted) }):
     return AXUIElementPerformAction(e, kAXPressAction as CFString) == .success

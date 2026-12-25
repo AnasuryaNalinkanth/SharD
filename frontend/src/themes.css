@@ -170,6 +170,44 @@
 .retro-window aside nav [aria-current='page']::before {
   display: none;
 }
+/* the names of the sidebar's groups; a thin line where there is no name or no room for it
+   ([class] outranks each look's rule for the items) */
+.retro-window[class] aside nav > .nav-head,
+.retro-window[class] aside nav > .nav-head:hover {
+  margin: 0;
+  padding: 12px 10px 4px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--text-2);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.1rem;
+  text-decoration: none;
+}
+.retro-window[class] aside nav > .nav-head:first-child {
+  padding-top: 2px;
+}
+.retro-window[class] aside nav > .nav-head[data-line] {
+  height: 1px;
+  margin: 8px 10px;
+  padding: 0;
+  background: var(--border);
+}
+@media (width < 48rem) {
+  .retro-window[class] aside nav > .nav-head {
+    height: 1px;
+    margin: 8px 10px;
+    padding: 0;
+    overflow: hidden;
+    background: var(--border);
+    color: transparent;
+  }
+  .retro-window[class] aside nav > .nav-head:first-child {
+    display: none;
+  }
+}
 :is(.retro-classic, .retro-luna) [class*='rounded']:not(.rounded-full) {
   border-radius: 0;
 }
@@ -1522,7 +1560,7 @@
   gap: 2px;
 }
 .retro-minimal aside nav > * {
-  padding: 9px 14px;
+  padding: 7px 14px;
   border-radius: 999px;
   color: #8d9099;
 }
@@ -1959,7 +1997,7 @@
   gap: 2px;
 }
 .retro-apple aside nav > * {
-  padding: 8px 12px;
+  padding: 5px 12px;
   border-radius: 14px;
 }
 .retro-apple aside nav > *:hover {

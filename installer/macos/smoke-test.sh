@@ -110,7 +110,7 @@ press "I saved it, open SharD"
 sees "New uploads go to Discord"
 shot 0-9-ready
 # everything chosen during setup can be changed in Settings
-press Settings
+press "Account menu"; press Settings
 press "Use this Mac instead"
 press "Use Discord again"
 press "Change bot or server"
@@ -203,10 +203,12 @@ press Music; shot 5-music
 press Videos; shot 6-videos
 click 364 250 5; shot 7-video-playing
 osascript -e 'tell application "System Events" to key code 53'; sleep 1
-press Settings; shot 8-settings
+press "Account menu"; shot 8-0-account-menu; press Settings; shot 8-settings
 pick Whitespace; shot 9-1-whitespace
 press Drive; shot 9-2-whitespace-drive
-press Settings
+press New; press "New folder"; shot 9-2-1-new-folder
+osascript -e 'tell application "System Events" to key code 53'; sleep 1
+press "Account menu"; press Settings
 pick Classic; shot 9-3-classic
 minimized() { [ "$(osascript -e 'tell application "System Events" to get value of attribute "AXMinimized" of window 1 of (first process whose unix id is '"$(window_pid)"')' 2> /dev/null)" = "$1" ]; }
 keys m

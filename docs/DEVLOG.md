@@ -1755,6 +1755,10 @@ found the bot setup in Settings, so their files stayed on one computer.
   Whitespace and everything else that no longer exists to Monochrome. System
   default was stored as "nothing saved", so it can't be told apart from a new
   install and becomes Monochrome too.
+- The sidebar is grouped (`nav` in `App.tsx`; `.nav-head` in `themes.css`).
+  Settings, Security, themes, updates and sign-out are in the account menu, and
+  Upload became New. `ContextMenu` draws these menus and the right-click ones; a
+  `'-'` among its items is a line.
 - Every look now draws its own window, so the code for a look with the system's
   frame is gone. Signing out still gives the system's frame back.
 
