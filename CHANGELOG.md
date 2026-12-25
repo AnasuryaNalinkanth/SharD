@@ -5,15 +5,6 @@ What changed in each SharD release. The full story, with test results, is in
 
 ## Unreleased
 
-- **Your bot token is no longer saved as plain text.** Windows locks it to your
-  Windows account, and on a Mac it is in your Keychain. A token you saved before
-  moves over by itself. If your computer can't open it later, SharD says so and
-  asks for it again.
-- **Cancelling a download always counts,** also while your antivirus is checking
-  the file or in the instant its warning appears. Before, the cancel could be lost.
-- **An upload started right after SharD opens stays in Transfers.** It could
-  disappear from the list, though the file was stored.
-
 ### SharD for Android
 - **The same SharD on your phone:** Drive, Photos, Videos, Music, sharing,
   trash and security, with the same encryption and the same bot. Android 8 and
@@ -44,6 +35,20 @@ What changed in each SharD release. The full story, with test results, is in
 - An app file (.apk, .ipa) from someone else gets a stronger warning before you
   download it, and SharD never opens or installs one itself.
 
+## 0.14.1 (2026-12-25)
+
+### Bot token, setup and transfers
+- **Your bot token is no longer saved as plain text.** Windows locks it to your
+  Windows account, and on a Mac it is in your Keychain. A token you saved before
+  moves over by itself. If your computer can't open it later, SharD says so and
+  asks for it again.
+- **Cancelling a download always counts,** also while your antivirus is checking
+  the file or in the instant its warning appears. Before, the cancel could be lost.
+- **An upload started right after SharD opens stays in Transfers.** It could
+  disappear from the list, though the file was stored.
+- **Open the Bot page** during setup always opens your own application, also
+  when you are quick.
+
 ### YouTube import on Macs
 - **FFmpeg on a Mac now comes from Jellyfin's builds, made for macOS 12 and
   later.** The ones SharD used before had moved on to newer versions of macOS
@@ -56,8 +61,6 @@ What changed in each SharD release. The full story, with test results, is in
 - A video with a long title was downloaded and then dropped without a word. Now
   it is stored.
 - yt-dlp's messages are in SharD's log, to find out why an import failed.
-- **Open the Bot page** during setup always opens your own application, also
-  when you are quick.
 
 ## 0.14.0 (2026-12-25)
 
