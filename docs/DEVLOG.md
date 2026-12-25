@@ -1881,7 +1881,7 @@ idle memory.
   signature of the program that made it, and SharD has no Developer ID, so the
   Keychain API would ask for the person's password after every update.
 - A token the computer won't give back (`token_lost`) is kept, and a bar asks
-  for it again. Going back to 0.13.0 or older also means entering it again.
+  for it again. Going back to 0.14.0 or older also means entering it again.
 - Limit: malware running as the person can ask Windows or the Keychain too.
 - The encryption key is still a plain file. Locking it the same way could cost
   someone their files after a Windows password reset, without the recovery key.

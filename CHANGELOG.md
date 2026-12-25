@@ -3,6 +3,17 @@
 What changed in each SharD release. The full story, with test results, is in
 [docs/DEVLOG.md](docs/DEVLOG.md); what's next is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
+## Unreleased
+
+- **Your bot token is no longer saved as plain text.** Windows locks it to your
+  Windows account, and on a Mac it is in your Keychain. A token you saved before
+  moves over by itself. If your computer can't open it later, SharD says so and
+  asks for it again.
+- **Cancelling a download always counts,** also while your antivirus is checking
+  the file or in the instant its warning appears. Before, the cancel could be lost.
+- **Open the Bot page** in setup always opens your own application's page. Pressed
+  right away, it could open Discord's general developer page.
+
 ## 0.14.0 (2026-12-25)
 
 ### A new look and simpler menus
@@ -34,12 +45,6 @@ What changed in each SharD release. The full story, with test results, is in
   load things from the internet.
 - The local server answers only to 127.0.0.1 and localhost (DNS rebinding).
 - A malformed file type in a share link no longer breaks its preview.
-- **Your bot token is no longer saved as plain text.** Windows locks it to your
-  Windows account, and on a Mac it is in your Keychain. A token you saved before
-  moves over by itself. If your computer can't open it later, SharD says so and
-  asks for it again.
-- **Cancelling a download always counts,** also while your antivirus is checking
-  the file or in the instant its warning appears. Before, the cancel could be lost.
 
 ### Photos and videos lose their metadata
 - **Location, camera, author, dates and editing details are removed from every
