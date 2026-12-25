@@ -147,7 +147,8 @@ try {
   await page.getByText('Your Drive is empty').waitFor()
 
   // a file chosen in Android's own picker
-  await button('Upload').click()
+  await button('New').click()
+  await page.getByRole('menuitem', { name: 'Upload files' }).click()
   await sleep(3000)
   await shot('file-picker')
   sh(`input tap ${(await find('picture.png')).join(' ')}`)
@@ -215,7 +216,9 @@ try {
   sh('cmd media_session dispatch pause')
   await until('the headset or lock screen can pause it', () => page.evaluate(() => navigator.mediaSession?.playbackState !== 'playing' && !!document.querySelector('button[aria-label=Play]')))
   start()
-  await go('Settings')
+  await button('Menu').click()
+  await button('Account menu').click()
+  await page.getByRole('menuitem', { name: 'Settings' }).click()
   await page.getByRole('heading', { name: 'Direct transfers' }).waitFor()
   await shot('settings')
   sh('input keyevent BACK')

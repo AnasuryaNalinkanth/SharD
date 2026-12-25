@@ -7,11 +7,14 @@
     <meta name="referrer" content="no-referrer" />
     <title>SharD</title>
     <script>
+      // the look chosen in SharD's Settings, before the first paint (same rule as savedTheme in Appearance.tsx)
+      var t = 'mono';
       try {
-        // the look chosen in SharD's Settings; otherwise follow the system
-        var t = localStorage.getItem('shard-theme');
-        if (/^(light|dark|classic|luna|aero|minimal|apple|mono|discord)$/.test(t)) document.documentElement.dataset.theme = t;
+        var saved = localStorage.getItem('shard-theme');
+        if (saved === 'light') t = 'whitespace';
+        else if (/^(mono|whitespace|classic|luna|aero|minimal|apple|discord)$/.test(saved)) t = saved;
       } catch (e) {}
+      document.documentElement.dataset.theme = t;
     </script>
   </head>
   <body>

@@ -1764,3 +1764,26 @@ libraries, only the platform's own classes.
   just opened in them.
 - **Left out:** folder sync (scoped storage) and YouTube import (Android refuses
   to run downloaded programs).
+
+## Monochrome by default, and Whitespace (2026-12-25, not released)
+
+### Built
+- Monochrome is the starting look. Whitespace is its light edition: the same
+  CSS (`.retro-mono`), whose greys are now `--m-*` tokens that each of the two
+  sets for itself.
+- Default light, Default dark and System default are removed. `savedTheme()`
+  (`Appearance.tsx`) and the script in `index.html` move a saved `light` to
+  Whitespace and everything else that no longer exists to Monochrome. System
+  default was stored as "nothing saved", so it can't be told apart from a new
+  install and becomes Monochrome too.
+- The sidebar is grouped (`nav` in `App.tsx`; `.nav-head` in `themes.css`).
+  Settings, Security, themes, updates and sign-out are in the account menu, and
+  Upload became New. `ContextMenu` draws these menus and the right-click ones; a
+  `'-'` among its items is a line.
+- Every look now draws its own window, so the code for a look with the system's
+  frame is gone. Signing out still gives the system's frame back.
+
+### Tests
+- `windows-try` checks the starting look and the move of old looks in the real
+  window. The Mac smoke test goes through the app by button name and switches
+  to Whitespace and Classic.

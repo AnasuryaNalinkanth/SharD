@@ -46,6 +46,10 @@ try {
   let popups = 0
   page.on('dialog', (d) => (popups++, d.dismiss()))
   page.on('pageerror', (e) => check(`no script errors (${e.message})`, false))
+  const account = async (name, role = 'menuitem') => {
+    await button('Account menu').click()
+    await page.getByRole(role, { name }).click()
+  }
   const shot = async (name) => {
     await sleep(300)
     await page.screenshot({ path: `${shots}/${String(++n).padStart(2, '0')}-${name}.jpg`, type: 'jpeg', quality: 80 })
@@ -119,7 +123,7 @@ try {
   await page.getByRole('dialog').getByRole('button').last().click()
   await page.getByText('notes.txt').first().waitFor({ state: 'detached' })
   // everything chosen during setup can be changed in Settings
-  await button('Settings').click()
+  await account('Settings')
   await button('Use this PC instead').click()
   await button('Use Discord again').click()
   await button('Use this PC instead').waitFor()
@@ -145,6 +149,32 @@ try {
   check('the application can be changed', true)
   await page.getByRole('heading', { name: 'New uploads are stored on' }).scrollIntoViewIfNeeded()
   await shot('settings')
+  // the look: Monochrome to start with, and the old light and dark looks move over
+  const look = () => page.evaluate(() => document.documentElement.dataset.theme)
+  check('starts in Monochrome', (await look()) === 'mono')
+  for (const [old, now] of [['light', 'whitespace'], ['dark', 'mono'], ['luna', 'luna']]) {
+    await page.evaluate((t) => localStorage.setItem('shard-theme', t), old)
+    await page.reload()
+    await button('Account menu').waitFor()
+    check(`"${old}" opens as ${now}`, (await look()) === now)
+    await shot(`look-${now}`)
+  }
+  await account('Whitespace', 'menuitemradio')
+  check('Whitespace can be picked', (await look()) === 'whitespace')
+  await account('Settings')
+  await page.getByRole('radio', { name: /^Classic/ }).click()
+  await page.getByRole('menuitem', { name: 'Go' }).click()
+  await page.getByRole('menuitemradio', { name: 'Photos' }).click()
+  await page.getByRole('tab', { name: 'Duplicates' }).waitFor()
+  check('the Go menu opens a page', true)
+  await shot('classic')
+  await account('Monochrome', 'menuitemradio')
+  await button('New').click()
+  await shot('new-menu')
+  await page.getByRole('menuitem', { name: 'New folder' }).click()
+  await page.getByRole('dialog', { name: 'New folder' }).waitFor()
+  check('New makes a folder', true)
+  await page.keyboard.press('Escape')
   check('no browser pop-ups', popups === 0)
   const menu = await page.evaluate(() => document.body.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
   check('no browser right-click menu', menu === false)

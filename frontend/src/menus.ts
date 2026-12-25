@@ -16,44 +16,53 @@ export type MenuAction =
   | 'versions'
   | 'select'
 
-export interface MenuItem {
-  action: MenuAction
+export interface MenuItem<A extends string = MenuAction> {
+  action: A
   label: string
   Icon: typeof Eye
   danger?: boolean
+  /** one of a set of choices: whether it is the one in use */
+  checked?: boolean
 }
+/** '-' is a thin line between the parts of a menu */
+export type MenuItems<A extends string = MenuAction> = (MenuItem<A> | '-')[]
 
 /** With a mouse, the check mark on each item (or Ctrl-click) starts a selection. */
 const SELECT: MenuItem[] = isAndroid ? [{ action: 'select', label: 'Select', Icon: CircleCheck }] : []
 
-export function fileMenu(f: FileInfo): MenuItem[] {
+export function fileMenu(f: FileInfo): MenuItems {
   return [
     { action: 'open', label: 'Open', Icon: Eye },
     ...SELECT,
     { action: 'save', label: 'Download', Icon: Download },
     { action: 'share', label: 'Share link', Icon: Link2 },
+    '-',
     f.starred
       ? { action: 'star', label: 'Remove star', Icon: StarOff }
       : { action: 'star', label: 'Add star', Icon: Star },
     { action: 'rename', label: 'Rename', Icon: PencilLine },
     { action: 'move', label: 'Move to…', Icon: FolderInput },
+    '-',
     { action: 'versions', label: f.versions ? `Version history (${f.versions})` : 'Version history', Icon: History },
     { action: 'check', label: 'Check integrity', Icon: ShieldCheck },
+    '-',
     { action: 'trash', label: 'Move to trash', Icon: Trash2, danger: true },
   ]
 }
 
-export const FOLDER_MENU: MenuItem[] = [
+export const FOLDER_MENU: MenuItems = [
   { action: 'open', label: 'Open', Icon: FolderOpen },
   ...SELECT,
   { action: 'save', label: 'Download as .zip', Icon: FileArchive },
   { action: 'share', label: 'Share link', Icon: Link2 },
+  '-',
   { action: 'rename', label: 'Rename', Icon: PencilLine },
   { action: 'move', label: 'Move to…', Icon: FolderInput },
+  '-',
   { action: 'trash', label: 'Move to trash', Icon: Trash2, danger: true },
 ]
 
-export const TRASH_MENU: MenuItem[] = [
+export const TRASH_MENU: MenuItems = [
   ...SELECT,
   { action: 'restore', label: 'Restore', Icon: RotateCcw },
   { action: 'delete', label: 'Delete forever', Icon: X, danger: true },

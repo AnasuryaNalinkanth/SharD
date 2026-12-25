@@ -110,7 +110,7 @@ press "I saved it, open SharD"
 sees "New uploads go to Discord"
 shot 0-9-ready
 # everything chosen during setup can be changed in Settings
-press Settings
+press "Account menu"; press Settings
 press "Use this Mac instead"
 press "Use Discord again"
 press "Change bot or server"
@@ -184,26 +184,32 @@ open /Applications/SharD.app
 check "it opens again" until_ok 10 has_window
 check "in front again" until_ok 10 is_front
 
-# click through the app (places on the page at the width of the runners' 1024 x 768
-# screen; the page starts below the title bar)
-bar=32
+# go through the app by name; only the video is clicked where it is on the page (at the
+# width of the runners' 1024 x 768 screen; SharD draws its own title bar)
 click() {
   osascript -e 'on run {dx, dy}
     tell application "System Events" to tell (first process whose frontmost is true)
       set {x, y} to position of window 1
       click at {x + dx, y + dy}
     end tell
-  end run' "$1" "$(($2 + bar))" > /dev/null 2>&1
+  end run' "$1" "$2" > /dev/null 2>&1
   sleep "${3:-2}"
 }
+pick() { check "pick $1" until_ok 6 does pick "$1"; sleep 1; }
 osascript -e 'tell application "System Events" to get {position, size} of window 1 of (first process whose frontmost is true)'
-click 127 194; shot 4-photos
-click 127 268; shot 5-music
-click 127 231; shot 6-videos
-click 340 230 5; shot 7-video-playing
+"$ui" "$(window_pid)" list > /dev/null; sleep 2
+press Photos; shot 4-photos
+press Music; shot 5-music
+press Videos; shot 6-videos
+click 364 250 5; shot 7-video-playing
 osascript -e 'tell application "System Events" to key code 53'; sleep 1
-click 127 527; shot 8-settings
-click 403 452; shot 9-classic-theme
+press "Account menu"; shot 8-0-account-menu; press Settings; shot 8-settings
+pick Whitespace; shot 9-1-whitespace
+press Drive; shot 9-2-whitespace-drive
+press New; press "New folder"; shot 9-2-1-new-folder
+osascript -e 'tell application "System Events" to key code 53'; sleep 1
+press "Account menu"; press Settings
+pick Classic; shot 9-3-classic
 minimized() { [ "$(osascript -e 'tell application "System Events" to get value of attribute "AXMinimized" of window 1 of (first process whose unix id is '"$(window_pid)"')' 2> /dev/null)" = "$1" ]; }
 keys m
 check "Cmd+M minimizes a frameless window" until_ok 5 minimized true

@@ -20,6 +20,10 @@ import {
   Link2,
   List,
   LogOut,
+  Moon,
+  Sun,
+  Plus,
+  ChevronsUpDown,
   RefreshCw,
   Search,
   Settings,
@@ -31,7 +35,7 @@ import {
   Music2,
   MonitorPlay,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, Fragment, type MouseEvent, type ReactNode } from 'react'
 import { api, formatBytes, sharing, updates, type BotCheck, type BulkAction, type Share, type UpdateInfo, type DiscordUser, type FileInfo, type FileKind, type FolderInfo, type Job, type RecentFile, type StorageSettings as StorageInfo, type Usage, type Album, type DuplicateGroup } from './api'
 import { ContextMenu } from './components/ContextMenu'
 import { MoveDialog, NameDialog } from './components/Dialogs'
@@ -46,15 +50,15 @@ import { DirectTransfers } from './components/DirectTransfers'
 import { ShareDialog, SharingView } from './components/Sharing'
 import { StorageSettings } from './components/StorageSettings'
 import { Onboarding, SetupBanner, type SetupState } from './components/Onboarding'
-import { AppearanceSettings, THEMES, isTheme, type Theme } from './components/Appearance'
-import { RetroFrame, ThemeContext, isFramed, isRetro, useNativeFrame, type Menu } from './components/RetroFrame'
+import { AppearanceSettings, savedTheme } from './components/Appearance'
+import { RetroFrame, ThemeContext, isRetro, useOwnFrame, type Menu } from './components/RetroFrame'
 import { RetroIcon, type RetroIconName } from './components/RetroIcons'
 import { TransferList, type LocalUpload } from './components/Transfers'
 import { BotBanner, UpdateBanner, checkBot } from './components/Updates'
 import { Viewer } from './components/Viewer'
 import { ActivityView } from './components/Activity'
 import { SecurityView } from './components/Security'
-import { FOLDER_MENU, TRASH_MENU, fileMenu, type MenuAction } from './menus'
+import { FOLDER_MENU, TRASH_MENU, fileMenu, type MenuAction, type MenuItems } from './menus'
 import { makeThumbnail, thumbSourceFor } from './previews'
 import { MUSIC_TABS, MusicView, NowPlayingBar, type MusicTab } from './components/Music'
 import { VideosView } from './components/Videos'
@@ -117,21 +121,12 @@ function sinceDays(days: string): string | undefined {
 const selectCls =
   'rounded-lg border border-line bg-surface px-2 py-1.5 text-sm text-fg outline-none focus:border-accent'
 
-/** Follows the system (light or dark) unless the person picks a look in Settings; the choice is remembered. */
+/** The look picked in Settings, remembered on this computer. */
 function useTheme() {
-  const [theme, setTheme] = useState<Theme>(() => {
-    const t = localStorage.getItem('shard-theme')
-    return isTheme(t) ? t : 'system'
-  })
+  const [theme, setTheme] = useState(savedTheme)
   useEffect(() => {
-    const root = document.documentElement
-    if (theme === 'system') {
-      delete root.dataset.theme
-      localStorage.removeItem('shard-theme')
-    } else {
-      root.dataset.theme = theme
-      localStorage.setItem('shard-theme', theme)
-    }
+    document.documentElement.dataset.theme = theme
+    localStorage.setItem('shard-theme', theme)
   }, [theme])
   return [theme, setTheme] as const
 }
@@ -151,11 +146,19 @@ function DropButton({
   )
 }
 
+type AccountAction = 'settings' | 'security' | 'mono' | 'whitespace' | 'themes' | 'update' | 'signout'
+type NewAction = 'upload' | 'folder' | 'import'
+const NEW_MENU: MenuItems<NewAction> = [
+  { action: 'upload', label: 'Upload files', Icon: Upload },
+  { action: 'folder', label: 'New folder', Icon: FolderPlus },
+  // Android doesn't let an app run yt-dlp
+  ...(isAndroid ? [] : (['-', { action: 'import', label: 'Import from YouTube', Icon: MonitorPlay }] as const)),
+]
+
 export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut: () => void }) {
   const [theme, setTheme] = useTheme()
   const retro = isRetro(theme) ? theme : null
-  const framed = isFramed(theme) ? theme : null
-  useNativeFrame(!!framed)
+  useOwnFrame()
   /** a period icon in the retro themes, the usual one otherwise */
   const ic = (name: RetroIconName, modern: ReactNode, size = 16) => (retro ? <RetroIcon name={name} size={size} /> : modern)
   const [view, setView] = useState<View>('drive')
@@ -211,6 +214,8 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
   const [musicPending, setMusicPending] = useState(0)
   const [musicTab, setMusicTab] = useState<MusicTab>('songs')
   const scrollRef = useRef<HTMLElement>(null)
+  const [popup, setPopup] = useState<{ kind: 'account' | 'new'; x: number; y: number } | null>(null)
+  const closePopup = useCallback(() => setPopup(null), [])
   const inputRef = useRef<HTMLInputElement>(null)
   const queue = useRef<{ file: File; key: string; ctrl: AbortController; folder: string }[]>([])
   const busy = useRef(false)
@@ -823,23 +828,39 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     transfers.filter((t) => t.state === 'queued' || t.state === 'receiving').length +
     jobs.filter((j) => ['queued', 'running', 'retrying'].includes(j.state)).length
 
-  const allNav: { id: View; label: string; Icon: typeof HardDrive; badge?: number }[] = [
-    { id: 'drive', label: 'Drive', Icon: HardDrive },
-    { id: 'recent', label: 'Recent', Icon: Clock },
-    { id: 'starred', label: 'Starred', Icon: Star },
-    { id: 'photos', label: 'Photos', Icon: Images },
-    { id: 'videos', label: 'Videos', Icon: Film },
-    { id: 'music', label: 'Music', Icon: Music2 },
-    { id: 'import', label: 'Import', Icon: MonitorPlay },
-    { id: 'sharing', label: 'Sharing', Icon: Link2 },
-    { id: 'sync', label: 'Folder sync', Icon: FolderSync },
-    { id: 'trash', label: 'Trash', Icon: Trash2 },
-    { id: 'transfers', label: 'Transfers', Icon: ArrowUpDown, badge: activeTransfers },
-    { id: 'security', label: 'Security', Icon: ShieldCheck },
-    { id: 'settings', label: 'Settings', Icon: Settings },
+  const allNav: { label?: string; items: { id: View; label: string; Icon: typeof HardDrive; badge?: number }[] }[] = [
+    {
+      label: 'Files',
+      items: [
+        { id: 'drive', label: 'Drive', Icon: HardDrive },
+        { id: 'recent', label: 'Recent', Icon: Clock },
+        { id: 'starred', label: 'Starred', Icon: Star },
+      ],
+    },
+    {
+      label: 'Media',
+      items: [
+        { id: 'photos', label: 'Photos', Icon: Images },
+        { id: 'videos', label: 'Videos', Icon: Film },
+        { id: 'music', label: 'Music', Icon: Music2 },
+      ],
+    },
+    {
+      label: 'Share and sync',
+      items: [
+        { id: 'sharing', label: 'Sharing', Icon: Link2 },
+        { id: 'sync', label: 'Folder sync', Icon: FolderSync },
+      ],
+    },
+    {
+      items: [
+        { id: 'transfers', label: 'Transfers', Icon: ArrowUpDown, badge: activeTransfers },
+        { id: 'trash', label: 'Trash', Icon: Trash2 },
+      ],
+    },
   ]
-  // Android doesn't let an app run yt-dlp or watch other folders
-  const nav = isAndroid ? allNav.filter((n) => n.id !== 'import' && n.id !== 'sync') : allNav
+  // Android doesn't let an app watch other folders
+  const nav = isAndroid ? allNav.map((g) => ({ ...g, items: g.items.filter((n) => n.id !== 'sync') })) : allNav
 
   useEffect(() => {
     setWorking(activeTransfers > 0)
@@ -866,6 +887,44 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
       window.__shardBack = undefined
     }
   }, [navOpen, selected, clearSelection, setup, view, openAlbum, query, kindFilter, dateFilter, folderId, byId])
+
+  const newFolder = () => {
+    if (view !== 'drive') setView('drive')
+    setDialog({ kind: 'new-folder' })
+  }
+  const accountMenu: MenuItems<AccountAction> = [
+    { action: 'settings', label: 'Settings', Icon: Settings },
+    { action: 'security', label: 'Security', Icon: ShieldCheck },
+    '-',
+    { action: 'mono', label: 'Monochrome', Icon: Moon, checked: theme === 'mono' },
+    { action: 'whitespace', label: 'Whitespace', Icon: Sun, checked: theme === 'whitespace' },
+    { action: 'themes', label: 'More themes…', Icon: Palette },
+    '-',
+    { action: 'update', label: 'Check for updates', Icon: RefreshCw },
+    '-',
+    { action: 'signout', label: 'Sign out', Icon: LogOut },
+  ]
+  const onAccount = (a: AccountAction) => {
+    if (a === 'mono' || a === 'whitespace') setTheme(a)
+    else if (a === 'update') void checkForUpdates()
+    else if (a === 'signout') void signOut()
+    else setView(a === 'security' ? 'security' : 'settings')
+  }
+  const onNew = (a: NewAction) => {
+    if (a === 'upload') inputRef.current?.click()
+    else if (a === 'folder') newFolder()
+    else setView('import')
+  }
+  /** for a button that opens a menu: a second click closes it */
+  const opens = (kind: 'account' | 'new') => ({
+    'aria-haspopup': 'menu' as const,
+    'aria-expanded': popup?.kind === kind,
+    onMouseDown: (e: MouseEvent) => popup?.kind === kind && e.stopPropagation(),
+    onClick: (e: MouseEvent<HTMLElement>) => {
+      const at = e.currentTarget.getBoundingClientRect()
+      setPopup(popup?.kind === kind ? null : { kind, x: kind === 'new' ? at.right - 224 : at.left, y: kind === 'new' ? at.bottom + 4 : at.top - 4 })
+    },
+  })
 
   const title = { drive: 'Drive', recent: 'Recent', starred: 'Starred', photos: 'Photos', videos: 'Videos', music: 'Music', import: 'Import from YouTube', sharing: 'Sharing', sync: 'Folder sync', trash: 'Trash', transfers: 'Transfers', security: 'Security', settings: 'Settings' }[view]
 
@@ -900,7 +959,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
       onClose={(value) => {
         setSetup(null)
         if (value) saveSetup(value)
-        if (value === 'done') notify(isAndroid ? 'SharD is ready. Press Upload to add files.' : 'SharD is ready. Drop files anywhere to upload them.')
+        if (value === 'done') notify(isAndroid ? 'SharD is ready. Press New to add files.' : 'SharD is ready. Drop files anywhere to upload them.')
       }}
     />
   ) : (
@@ -928,7 +987,10 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
           <span className="text-lg font-semibold tracking-[-0.02em] sm:max-md:hidden">SharD</span>
         </div>
         <nav aria-label="Main" className="space-y-0.5">
-          {nav.map(({ id, label, Icon, badge }) => (
+          {nav.map((group, g) => (
+            <Fragment key={g}>
+              {group.label ? <h2 className="nav-head">{group.label}</h2> : <div className="nav-head" data-line role="separator" />}
+              {group.items.map(({ id, label, Icon, badge }) => (
             <DropButton
               key={id}
               onDropKeys={id === 'drive' ? (keys) => moveItems(keys, '') : undefined}
@@ -949,6 +1011,8 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
                 <span className="num rounded-full bg-accent px-1.5 text-xs text-on-accent sm:max-md:hidden">{badge}</span>
               )}
             </DropButton>
+              ))}
+            </Fragment>
           ))}
         </nav>
         <div className="mt-auto space-y-3 px-2 pt-3 pb-1">
@@ -965,45 +1029,32 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
               )}
             </div>
           </div>
-          <div className="flex items-center gap-2 border-t border-line pt-3">
-            {user.avatar_url ? (
-              <img src={user.avatar_url} alt="" className="size-7 shrink-0 rounded-full" referrerPolicy="no-referrer" />
-            ) : (
-              <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-accent-soft text-xs font-medium text-accent">
-                {user.display_name.slice(0, 1).toUpperCase()}
-              </span>
-            )}
-            <div className="min-w-0 flex-1 sm:max-md:hidden">
-              <div className="truncate text-sm">{user.display_name}</div>
-              <div className="truncate text-xs text-fg-2">@{user.username}</div>
-            </div>
+          <div className="border-t border-line pt-2">
             <button
-              onClick={() => void signOut()}
-              aria-label="Sign out"
-              title="Sign out"
-              className="rounded-lg p-1.5 text-fg-2 hover:bg-surface-2 hover:text-fg"
+              {...opens('account')}
+              aria-label="Account menu"
+              title="Settings, themes and more"
+              aria-current={view === 'settings' || view === 'security' ? 'page' : undefined}
+              className={`flex w-full items-center gap-2 rounded-lg p-1.5 text-left hover:bg-surface-2 ${view === 'settings' || view === 'security' ? 'bg-surface-2' : ''}`}
             >
-              {ic('signout', <LogOut size={16} aria-hidden />)}
+              {user.avatar_url ? (
+                <img src={user.avatar_url} alt="" className="size-7 shrink-0 rounded-full" referrerPolicy="no-referrer" />
+              ) : (
+                <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-accent-soft text-xs font-medium text-accent">
+                  {user.display_name.slice(0, 1).toUpperCase()}
+                </span>
+              )}
+              <span className="min-w-0 flex-1 sm:max-md:hidden">
+                <span className="block truncate text-sm">{user.display_name}</span>
+                <span className="block truncate text-xs text-fg-2">@{user.username}</span>
+              </span>
+              {checkingUpdate ? (
+                <RefreshCw size={14} className="shrink-0 animate-spin text-fg-2" aria-hidden />
+              ) : (
+                <ChevronsUpDown size={14} className="shrink-0 text-fg-2 sm:max-md:hidden" aria-hidden />
+              )}
             </button>
           </div>
-          <button
-            onClick={() => setView('settings')}
-            aria-label={`Theme: ${THEMES.find((t) => t.id === theme)?.label}. Change in Settings`}
-            title="Change theme"
-            className="flex items-center gap-2 rounded-lg p-1.5 text-fg-2 hover:bg-surface-2 hover:text-fg"
-          >
-            {ic('theme', <Palette size={18} aria-hidden />, 18)}
-            <span className="text-left sm:max-md:hidden">{THEMES.find((t) => t.id === theme)?.label} theme</span>
-          </button>
-          <button
-            onClick={() => void checkForUpdates()}
-            disabled={checkingUpdate}
-            aria-label="Check for updates"
-            className="flex items-center gap-2 rounded-lg p-1.5 text-fg-2 hover:bg-surface-2 hover:text-fg disabled:opacity-60"
-          >
-            {ic('update', <RefreshCw size={18} className={checkingUpdate ? 'animate-spin' : ''} aria-hidden />, 18)}
-            <span className="sm:max-md:hidden">Check for updates</span>
-          </button>
         </div>
       </aside>
 
@@ -1141,14 +1192,6 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
               ))}
             </div>
           )}
-          {view === 'drive' && !searching && (
-            <button
-              onClick={() => setDialog({ kind: 'new-folder' })}
-              className="flex items-center gap-2 rounded-lg border border-line px-3 py-1.5 text-sm hover:bg-surface-2 max-sm:px-2"
-            >
-              {ic('newfolder', <FolderPlus size={16} aria-hidden />)} <span className="max-sm:sr-only">New folder</span>
-            </button>
-          )}
           {view === 'trash' && (
             <button
               onClick={emptyTrash}
@@ -1159,10 +1202,10 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
             </button>
           )}
           <button
-            onClick={() => inputRef.current?.click()}
+            {...opens('new')}
             className={`flex items-center gap-2 rounded-lg bg-accent px-3.5 py-1.5 text-sm font-medium text-on-accent hover:bg-accent-hover ${view === 'transfers' || view === 'settings' || view === 'sharing' || view === 'sync' || view === 'security' || view === 'music' || view === 'videos' || view === 'import' ? 'ml-auto' : ''} max-sm:px-2.5`}
           >
-            {ic('upload', <Upload size={16} aria-hidden />)} <span className="max-sm:sr-only">Upload</span>
+            <Plus size={16} aria-hidden /> New
           </button>
           <input
             ref={inputRef}
@@ -1412,7 +1455,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
               ) : view === 'starred' ? (
                 <p className="text-sm text-fg-2">{MENU_CLICK} a file and choose Add star to find it here quickly.</p>
               ) : view === 'recent' ? null : (
-                !searching && !q && <p className="text-sm text-fg-2">{isAndroid ? 'Press Upload to add files.' : 'Drag files here or use Upload.'}</p>
+                !searching && !q && <p className="text-sm text-fg-2">{isAndroid ? 'Press New to add files.' : 'Drag files here or use New.'}</p>
               )}
             </div>
           ) : view === 'photos' ? (
@@ -1471,6 +1514,13 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
           onClose={() => setMenu(null)}
           onAction={(a) => void onMenuAction(a, menu.target)}
         />
+      )}
+
+      {popup?.kind === 'account' && (
+        <ContextMenu x={popup.x} y={popup.y} up label="Account" items={accountMenu} onClose={closePopup} onAction={onAccount} />
+      )}
+      {popup?.kind === 'new' && (
+        <ContextMenu x={popup.x} y={popup.y} label="New" items={NEW_MENU} onClose={closePopup} onAction={onNew} />
       )}
 
       {dialog?.kind === 'new-folder' && (
@@ -1589,14 +1639,14 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     </div>
   )
 
-  if (!framed) return <ThemeContext.Provider value={theme}>{app}</ThemeContext.Provider>
   const go = (v: View) => () => setView(v)
   const menus: Menu[] = [
     {
       label: 'File',
       items: [
         { label: 'Upload files…', onSelect: () => inputRef.current?.click() },
-        { label: 'New folder…', onSelect: () => setDialog({ kind: 'new-folder' }), disabled: view !== 'drive' },
+        { label: 'New folder…', onSelect: newFolder },
+        { label: 'Import from YouTube…', onSelect: go('import') },
         '-',
         { label: 'Sign out', onSelect: () => void signOut() },
         { label: 'Close', onSelect: () => (window as unknown as { pywebview?: { api: { window_close?: () => void } } }).pywebview?.api.window_close?.() },
@@ -1605,19 +1655,21 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     {
       label: 'View',
       items: [
-        ...nav.slice(0, 8).map((n) => ({ label: n.label, onSelect: go(n.id), checked: view === n.id })),
-        '-',
         { label: 'Large icons', onSelect: () => setLayout('grid'), checked: layout === 'grid' },
         { label: 'Details', onSelect: () => setLayout('list'), checked: layout === 'list' },
       ],
     },
     {
+      label: 'Go',
+      items: nav.flatMap((group, g) => [
+        ...(g ? (['-'] as const) : []),
+        ...group.items.map((n) => ({ label: n.label, onSelect: go(n.id), checked: view === n.id })),
+      ]),
+    },
+    {
       label: 'Tools',
       items: [
-        { label: 'Folder sync', onSelect: go('sync') },
-        { label: 'Sharing', onSelect: go('sharing') },
         { label: 'Security', onSelect: go('security') },
-        '-',
         { label: 'Settings…', onSelect: go('settings') },
       ],
     },
@@ -1632,17 +1684,17 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
   return (
     <ThemeContext.Provider value={theme}>
       <RetroFrame
-        retro={framed}
+        look={theme}
         title={retro ? `SharD - ${searching ? 'Search' : title}` : 'SharD'}
         menus={setup ? [] : menus}
         status={setup ? ['Setting up SharD'] : status}
         center={
-          setup || (framed !== 'aero' && framed !== 'apple')
+          setup || (theme !== 'aero' && theme !== 'apple')
             ? undefined
             : { label: 'Upload files', icon: ic('upload', <Upload size={22} aria-hidden />, 22), onClick: () => inputRef.current?.click() }
         }
         side={setup ? undefined : [
-          { label: 'New folder', icon: ic('newfolder', <FolderPlus size={18} aria-hidden />, 18), onClick: () => (setView('drive'), setDialog({ kind: 'new-folder' })) },
+          { label: 'New folder', icon: ic('newfolder', <FolderPlus size={18} aria-hidden />, 18), onClick: newFolder },
           { label: 'Transfers', icon: ic('transfers', <ArrowUpDown size={18} aria-hidden />, 18), onClick: go('transfers') },
         ]}
       >
