@@ -26,7 +26,7 @@ use crate::crypto::Keyring;
 use crate::engine::streaming::{ChunkCache, RangeReader};
 use crate::engine::{FileEngine, RetryPolicy};
 use crate::error::{Error, Result};
-use crate::manifest::{FileFilter, Manifest, ManifestStore, Stored};
+use crate::manifest::{FileFilter, Manifest, ManifestStore, SharedBy, Stored};
 use crate::storage::discord::{DiscordStorage, Net};
 use crate::storage::local::LocalStorage;
 use crate::storage::DynStorage;
@@ -115,6 +115,7 @@ pub struct FileInfo {
     pub versions: usize,
     pub version_of: String,
     pub taken_at: Option<String>,
+    pub shared_by: Option<SharedBy>,
     #[serde(skip)]
     pub created_ts: f64,
     #[serde(skip)]
@@ -264,6 +265,8 @@ pub struct Library {
     pub peer: Arc<crate::peer::service::PeerService>,
     pub key_change: Arc<rekey::KeyChange>,
     pub owner_name: RwLock<String>,
+    /// the Discord username behind `owner_name`
+    pub owner_username: RwLock<String>,
     me: Weak<Library>,
 }
 
@@ -331,6 +334,7 @@ impl Library {
             peer: Arc::new(crate::peer::service::PeerService::new(me.clone(), &base, net.clone())),
             key_change: Arc::new(rekey::KeyChange::new(me.clone())),
             owner_name: RwLock::new(String::new()),
+            owner_username: RwLock::new(String::new()),
             engine: engine.clone(),
             me: me.clone(),
         });
@@ -509,6 +513,7 @@ impl Library {
             versions,
             version_of: m.version_of.clone(),
             taken_at: m.taken_at.filter(|t| *t != 0.0).map(util::iso_utc),
+            shared_by: m.shared_by.clone(),
             created_ts: s.mtime,
             trashed_ts: m.trashed_at,
         }

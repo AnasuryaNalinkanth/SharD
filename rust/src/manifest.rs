@@ -67,6 +67,54 @@ pub struct Manifest {
     /// means "not read yet"; older builds ignore the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media: Option<MediaTags>,
+    /// Who this file came from, when it wasn't added by the owner. Written by
+    /// the SharD that receives it. Older builds ignore the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_by: Option<SharedBy>,
+}
+
+/// The "Shard by" line of a file that someone else sent.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SharedBy {
+    /// empty = they gave no name
+    #[serde(default)]
+    pub name: String,
+    /// true: the Discord username the sharer's SharD is signed in with (share
+    /// links). false: only a name someone typed or chose; anyone can put
+    /// anything there, so it must be shown as unverified.
+    #[serde(default)]
+    pub account: bool,
+}
+
+impl SharedBy {
+    /// A share link: the sharer's username, or the display name that links
+    /// made before usernames were included carry.
+    pub fn link(username: &str, display_name: &str) -> SharedBy {
+        let ok = (2..=32).contains(&username.len()) && username.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'.');
+        if ok {
+            SharedBy { name: username.into(), account: true }
+        } else {
+            Self::typed(display_name)
+        }
+    }
+
+    /// A name somebody typed. A leading @ is dropped, because that is how
+    /// usernames are shown.
+    pub fn typed(name: &str) -> SharedBy {
+        let name = clean_name(name);
+        SharedBy { name: name.trim_start_matches(|c: char| c == '@' || c == '\u{ff20}' || c == '\u{fe6b}' || c.is_whitespace()).to_string(), account: false }
+    }
+}
+
+/// A person's name from outside, without characters that are invisible or
+/// change how the text around them reads.
+pub fn clean_name(name: &str) -> String {
+    let hidden = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
+    };
+    let shown: String = name.chars().filter(|c| !hidden(*c)).take(60).collect();
+    shown.trim().to_string()
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -136,6 +184,7 @@ impl Manifest {
             version_of: String::new(),
             taken_at: None,
             media: None,
+            shared_by: None,
         }
     }
 
@@ -762,6 +811,23 @@ pub fn strip_verbatim(p: PathBuf) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_by_never_passes_a_typed_name_off_as_an_account() {
+        let link = |u: &str, d: &str| SharedBy::link(u, d);
+        assert_eq!(link("nelly.b_1", "Nelly"), SharedBy { name: "nelly.b_1".into(), account: true });
+        for bad in ["", "a", "Nelly", "nel ly", "nelly\u{202e}", "nеlly", &"a".repeat(33)] {
+            assert_eq!(link(bad, "Nelly"), SharedBy { name: "Nelly".into(), account: false }, "{bad:?}");
+        }
+        assert_eq!(SharedBy::typed(" @ @surya\n\u{200b}\u{202e}"), SharedBy { name: "surya".into(), account: false });
+        assert_eq!(SharedBy::typed("\u{200b}@surya").name, "surya");
+        assert_eq!(SharedBy::typed("\u{200b} ").name, "");
+        // no field in the JSON of the owner's own files, as before
+        assert!(!sample().to_json().contains("shared_by"));
+        let mut m = sample();
+        m.shared_by = Some(SharedBy::typed("Zoë"));
+        assert_eq!(Manifest::from_json(&m.to_json()).unwrap(), m);
+    }
 
     fn sample() -> Manifest {
         let mut m = Manifest::new("a.txt".into(), 3, "0".repeat(64), 2, "local".into());

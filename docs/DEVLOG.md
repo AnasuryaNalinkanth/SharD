@@ -1757,6 +1757,10 @@ Design, link and message formats, and limits: [QUICKSHARDS.md](QUICKSHARDS.md).
   `.github/workflows/pages.yml` publishes it with GitHub Pages.
 - `components/QuickShards.tsx`: the section in Sharing and the new-link box.
 
+- "Shard by" on files from someone else: `Manifest.shared_by`, a new column in
+  `files` (also schema 3), `from_user` in share links, `SharedByLine.tsx`. Typed
+  names are always marked unverified.
+
 ### Checked first
 Discord answers webhook calls from any web page (tried from a page on another
 site: the POST got through and its answer, rate-limit headers included, could be

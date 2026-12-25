@@ -4,6 +4,7 @@ import { formatBytes, receive, type FolderInfo, type ReceiveLink, type ReceiveSt
 import { treeOrder } from '../menus'
 import { ask } from './Ask'
 import { Modal } from './Dialogs'
+import { SharedByLine } from './SharedByLine'
 import { btn, CopyButton, daysLeft, primary, when } from './LinkBits'
 
 /** What the feature is called; the backend has its own copy (receive.rs). */
@@ -268,7 +269,7 @@ export function QuickShards({
                       <li key={i.message_id} className="flex gap-2">
                         <span className="min-w-0 flex-1 truncate" title={i.name}>{i.name}</span>
                         <span className={i.problem ? 'text-danger' : 'text-fg-2'}>{i.problem ? `Not taken: ${i.problem}` : formatBytes(i.size)}</span>
-                        <span className="max-w-32 truncate text-fg-2">{i.sender || 'No name given'}</span>
+                        <SharedByLine by={{ name: i.sender, account: false }} className="max-w-52 text-fg-2" />
                       </li>
                     ))}
                   </ul>

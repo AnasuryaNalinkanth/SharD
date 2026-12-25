@@ -140,6 +140,8 @@ try {
   await shot('received')
   await button('Open folder').click()
   await page.getByText('icon.png').first().waitFor()
+  await page.getByText('Shard by: Priya').first().waitFor()
+  await shot('shard-by')
   await button('Sharing').click()
   await button('Turn off Goa trip photos').click()
   await page.getByRole('dialog').getByRole('button', { name: 'Turn off' }).click()

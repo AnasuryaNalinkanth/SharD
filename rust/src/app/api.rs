@@ -1238,7 +1238,7 @@ async fn create_share(State(api): S, P(id): P<String>, b: Bytes) -> R {
     let b: ShareIn = body(&b)?;
     b.check()?;
     let lib = api.lib()?;
-    *lib.owner_name.write().unwrap() = api.state.owner_name();
+    api.state.name_owner(&lib);
     status(201, lib.sharing.create_many(&[id], &[], b.days, opt(&b.password), opt(&b.to), None).await.map_err(share_err)?)
 }
 
@@ -1252,7 +1252,7 @@ async fn create_many(State(api): S, b: Bytes) -> R {
         check_id(i)?;
     }
     let lib = api.lib()?;
-    *lib.owner_name.write().unwrap() = api.state.owner_name();
+    api.state.name_owner(&lib);
     status(201, lib.sharing.create_many(&b.files, &b.folders, b.days, opt(&b.password), opt(&b.to), None).await.map_err(share_err)?)
 }
 
@@ -1283,7 +1283,7 @@ async fn create_receive(State(api): S, b: Bytes) -> R {
         check_id(f)?;
     }
     let lib = api.lib()?;
-    *lib.owner_name.write().unwrap() = api.state.owner_name();
+    api.state.name_owner(&lib);
     status(201, lib.receiving.create(&b.title, b.folder_id.as_deref(), b.days, opt(&b.password), b.max_bytes).await.map_err(share_err)?)
 }
 
@@ -1301,7 +1301,7 @@ async fn close_receive(State(api): S, P(id): P<String>, Query(q): Query<HashMap<
 
 async fn sharing_me(State(api): S) -> R {
     let lib = api.lib()?;
-    *lib.owner_name.write().unwrap() = api.state.owner_name();
+    api.state.name_owner(&lib);
     ok(lib.sharing.my_id()?)
 }
 

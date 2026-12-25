@@ -23,7 +23,7 @@ use crate::engine::{cipher_for, read_chunk, with_retries, RetryPolicy};
 use crate::error::{Error, Result};
 use crate::library::thumbnails::ThumbnailCache;
 use crate::library::{clean_filename, guess_mime, Library};
-use crate::manifest::{ChunkEntry, Manifest, ENCRYPTION_AES_GCM};
+use crate::manifest::{ChunkEntry, Manifest, SharedBy, ENCRYPTION_AES_GCM};
 use crate::storage::discord::{DiscordSetup, Net};
 use crate::storage::webhook::{valid_token, WebhookClient};
 use crate::util::{self, b64u, unb64u};
@@ -175,6 +175,12 @@ pub struct Sharing {
     stopped: std::sync::atomic::AtomicBool,
     /// Tests move this library's clock forward (expiry).
     pub clock_offset: Mutex<f64>,
+}
+
+/// Who made a link this user opened. Links made or opened before usernames
+/// were included have only a display name, which counts as unverified.
+fn shared_by(rec: &Value) -> SharedBy {
+    SharedBy::link(util::as_str(rec.get("from_user")), util::as_str(rec.get("from")))
 }
 
 impl Sharing {
@@ -359,6 +365,7 @@ impl Sharing {
             let created = self.now();
             let bundle = json!({
                 "v": 2, "share_id": share_id, "title": title, "files": files, "from": lib.owner_name.read().unwrap().clone(),
+                "from_user": lib.owner_username.read().unwrap().clone(),
                 "to": recipient, "created_at": created, "expires_at": created + days as f64 * DAY,
             });
             let sealed = Bytes::from(seal_bundle(&key, &bundle));
@@ -609,7 +616,7 @@ impl Sharing {
             .collect();
         json!({
             "id": rid, "name": rec.get("name"), "size": rec.get("size"), "mime": rec.get("mime"),
-            "from": rec.get("from").cloned().unwrap_or(json!("")), "expires_at": rec.get("expires_at"), "opened_at": rec.get("opened_at"),
+            "shared_by": shared_by(rec), "expires_at": rec.get("expires_at"), "opened_at": rec.get("opened_at"),
             "expired": exp <= self.now(), "saved_file_id": rec.get("saved_file_id").cloned().unwrap_or(Value::Null),
             "has_thumbnail": self.thumbnail_path(rid, 0).is_file(), "count": files.len(),
             "protection": rec.get("protection").cloned().unwrap_or(json!("plain")), "files": files_out,
@@ -648,6 +655,7 @@ impl Sharing {
             rec["name"] = json!(title.chars().take(255).collect::<String>());
             rec["size"] = json!(files.iter().map(|f| f["size"].as_u64().unwrap_or(0)).sum::<u64>());
             rec["from"] = json!(util::as_str(bundle.get("from")).chars().take(100).collect::<String>());
+            rec["from_user"] = json!(util::as_str(bundle.get("from_user")).chars().take(100).collect::<String>());
             rec["mime"] = if files.len() == 1 { files[0]["mime"].clone() } else { json!("inode/directory") };
             rec["files"] = json!(files);
             rec["protection"] = json!(protection);
@@ -662,8 +670,8 @@ impl Sharing {
             (rec, first)
         };
         if first {
-            let from = util::as_str(rec.get("from"));
-            let sender = if from.is_empty() { String::new() } else { format!(" from {from}") };
+            let by = shared_by(&rec);
+            let sender = if by.name.is_empty() { String::new() } else { format!(" from {}{}", if by.account { "@" } else { "" }, by.name) };
             lib.record("link_opened", &format!("Opened a shared link to {}{sender}", util::quoted(util::as_str(rec.get("name")))), json!({"link_id": rid}));
         }
         let thumbs = ThumbnailCache::open(&self.received_thumbs);
@@ -781,13 +789,14 @@ impl Sharing {
         lib.check_upload_folder(folder_id)?;
         lib.check_disk_space(m.size_bytes)?;
         let (job_id, path) = lib.transfers.new_upload_path();
-        let link = self.received_map().get(rid).map(|r| util::as_str(r.get("link")).to_string()).unwrap_or_default();
+        let rec = self.received_map().get(rid).cloned().unwrap_or_default();
+        let link = util::as_str(rec.get("link")).to_string();
         let source = lib.peer.link_source(rid, index, &link);
         if let Err(e) = reconstruct_file(&m, Arc::new(hook), &path, Some(&lib.engine.staging_root), true, LINK_RETRY, lib.engine.keyring.clone(), source).await {
             let _ = std::fs::remove_file(&path);
             return Err(e);
         }
-        let job = lib.transfers.upload(&job_id, &path, &clean_filename(&m.original_filename), m.size_bytes, folder_id, "link")?;
+        let job = lib.transfers.upload_from(&job_id, &path, &clean_filename(&m.original_filename), m.size_bytes, folder_id, "link", Some(shared_by(&rec)))?;
         let tp = self.thumbnail_path(rid, index);
         if tp.is_file() {
             lib.thumbs.make_from_file(util::as_str(job.get("file_id")), &tp); // keeps a video's or PDF's preview
