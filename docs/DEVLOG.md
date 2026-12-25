@@ -1743,3 +1743,127 @@ found the bot setup in Settings, so their files stayed on one computer.
   the first screen to a connected bot, then Empty trash. The Mac smoke test does
   the same setup in SharD.app and finds buttons by name instead of by place
   (`installer/macos/ui.swift`).
+
+## Monochrome by default, and Whitespace (2026-12-25, not released)
+
+### Built
+- Monochrome is the starting look. Whitespace is its light edition: the same
+  CSS (`.retro-mono`), whose greys are now `--m-*` tokens that each of the two
+  sets for itself.
+- Default light, Default dark and System default are removed. `savedTheme()`
+  (`Appearance.tsx`) and the script in `index.html` move a saved `light` to
+  Whitespace and everything else that no longer exists to Monochrome. System
+  default was stored as "nothing saved", so it can't be told apart from a new
+  install and becomes Monochrome too.
+- The sidebar is grouped (`nav` in `App.tsx`; `.nav-head` in `themes.css`).
+  Settings, Security, themes, updates and sign-out are in the account menu, and
+  Upload became New. `ContextMenu` draws these menus and the right-click ones; a
+  `'-'` among its items is a line.
+- Every look now draws its own window, so the code for a look with the system's
+  frame is gone. Signing out still gives the system's frame back.
+
+### Tests
+- `windows-try` checks the starting look and the move of old looks in the real
+  window. The Mac smoke test goes through the app by button name and switches
+  to Whitespace and Classic.
+
+## Unreleased: metadata removal (2026-12-25)
+
+Request: remove metadata from photos and videos before encrypting them.
+
+### Built
+- `rust/src/media/strip/`: finds the format by content, never by name, and
+  never decodes a picture. JPEG, PNG, GIF and WebP are written again without
+  the metadata. TIFF, raw photos, MP4/MOV/HEIC/AVIF/JPEG XL, MKV/WebM, AVI and
+  WMV are changed in place: metadata is zeroed and its space marked unused, so
+  no offset moves and a large video isn't rewritten.
+- For uploads it runs in `TransferManager::clean_source`, on SharD's own copy,
+  before the first piece is encrypted. The date taken is saved in the transfer
+  first; cleaning can run twice, so a crash in between loses nothing.
+- GPS and motion tracks in MP4/MOV (GoPro, iPhone) are removed with their data.
+- What stays: orientation, colour profile, animation, a motion photo's clip,
+  rotation, 360° marker, chapters stored as a track, MKV track names and fonts.
+- The switch is the `keep_metadata` row in `index.db`'s `meta` table
+  (`GET`/`PUT /api/settings/privacy`). A transfer's `metadata` field says what
+  happened: `clean`, `removed`, `partly`, `kept` or `off`.
+
+### Tests
+- `tests/strip.rs`, with files built in the test. The Windows and Mac try-outs
+  upload a photo and a video with metadata and check what was stored.
+- By hand: ExifTool's sample files from many cameras plus FFmpeg and libheif
+  output. Every picture and sound frame that could be decoded was identical
+  before and after. Randomly damaged files caused no crash.
+
+### Known limitations
+- Files stored earlier are not cleaned.
+- Not cleaned: SVG, FLV, MPEG-TS/PS and Fuji RAF; details inside the video
+  stream itself (some camcorders write GPS there); positions shown as
+  subtitles (some drones); a GeoTIFF map's position.
+- Raw photos keep the camera model, exposure and the maker's block, which can
+  hold a serial number.
+- The HDR gain map of a JPEG is dropped.
+- With metadata gone, a folder-synced photo differs from the one on disk, so
+  that copy can't be used for direct PC-to-PC transfers; Discord is used.
+
+## QuickSharDs: files sent to you (2026-12-25)
+
+Design, link and message formats, and limits: [QUICKSHARDS.md](QUICKSHARDS.md).
+
+**Switched off for now (surya, 2026-12-25).** `QUICKSHARDS` in
+`frontend/src/menus.ts` hides every screen, and `pages.yml` only runs by hand,
+so the page isn't published. The backend stays, and does nothing without links.
+To bring it back: set that to true, give `pages.yml` its push trigger again,
+switch on GitHub Pages, and add it to README and CHANGELOG.
+
+### Built
+- `sharing/receive.rs`: makes the channel, webhook and key of a link, looks for
+  files once a minute (only while a link is open), and stores them through the
+  normal upload queue. Schema 3 (`receive_links`, `receive_items`), created
+  automatically; links are also in the #shard-index backup.
+- `web/send/`: the page senders open. No build step and no dependencies.
+  `.github/workflows/pages.yml` publishes it with GitHub Pages.
+- `components/QuickShards.tsx`: the section in Sharing and the new-link box.
+
+- "Shard by" on files from someone else: `Manifest.shared_by`, a new column in
+  `files` (also schema 3), `from_user` in share links, `SharedByLine.tsx`. Typed
+  names are always marked unverified.
+
+### Checked first
+Discord answers webhook calls from any web page (tried from a page on another
+site: the POST got through and its answer, rate-limit headers included, could be
+read). Without that, senders would have needed SharD.
+
+### Tests
+- `rust/tests/receive.rs` runs the page's own `send.js` in Node against the fake
+  Discord: contents, names and senders never reach Discord readable; password,
+  limit and last day; damaged, swapped, missing and lying files refused without
+  holding up good ones; Discord failing half way; a new PC.
+- The Windows and Mac try-outs made a link in the packaged app and sent files
+  from the real page, in Edge and in WebKit (Safari's engine). While it is
+  switched off, both check that it doesn't show, and the Windows one makes its
+  link through the API, to have files from someone else for the warnings.
+- Not tested: real Discord.
+
+## Files from other people (2026-12-25)
+
+### Decisions (surya)
+SharD warns, the person decides: nothing is blocked. It must not cost speed or
+idle memory.
+
+### Built
+- A file is someone else's when it has `shared_by` (share links, QuickSharDs).
+- `frontend/src/risk.ts`: `riskOf(name)` gives the kind of a file that can run
+  something, and `downloadWarning(files)` the question asked before a download.
+  Shared by every app that uses this interface.
+- `rust/src/guard.rs`: `scan` asks the installed antivirus through AMSI, `mark`
+  writes Zone.Identifier (Windows) or com.apple.quarantine (Mac). amsi.dll is
+  loaded for one scan and freed again. Only downloads of those files get
+  here, so the person's own files cost nothing.
+- A flagged download becomes `held` in Transfers: Delete or Keep anyway.
+
+### Limits
+- Files over 256 MB are marked but not scanned.
+- macOS has no way for an app to ask for a scan; XProtect checks marked apps
+  when they first open.
+- No antivirus sees inside a .zip with a password.
+- If the antivirus deletes a file by itself, SharD can't overrule it.

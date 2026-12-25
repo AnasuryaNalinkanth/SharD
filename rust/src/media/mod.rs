@@ -3,6 +3,7 @@
 //! cover art (the file's thumbnail), playlists, and YouTube import through
 //! yt-dlp (`ytdlp`).
 
+pub mod strip;
 pub mod tags;
 pub mod ytdlp;
 

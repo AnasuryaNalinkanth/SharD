@@ -165,6 +165,21 @@ fn handle(cfg: &Cfg, method: &str, args: &[Value]) -> Value {
     }
 }
 
+/// Whether `url` is SharD's own page (or a part of it).
+fn is_ours(base: &str, url: &str) -> bool {
+    url == "about:blank" || url.strip_prefix(base).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// A web link inside a file (a PDF, say) goes to the browser. The window never
+/// leaves SharD: a page loaded there could pass for it and use the bridge.
+fn open_outside(url: &str) {
+    if let Ok(u) = reqwest::Url::parse(url) {
+        if matches!(u.scheme(), "https" | "http") && u.host_str().is_some() {
+            crate::app::shell_open(std::path::Path::new(u.as_str()));
+        }
+    }
+}
+
 /// The retro themes hide the system's window frame and draw a period one; these are
 /// its caption buttons, title-bar drag and edge resizing.
 /// Returns true when the window should close.
@@ -324,14 +339,29 @@ pub fn run() {
     let ipc_proxy = proxy.clone();
     let ipc_cfg = std::sync::Arc::new(Cfg { base: base.clone(), token: token.clone() });
     let builder = WebViewBuilder::new_with_web_context(&mut ctx);
+    let (nav_base, ipc_base) = (base.clone(), base.clone());
     // WebKit would slow the page down while music plays with the window hidden
     #[cfg(target_os = "macos")]
     let builder = builder.with_background_throttling(wry::BackgroundThrottlingPolicy::Disabled);
     let webview = builder
         .with_url(format!("{base}/?t={token}"))
         .with_initialization_script(BRIDGE)
-        .with_background_color((17, 23, 27, 255))
+        .with_background_color((0, 0, 0, 255))
+        .with_navigation_handler(move |url| {
+            let ours = is_ours(&nav_base, &url);
+            if !ours {
+                open_outside(&url);
+            }
+            ours
+        })
+        .with_new_window_req_handler(|url, _| {
+            open_outside(&url);
+            wry::NewWindowResponse::Deny
+        })
         .with_ipc_handler(move |req| {
+            if !is_ours(&ipc_base, &req.uri().to_string()) {
+                return;
+            }
             let msg: Value = serde_json::from_str(req.body()).unwrap_or(Value::Null);
             let id = msg["id"].as_u64().unwrap_or(0);
             let method = msg["method"].as_str().unwrap_or("").to_string();
@@ -427,4 +457,20 @@ pub fn run() {
             _ => {}
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_ours;
+
+    #[test]
+    fn the_window_shows_only_shard() {
+        let base = "http://127.0.0.1:53134";
+        for ours in ["http://127.0.0.1:53134/?t=x", "http://127.0.0.1:53134", "http://127.0.0.1:53134/api/files/1/stream?t=x", "about:blank"] {
+            assert!(is_ours(base, ours), "{ours}");
+        }
+        for other in ["http://127.0.0.1:531340/", "http://127.0.0.1:53134@evil.example/", "http://127.0.0.1:53134.evil.example/", "https://evil.example/", "file:///C:/x.html", "data:text/html,x"] {
+            assert!(!is_ours(base, other), "{other}");
+        }
+    }
 }

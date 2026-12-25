@@ -42,11 +42,11 @@ updating keeps everything. The full build specification is
   from their own GitHub releases on request, checked against GitHub's
   SHA-256; only YouTube links are accepted (videos, and since 0.9.0
   playlists and albums).
-- **Themes (0.6.0):** Settings > Appearance has ten looks: System default,
-  Default light, Default dark; Classic, Luna and Aero, which draw their own
-  period window (title bar, working menus, status bar, original pixel or
-  glossy icons); Minimalistic, Apple (liquid glass) and Monochrome (true
-  black); and a Discord-style look. All CSS, no images.
+- **Themes (0.6.0):** Settings > Appearance has eight looks: Monochrome (true
+  black, the default) and Whitespace, its light edition; Classic, Luna and
+  Aero, which draw a period window (title bar, working menus, status bar,
+  original pixel or glossy icons); Minimalistic and Apple (liquid glass); and
+  a Discord-style look. All CSS, no images.
 - **Rust rewrite (0.5.0):** the whole app in Rust. Starts in about 0.05 s
   (Python: 1.8 s), uses about 11 MB of memory while idle (Python: 61 MB) and
   about 1 MB in the tray with the window closed, a 12.7 MB exe (Python:
@@ -59,7 +59,7 @@ updating keeps everything. The full build specification is
 - **Windows test build (`SharD.exe`):** uploader, Drive and Photos views with
   cached thumbnails, a viewer that rebuilds the full file only when opened,
   right-click Download / Rename / Move / Check integrity / Move to trash, transfer progress, and
-  light/dark themes.
+  themes.
 - **Discord storage (testing):** each install connects its own bot and server
   in the guided setup; no token is built into the .exe.
 - **Encryption and file-list backup:** AES-256-GCM per piece, recovery key,
@@ -97,6 +97,10 @@ updating keeps everything. The full build specification is
 - **Photos:** Library sorted by date taken (from the photo's EXIF data) with
   a timeline scrubber, Favorites, Albums, and a Duplicates finder (identical
   files and the same picture at another size).
+- **No hidden metadata:** location, camera, author, dates and editing details
+  are removed from photos and videos before they are encrypted, without
+  compressing them again. The date taken stays in your own file list. Turn it
+  off under **Settings > Privacy**.
 - **Folder sync:** pick folders on your PC under **Folder sync** and SharD
   backs them up by itself (new and changed files uploaded, deletions moved to
   the trash) a few seconds after files change, with a full check every
@@ -319,6 +323,20 @@ encrypted with AES-256-GCM. The viewer only gets inline types it can show
 safely (video, audio, PDF, plain text, common images); anything else, such
 as HTML or SVG, is sent as plain bytes so a stored file can never run as a
 page inside the app.
+
+The app window only ever shows SharD: web links open in the browser. Requests
+that don't name 127.0.0.1 or localhost are refused.
+
+Files that came from other people (share links) are treated with
+care when you download them: SharD warns about ones that can run code, has
+Windows' installed antivirus check them, and marks them as coming from the
+internet. It never blocks a download; you decide. Your own files are not scanned.
+
+Known limits: the encryption key and the bot token are stored unencrypted in
+SharD's data folder, so anything running as you can read them. Whoever has a
+share link can also delete it or post to its channel, because Discord webhooks
+allow that; they can't change what it delivers without SharD noticing. Updates
+are checked against the checksum GitHub publishes, not a separate signature.
 
 ## Configuration
 

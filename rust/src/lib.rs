@@ -9,6 +9,7 @@ pub mod crypto;
 pub mod desktop;
 pub mod engine;
 pub mod error;
+pub mod guard;
 pub mod index_db;
 pub mod library;
 pub mod manifest;

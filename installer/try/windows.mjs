@@ -4,9 +4,11 @@
 //   node installer/try/windows.mjs dist/SharD.exe <folder for screenshots>
 // Needs playwright-core; it drives the app's own WebView2 window.
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdirSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { chromium } from 'playwright-core'
+import { sendFromPage } from './send-page.mjs'
 
 if (process.env.GITHUB_ACTIONS !== 'true') throw new Error("Only for GitHub's runners")
 const [exe, shots] = process.argv.slice(2).map((p) => resolve(p))
@@ -17,6 +19,28 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const check = (what, ok) => {
   console.log(`${ok ? 'ok   ' : 'FAIL '} ${what}`)
   if (!ok) process.exitCode = 1
+}
+
+/** One page that is all one link to another site. */
+function linkPdf() {
+  const text = 'BT /F 24 Tf 40 150 Td (A page that is one link) Tj ET'
+  const objects = [
+    '<</Type/Catalog/Pages 2 0 R>>',
+    '<</Type/Pages/Kids[3 0 R]/Count 1>>',
+    '<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 300]/Contents 4 0 R/Resources<</Font<</F 5 0 R>>>>/Annots[6 0 R]>>',
+    `<</Length ${text.length}>>stream\n${text}\nendstream`,
+    '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>',
+    '<</Type/Annot/Subtype/Link/Rect[0 0 400 300]/A<</S/URI/URI(https://example.com/)>>>>',
+  ]
+  let pdf = '%PDF-1.4\n'
+  const at = objects.map((o, i) => {
+    const start = pdf.length
+    pdf += `${i + 1} 0 obj${o}\nendobj\n`
+    return `${String(start).padStart(10, '0')} 00000 n \n`
+  })
+  const xref = pdf.length
+  pdf += `xref\n0 7\n0000000000 65535 f \n${at.join('')}trailer<</Size 7/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF`
+  return Buffer.from(pdf, 'latin1')
 }
 
 const fake = spawn(process.execPath, ['installer/try/fake-discord.cjs', '9911'], { stdio: 'inherit' })
@@ -46,6 +70,10 @@ try {
   let popups = 0
   page.on('dialog', (d) => (popups++, d.dismiss()))
   page.on('pageerror', (e) => check(`no script errors (${e.message})`, false))
+  const account = async (name, role = 'menuitem') => {
+    await button('Account menu').click()
+    await page.getByRole(role, { name }).click()
+  }
   const shot = async (name) => {
     await sleep(300)
     await page.screenshot({ path: `${shots}/${String(++n).padStart(2, '0')}-${name}.jpg`, type: 'jpeg', quality: 80 })
@@ -64,9 +92,11 @@ try {
       return ok
     }
   })
+  // the next address handed to the browser, which can take seconds to start
+  let seen = 0
   const opened = async () => {
-    await sleep(500)
-    return page.evaluate(() => window.opened.at(-1))
+    await page.waitForFunction((n) => window.opened.length > n, seen)
+    return page.evaluate((n) => window.opened[n], seen++)
   }
   await shot('discord-application')
   await page.getByLabel('Discord application ID').fill('123456789012345678')
@@ -118,8 +148,101 @@ try {
   await shot('empty-the-trash')
   await page.getByRole('dialog').getByRole('button').last().click()
   await page.getByText('notes.txt').first().waitFor({ state: 'detached' })
+  // a link inside somebody's PDF must not take the window to another site
+  await button('Drive').click()
+  await page.locator('input[type=file]').first().setInputFiles({ name: 'link.pdf', mimeType: 'application/pdf', buffer: linkPdf() })
+  await page.getByText('link.pdf').first().waitFor()
+  await sleep(3000) // its thumbnail
+  await page.getByText('link.pdf').first().click()
+  await page.locator('iframe[title="link.pdf"]').waitFor()
+  await sleep(4000)
+  await shot('pdf')
+  await page.locator('iframe[title="link.pdf"]').click()
+  await sleep(2000)
+  const stayed = () => page.url().startsWith(origin) && page.frames().every((f) => !f.url().includes('example.com'))
+  check('a link in a PDF does not load in the window', stayed())
+  await page.evaluate(() => void (location.href = 'https://example.com/')).catch(() => {})
+  await sleep(2000)
+  check('the window never leaves SharD', stayed() && (await page.evaluate(() => !!window.pywebview?.api && !!document.querySelector('#root'))))
+  await shot('still-shard')
+  await page.reload()
+
+  // a photo loses its metadata before it is encrypted
+  const photo = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/4QBQRXhpZgAATU0AKgAAAAgAAgEyAAIAAAAUAAAAJgE7AAIAAAANAAAAOgAAAAAyMDIzOjA1OjA2IDA3OjA4OjA5AFNFQ1JFVGFydGlzdAAA/9sAQwANCQoLCggNCwoLDg4NDxMgFRMSEhMnHB4XIC4pMTAuKS0sMzpKPjM2RjcsLUBXQUZMTlJTUjI+WmFaUGBKUVJP/9sAQwEODg4TERMmFRUmTzUtNU9PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09P/8AAEQgAMABAAwEiAAIRAQMRAf/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/EAB8BAAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKC//EALURAAIBAgQEAwQHBQQEAAECdwABAgMRBAUhMQYSQVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDThJfEXGBkaJicoKSo1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoKDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uLj5OXm5+jp6vLz9PX29/j5+v/aAAwDAQACEQMRAD8AhooorzD6EKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigD/9k=', 'base64')
+  await page.locator('input[type=file]').first().setInputFiles({ name: 'holiday.jpg', mimeType: 'image/jpeg', buffer: photo })
+  await page.getByRole('button', { name: /^Transfers/ }).first().click()
+  await page.getByText('metadata removed').waitFor()
+  await shot('metadata-removed')
+  const stored = await page.evaluate(async () => {
+    const headers = { 'X-SharD-Token': new URLSearchParams(location.search).get('t') ?? sessionStorage.getItem('shard-token') ?? '' }
+    const list = await (await fetch('/api/files', { headers })).json()
+    const f = (list.files ?? list).find((f) => f.name === 'holiday.jpg')
+    return { taken: f.taken_at, text: await (await fetch(`/api/files/${f.id}/content`, { headers })).text() }
+  })
+  check('the stored photo has no metadata', photo.includes('SECRETartist') && stored.text.length > 100 && !stored.text.includes('SECRETartist'))
+  check('its date is kept for Photos', stored.taken?.startsWith('2023-05-0'))
+  // QuickSharDs is switched off for now: no screen shows it
+  await button('Sharing').click()
+  await page.getByRole('heading', { name: 'Open a share link' }).waitFor()
+  check('QuickSharDs stays hidden', !/QuickSharDs|Receive files/i.test(await page.locator('body').innerText()))
+  await shot('sharing')
+  // its link, made without the screens, brings in files from someone else
+  const receive = (method, path = '', body = undefined) =>
+    page.evaluate(async ([method, path, body]) => {
+      const headers = { 'X-SharD-Token': sessionStorage.getItem('shard-token'), 'Content-Type': 'application/json' }
+      const r = await fetch(`/api/receive${path}`, { method, headers, body: body && JSON.stringify(body) })
+      if (!r.ok) throw new Error(`${path} ${r.status} ${await r.text()}`)
+      return method === 'DELETE' ? null : r.json()
+    }, [method, path, body])
+  const { id: linkId, link } = await receive('POST', '', { title: 'Goa trip photos', days: 7, password: 'sunny beach', max_bytes: 0 })
+  // Microsoft's harmless sample that every antivirus must flag, in two halves so none reacts to this file
+  const sample = join(tmpdir(), 'holiday photos.bat')
+  writeFileSync(sample, ['AMSI Test Sample: 7e72c3ce-861b-4339-', '8740-0ac1484c1386'].join(''))
+  const title = await sendFromPage({
+    browser: 'msedge', discord, link, password: 'sunny beach', from: 'Priya', files: ['installer/macos/icon.png', 'README.md', sample],
+    shot: `${shots}/${String(++n).padStart(2, '0')}-send-page.jpg`,
+  })
+  check(`the page says who gets the files (${title})`, title === 'Send files to Nelly')
+  const got = await receive('POST', '/check')
+  check('3 files came in', got.links[0].count === 3)
+  await page.reload() // the screens don't watch for these files while it is off
+  await button('Drive').click()
+  await page.getByText('Goa trip photos').first().click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Share link' }).waitFor()
+  check('nor does the folder menu', (await page.getByRole('menuitem', { name: /Receive/ }).count()) === 0)
+  await page.getByRole('menuitem', { name: 'Open' }).click()
+  await page.getByText('icon.png').first().waitFor()
+  await page.getByText('Shard by: Priya').first().waitFor()
+  await shot('shard-by')
+  // a program from someone else: SharD warns, the person decides
+  await page.getByText('holiday photos.bat').first().click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Download' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Download anyway' }).waitFor()
+  check('a program from someone else is warned about', true)
+  await shot('risky-download')
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
+  // past the warning (the Save dialog is Windows' own, so this names the place itself)
+  const saved = join(tmpdir(), 'saved holiday photos.bat')
+  await page.evaluate(async (dest) => {
+    const headers = { 'X-SharD-Token': sessionStorage.getItem('shard-token'), 'Content-Type': 'application/json' }
+    const file = (await (await fetch('/api/files', { headers })).json()).find((f) => f.name === 'holiday photos.bat')
+    await fetch('/api/desktop/download', { method: 'POST', headers, body: JSON.stringify({ file_id: file.id, dest }) })
+  }, saved)
+  await page.reload()
+  await page.getByRole('button', { name: /^Transfers/ }).first().click()
+  await button('Keep holiday photos.bat anyway').waitFor()
+  check('the antivirus flags it and it is not in the folder yet', !existsSync(saved))
+  await shot('flagged')
+  await button('Keep holiday photos.bat anyway').click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Keep anyway' }).click()
+  await page.getByText('Saved to').first().waitFor()
+  check('the person can keep it', existsSync(saved))
+  check('it is marked as coming from the internet', readFileSync(`${saved}:Zone.Identifier`, 'utf8').includes('ZoneId=3'))
+  await receive('DELETE', `/${linkId}`)
+  check('files sent through a link arrive', true)
+
   // everything chosen during setup can be changed in Settings
-  await button('Settings').click()
+  await account('Settings')
   await button('Use this PC instead').click()
   await button('Use Discord again').click()
   await button('Use this PC instead').waitFor()
@@ -135,7 +258,7 @@ try {
   check('a different bot is warned about', true)
   await shot('different-bot')
   await button('Cancel').click()
-  await button('Close').click()
+  await button('Close').last().click() // the first one closes the window
   await button('Change bot or server').click()
   await button('Use My SharD').click()
   await button('Change application').click()
@@ -145,6 +268,36 @@ try {
   check('the application can be changed', true)
   await page.getByRole('heading', { name: 'New uploads are stored on' }).scrollIntoViewIfNeeded()
   await shot('settings')
+  const privacy = page.getByRole('checkbox', { name: /Remove metadata from photos and videos/ })
+  await privacy.scrollIntoViewIfNeeded()
+  check('removing metadata is on', await privacy.isChecked())
+  await shot('settings-privacy')
+  // the look: Monochrome to start with, and the old light and dark looks move over
+  const look = () => page.evaluate(() => document.documentElement.dataset.theme)
+  check('starts in Monochrome', (await look()) === 'mono')
+  for (const [old, now] of [['light', 'whitespace'], ['dark', 'mono'], ['luna', 'luna']]) {
+    await page.evaluate((t) => localStorage.setItem('shard-theme', t), old)
+    await page.reload()
+    await button('Account menu').waitFor()
+    check(`"${old}" opens as ${now}`, (await look()) === now)
+    await shot(`look-${now}`)
+  }
+  await account('Whitespace', 'menuitemradio')
+  check('Whitespace can be picked', (await look()) === 'whitespace')
+  await account('Settings')
+  await page.getByRole('radio', { name: /^Classic/ }).click()
+  await page.getByRole('menuitem', { name: 'Go' }).click()
+  await page.getByRole('menuitemradio', { name: 'Photos' }).click()
+  await page.getByRole('tab', { name: 'Duplicates' }).waitFor()
+  check('the Go menu opens a page', true)
+  await shot('classic')
+  await account('Monochrome', 'menuitemradio')
+  await button('New').click()
+  await shot('new-menu')
+  await page.getByRole('menuitem', { name: 'New folder' }).click()
+  await page.getByRole('dialog', { name: 'New folder' }).waitFor()
+  check('New makes a folder', true)
+  await page.keyboard.press('Escape')
   check('no browser pop-ups', popups === 0)
   const menu = await page.evaluate(() => document.body.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
   check('no browser right-click menu', menu === false)

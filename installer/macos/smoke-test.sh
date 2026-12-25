@@ -54,9 +54,9 @@ done
 ui=$(mktemp -d)/ui
 swiftc -O -o "$ui" installer/macos/ui.swift || bad "compiling ui.swift"
 does() { "$ui" "$(window_pid)" "$1" "$2"; }
-press() { check "press $1" until_ok 6 does press "$1"; sleep 1; }
+press() { if until_ok 6 does press "$1"; then ok "press $1"; else bad "press $1"; look; fi; sleep 1; }
 # what was on the screen when something is missing
-look() { echo "in front: $(front)"; "$ui" "$(window_pid)" list | grep -E "AXStaticText|AXButton|AXTextField"; }
+look() { echo "in front: $(front)"; "$ui" "$(window_pid)" list | grep -E "AXStaticText|AXButton|AXPopUpButton|AXMenuButton|AXMenuItem|AXTextField"; }
 sees() {
   if until_ok 6 does sees "$1"; then ok "it says: $1"; else bad "it says: $1"; look; fi
 }
@@ -109,8 +109,13 @@ press "Show my recovery key"
 press "I saved it, open SharD"
 sees "New uploads go to Discord"
 shot 0-9-ready
+# QuickSharDs is switched off for now
+press Sharing
+sees "Open a share link"
+check "QuickSharDs stays hidden" sh -c '! "$1" "$2" list | grep -qiE "QuickSharDs|Receive files"' sh "$ui" "$(window_pid)"
+shot 0-9a-sharing
 # everything chosen during setup can be changed in Settings
-press Settings
+press "Account menu"; press Settings
 press "Use this Mac instead"
 press "Use Discord again"
 press "Change bot or server"
@@ -136,7 +141,7 @@ if [ ! -x "$ffmpeg" ]; then # only for the test files: the workflow's token has 
   gh release download -R shaka-project/static-ffmpeg-binaries -p "ffmpeg-osx-$([ "$(uname -m)" = arm64 ] && echo arm64 || echo x64)" -O "$ffmpeg"
   chmod +x "$ffmpeg" || exit 1
 fi
-"$ffmpeg" -v error -f lavfi -i testsrc=size=1280x720:rate=30 -f lavfi -i sine=440 -t 8 -c:v libx264 -pix_fmt yuv420p -c:a aac "$media/Clip.mp4"
+"$ffmpeg" -v error -f lavfi -i testsrc=size=1280x720:rate=30 -f lavfi -i sine=440 -t 8 -c:v libx264 -pix_fmt yuv420p -c:a aac -metadata title=SECRETtitle -metadata creation_time=2023-05-06T07:08:09Z "$media/Clip.mp4"
 "$ffmpeg" -v error -f lavfi -i sine=330 -t 20 -c:a libmp3lame -metadata title=Tone -metadata artist=Band -metadata album=Record "$media/Tone.mp3"
 cp installer/macos/icon.png "$media/Picture.png"
 echo "hello from a Mac" > "$media/Notes.txt"
@@ -149,6 +154,11 @@ for f in Clip.mp4 Tone.mp3 Picture.png Notes.txt; do
 done
 until_ok 20 sh -c "[ \$(curl -s -H 'X-SharD-Token: $token' $base/api/files | grep -o '\"sha256\"' | wc -l) -ge 4 ]"
 check "files stored" test $? = 0
+clip=$(curl -s -H "X-SharD-Token: $token" "$base/api/files" | python3 -c 'import json, sys; d = json.load(sys.stdin); print(next(f["id"] for f in (d["files"] if isinstance(d, dict) else d) if f["name"] == "Clip.mp4"))')
+curl -fsS -H "X-SharD-Token: $token" -o "$media/stored.mp4" "$base/api/files/$clip/content" || bad "download Clip.mp4"
+check "the video had metadata" grep -q SECRETtitle "$media/Clip.mp4"
+check "the stored video has none" sh -c '! grep -q SECRETtitle "$1"' sh "$media/stored.mp4"
+"$ffmpeg" -v error -i "$media/stored.mp4" -f null -; check "and still plays" test $? = 0
 curl -fsS -X PUT -H "X-SharD-Token: $token" -H "Content-Type: application/json" -d '{"setup": "local"}' "$base/api/settings/setup" || bad "keep files on this Mac"
 curl -s -H "X-SharD-Token: $token" "$base/api/storage/usage" | head -c 600; echo
 kill %1; wait 2> /dev/null
@@ -184,26 +194,32 @@ open /Applications/SharD.app
 check "it opens again" until_ok 10 has_window
 check "in front again" until_ok 10 is_front
 
-# click through the app (places on the page at the width of the runners' 1024 x 768
-# screen; the page starts below the title bar)
-bar=32
+# go through the app by name; only the video is clicked where it is on the page (at the
+# width of the runners' 1024 x 768 screen; SharD draws its own title bar)
 click() {
   osascript -e 'on run {dx, dy}
     tell application "System Events" to tell (first process whose frontmost is true)
       set {x, y} to position of window 1
       click at {x + dx, y + dy}
     end tell
-  end run' "$1" "$(($2 + bar))" > /dev/null 2>&1
+  end run' "$1" "$2" > /dev/null 2>&1
   sleep "${3:-2}"
 }
+pick() { check "pick $1" until_ok 6 does pick "$1"; sleep 1; }
 osascript -e 'tell application "System Events" to get {position, size} of window 1 of (first process whose frontmost is true)'
-click 127 194; shot 4-photos
-click 127 268; shot 5-music
-click 127 231; shot 6-videos
-click 340 230 5; shot 7-video-playing
+"$ui" "$(window_pid)" list > /dev/null; sleep 2
+press Photos; shot 4-photos
+press Music; shot 5-music
+press Videos; shot 6-videos
+click 364 250 5; shot 7-video-playing
 osascript -e 'tell application "System Events" to key code 53'; sleep 1
-click 127 527; shot 8-settings
-click 403 452; shot 9-classic-theme
+press "Account menu"; shot 8-0-account-menu; press Settings; shot 8-settings
+pick Whitespace; shot 9-1-whitespace
+press Drive; shot 9-2-whitespace-drive
+press New; press "New folder"; shot 9-2-1-new-folder
+osascript -e 'tell application "System Events" to key code 53'; sleep 1
+press "Account menu"; press Settings
+pick Classic; shot 9-3-classic
 minimized() { [ "$(osascript -e 'tell application "System Events" to get value of attribute "AXMinimized" of window 1 of (first process whose unix id is '"$(window_pid)"')' 2> /dev/null)" = "$1" ]; }
 keys m
 check "Cmd+M minimizes a frameless window" until_ok 5 minimized true

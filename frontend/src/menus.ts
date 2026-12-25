@@ -1,4 +1,4 @@
-import { Download, Eye, FileArchive, History, Link2, FolderInput, FolderOpen, PencilLine, RotateCcw, ShieldCheck, Star, StarOff, Trash2, X } from 'lucide-react'
+import { Download, Eye, FileArchive, History, Link2, FolderInput, FolderOpen, Inbox, PencilLine, RotateCcw, ShieldCheck, Star, StarOff, Trash2, X } from 'lucide-react'
 import type { FileInfo, FolderInfo } from './api'
 
 export type MenuAction =
@@ -13,40 +13,55 @@ export type MenuAction =
   | 'delete'
   | 'star'
   | 'versions'
+  | 'receive'
 
-export interface MenuItem {
-  action: MenuAction
+export interface MenuItem<A extends string = MenuAction> {
+  action: A
   label: string
   Icon: typeof Eye
   danger?: boolean
+  /** one of a set of choices: whether it is the one in use */
+  checked?: boolean
 }
+/** '-' is a thin line between the parts of a menu */
+export type MenuItems<A extends string = MenuAction> = (MenuItem<A> | '-')[]
 
-export function fileMenu(f: FileInfo): MenuItem[] {
+export function fileMenu(f: FileInfo): MenuItems {
   return [
     { action: 'open', label: 'Open', Icon: Eye },
     { action: 'save', label: 'Download', Icon: Download },
     { action: 'share', label: 'Share link', Icon: Link2 },
+    '-',
     f.starred
       ? { action: 'star', label: 'Remove star', Icon: StarOff }
       : { action: 'star', label: 'Add star', Icon: Star },
     { action: 'rename', label: 'Rename', Icon: PencilLine },
     { action: 'move', label: 'Move to…', Icon: FolderInput },
+    '-',
     { action: 'versions', label: f.versions ? `Version history (${f.versions})` : 'Version history', Icon: History },
     { action: 'check', label: 'Check integrity', Icon: ShieldCheck },
+    '-',
     { action: 'trash', label: 'Move to trash', Icon: Trash2, danger: true },
   ]
 }
 
-export const FOLDER_MENU: MenuItem[] = [
+/** QuickSharDs (people send you files through a link) is finished but switched off
+    for now: this one line brings its screens back. See docs/QUICKSHARDS.md. */
+export const QUICKSHARDS: boolean = false
+
+export const FOLDER_MENU: MenuItems = [
   { action: 'open', label: 'Open', Icon: FolderOpen },
   { action: 'save', label: 'Download as .zip', Icon: FileArchive },
   { action: 'share', label: 'Share link', Icon: Link2 },
+  ...(QUICKSHARDS ? [{ action: 'receive', label: 'Receive files here', Icon: Inbox } as const] : []),
+  '-',
   { action: 'rename', label: 'Rename', Icon: PencilLine },
   { action: 'move', label: 'Move to…', Icon: FolderInput },
+  '-',
   { action: 'trash', label: 'Move to trash', Icon: Trash2, danger: true },
 ]
 
-export const TRASH_MENU: MenuItem[] = [
+export const TRASH_MENU: MenuItems = [
   { action: 'restore', label: 'Restore', Icon: RotateCcw },
   { action: 'delete', label: 'Delete forever', Icon: X, danger: true },
 ]

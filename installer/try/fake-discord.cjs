@@ -12,11 +12,44 @@ const OTHER = 'OTHER.token-of-a-second-bot-00000'
 let nextId = 10000
 let joined = false
 const channels = []
+const webhooks = {} // id -> { token, channel }
 const messages = {}
 const files = {}
 
+function messageCall(method, channel, id, headers, body, hook) {
+  const list = messages[channel]
+  if (!list) return [404, {}]
+  if (method === 'POST') {
+    const msg = { id: String(++nextId), channel_id: channel, author: { id: hook ?? APP }, content: '', attachments: [] }
+    if (hook) msg.webhook_id = hook
+    if ((headers['content-type'] ?? '').includes('multipart')) {
+      const text = body.toString('latin1')
+      const filename = text.match(/name="files\[0\]"; filename="([^"]+)"/)[1]
+      const from = text.indexOf('\r\n\r\n', text.indexOf('files[0]"; filename')) + 4
+      const data = body.subarray(from, text.lastIndexOf('\r\n--'))
+      const at = `/cdn/${msg.id}/${filename}`
+      files[at] = data
+      msg.author.username = text.match(/"username":"([^"]+)"/)?.[1]
+      msg.attachments = [{ id: msg.id, filename, size: data.length, url: `http://127.0.0.1:${port}${at}` }]
+    } else msg.content = JSON.parse(body).content
+    list.push(msg)
+    return [200, msg]
+  }
+  if (!id) return [200, [...list].reverse()]
+  const i = list.findIndex((x) => x.id === id)
+  if (method === 'DELETE') return list.splice(i, i < 0 ? 0 : 1), [204]
+  return i < 0 ? [404, {}] : [200, list[i]]
+}
+
 function answer(method, path, headers, body) {
   if (path === '/__join') return (joined = true), [200, {}]
+  const hook = path.match(/^\/webhooks\/(\d+)\/([^/]+)(?:\/messages\/(\d+))?$/)
+  if (hook) {
+    const [, id, token, message] = hook
+    if (webhooks[id]?.token !== token) return [404, {}]
+    if (method === 'DELETE' && !message) return delete webhooks[id], [204]
+    return messageCall(method, webhooks[id].channel, message, headers, body, id)
+  }
   if (path === '/oauth2/token') return [200, { access_token: 'a', token_type: 'Bearer' }]
   if (path === '/oauth2/token/revoke') return [200, {}]
   if (headers.authorization === 'Bearer a') return [200, { id: '80351110224678912', username: 'nelly', global_name: 'Nelly', avatar: null }]
@@ -36,28 +69,19 @@ function answer(method, path, headers, body) {
     return [201, channel]
   }
   const m = path.match(/^\/channels\/(\d+)\/messages(?:\/(\d+))?/)
-  if (m) {
-    const list = messages[m[1]] ?? []
-    if (method === 'POST') {
-      const msg = { id: String(++nextId), channel_id: m[1], author: { id: APP }, content: '', attachments: [] }
-      if ((headers['content-type'] ?? '').includes('multipart')) {
-        const text = body.toString('latin1')
-        const filename = text.match(/name="files\[0\]"; filename="([^"]+)"/)[1]
-        const from = text.indexOf('\r\n\r\n', text.indexOf('files[0]"')) + 4
-        const data = body.subarray(from, text.lastIndexOf('\r\n--'))
-        const at = `/cdn/${msg.id}/${filename}`
-        files[at] = data
-        msg.attachments = [{ id: msg.id, filename, size: data.length, url: `http://127.0.0.1:${port}${at}` }]
-      } else msg.content = JSON.parse(body).content
-      list.push(msg)
-      return [200, msg]
-    }
-    if (!m[2]) return [200, [...list].reverse()]
-    const i = list.findIndex((x) => x.id === m[2])
-    if (method === 'DELETE') return list.splice(i, i < 0 ? 0 : 1), [204]
-    return i < 0 ? [404, {}] : [200, list[i]]
+  if (m) return messageCall(method, m[1], m[2], headers, body)
+  const w = path.match(/^\/channels\/(\d+)\/webhooks$/)
+  if (w) {
+    const hook = { id: String(++nextId), token: `hook-token-${nextId}-${'x'.repeat(40)}` }
+    webhooks[hook.id] = { token: hook.token, channel: w[1] }
+    return [200, hook]
   }
   const c = path.match(/^\/channels\/(\d+)$/)
+  if (c && method === 'DELETE') {
+    channels.splice(channels.findIndex((x) => x.id === c[1]) >>> 0, 1)
+    delete messages[c[1]]
+    return [200, {}]
+  }
   return c ? [200, channels.find((x) => x.id === c[1]) ?? {}] : [404, {}]
 }
 
@@ -71,6 +95,8 @@ http
         res.writeHead(files[path] ? 200 : 404)
         return res.end(files[path])
       }
+      // like Discord, webhooks can be used from any web page
+      if (path.startsWith('/webhooks/')) res.setHeader('access-control-allow-origin', '*')
       const [status, value] = answer(req.method, path, req.headers, Buffer.concat(parts))
       res.writeHead(status, { 'content-type': 'application/json' })
       res.end(value === undefined ? undefined : JSON.stringify(value))

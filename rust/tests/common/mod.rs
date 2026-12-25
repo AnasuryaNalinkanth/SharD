@@ -267,6 +267,9 @@ fn post_message(s: &mut FakeState, base: &str, cid: &str, headers: &HeaderMap, b
     s.blobs.insert(key.clone(), data);
     let mut msg = json!({"id": mid, "channel_id": cid, "author": {"id": author}, "content": "",
                          "attachments": [{"id": mid, "filename": filename, "size": size, "url": format!("{base}/cdn{key}")}]});
+    if let Some(name) = payload.get("username") {
+        msg["author"]["username"] = name.clone();
+    }
     if let Some(w) = webhook {
         msg["webhook_id"] = json!(w);
     }
@@ -549,7 +552,7 @@ pub async fn serve(state: Arc<shard::app::state::AppState>, api_net: Option<Net>
         api.make_setup = Box::new(move |t| shard::storage::discord::DiscordSetup::new(&n1, t));
         api.make_adapter = Box::new(move |t, ch, cap| Ok(Arc::new(shard::storage::discord::DiscordStorage::new(&n2, t, ch, cap)?) as DynStorage));
     }
-    api.open_dir = None;
+    api.open_dir = Some(state.root.join("open"));
     let app = shard::app::api::router(Arc::new(api));
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", l.local_addr().unwrap());

@@ -117,6 +117,13 @@ jobs:
           name: SharD-${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
           path: dist
 
+      # these runners have Defender switched off; a person's PC has it on
+      - name: Turn the antivirus on
+        shell: pwsh
+        run: |
+          Set-MpPreference -DisableRealtimeMonitoring $false -DisableScriptScanning $false -DisableIOAVProtection $false
+          Get-MpComputerStatus | Format-List AMServiceEnabled, AntivirusEnabled, RealTimeProtectionEnabled, AntivirusSignatureLastUpdated
+
       - name: Set it up and use it
         shell: bash
         run: |
@@ -149,7 +156,8 @@ jobs:
       - name: Install it and use it
         env:
           GH_TOKEN: ${{ github.token }} # public downloads without the shared hourly limit
-        run: installer/macos/smoke-test.sh dist/SharD-macOS.dmg try-screenshots
+        run: |
+          installer/macos/smoke-test.sh dist/SharD-macOS.dmg try-screenshots
 
       - uses: actions/upload-artifact@v4
         if: always()

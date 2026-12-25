@@ -7,7 +7,8 @@
 @import '@fontsource/ibm-plex-mono/500.css';
 
 /*
- * SharD tokens. Six named colours, each with a light and a dark value:
+ * SharD tokens. Six named colours; every look in themes.css sets its own values,
+ * these are only what it starts from:
  *   paper   the page and quiet surfaces (cool grey, never cream)
  *   ink     text and the strongest lines
  *   stone   secondary text, hairlines, raised surfaces
@@ -31,42 +32,6 @@
   --brick: #b2362e;
   --amber: #8a5800;
   --scrim: rgb(16 24 28 / 0.72);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) {
-    --paper: #11171b;
-    --paper-raised: #172025;
-    --stone: #1f2a30;
-    --stone-line: #2b3840;
-    --stone-text: #93a4ac;
-    --ink: #e7edef;
-    --lagoon: #6fcabd;
-    --lagoon-deep: #8fd8cd;
-    --lagoon-wash: rgb(111 202 189 / 0.14);
-    --on-lagoon: #06221f;
-    --brick: #f08378;
-    --amber: #e3b45a;
-    --scrim: rgb(5 8 10 / 0.84);
-    color-scheme: dark;
-  }
-}
-
-:root[data-theme='dark'] {
-  --paper: #11171b;
-  --paper-raised: #172025;
-  --stone: #1f2a30;
-  --stone-line: #2b3840;
-  --stone-text: #93a4ac;
-  --ink: #e7edef;
-  --lagoon: #6fcabd;
-  --lagoon-deep: #8fd8cd;
-  --lagoon-wash: rgb(111 202 189 / 0.14);
-  --on-lagoon: #06221f;
-  --brick: #f08378;
-  --amber: #e3b45a;
-  --scrim: rgb(5 8 10 / 0.84);
-  color-scheme: dark;
 }
 
 :root {

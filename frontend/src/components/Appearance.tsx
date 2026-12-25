@@ -1,25 +1,30 @@
 import { Check } from 'lucide-react'
-import { OS, PC } from '../platform'
+import { PC } from '../platform'
 
-export type Theme = 'system' | 'light' | 'dark' | 'classic' | 'luna' | 'aero' | 'minimal' | 'apple' | 'mono' | 'discord'
+export type Theme = 'mono' | 'whitespace' | 'classic' | 'luna' | 'aero' | 'minimal' | 'apple' | 'discord'
 
 export type ThemeGroup = 'Default' | 'Retro' | 'Future' | 'Other'
 
 export const THEMES: { id: Theme; label: string; blurb: string; group: ThemeGroup }[] = [
-  { id: 'system', label: 'System default', blurb: `Light or dark, following ${OS}`, group: 'Default' },
-  { id: 'light', label: 'Default light', blurb: 'The everyday SharD look', group: 'Default' },
-  { id: 'dark', label: 'Default dark', blurb: 'Easy on the eyes at night', group: 'Default' },
+  { id: 'mono', label: 'Monochrome', blurb: 'True black with white and greys, nothing else', group: 'Default' },
+  { id: 'whitespace', label: 'Whitespace', blurb: 'Monochrome turned light: white, black and greys', group: 'Default' },
   { id: 'classic', label: 'Classic', blurb: 'Grey bevels, navy title bar and pixel icons', group: 'Retro' },
   { id: 'luna', label: 'Luna', blurb: 'Blue title bar, task pane and beige toolbars', group: 'Retro' },
   { id: 'aero', label: 'Aero', blurb: 'Light glass frame and a media-player control bar', group: 'Retro' },
   { id: 'minimal', label: 'Minimalistic', blurb: 'Soft graphite cards, one lime accent, smooth motion', group: 'Future' },
   { id: 'apple', label: 'Apple', blurb: 'Liquid-glass buttons and panels that flow and spring', group: 'Future' },
-  { id: 'mono', label: 'Monochrome', blurb: 'True black with white and greys, nothing else', group: 'Future' },
   { id: 'discord', label: 'Discord', blurb: 'Dark greys, blurple and a channel-list sidebar', group: 'Other' },
 ]
 
-export function isTheme(v: string | null): v is Theme {
-  return THEMES.some((t) => t.id === v)
+/**
+ * The look to start with: the one picked on this computer, else Monochrome.
+ * Looks that are gone move over: "Default light" to Whitespace, "Default dark"
+ * and "System default" to Monochrome.
+ */
+export function savedTheme(): Theme {
+  const saved = localStorage.getItem('shard-theme')
+  if (saved === 'light') return 'whitespace'
+  return THEMES.find((t) => t.id === saved)?.id ?? 'mono'
 }
 
 /** Settings > Appearance: pick a look; the choice is remembered on this PC. */

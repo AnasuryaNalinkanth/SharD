@@ -56,6 +56,12 @@ never deleted.
   album and playlist changes made under 0.11.0 are then lost (the files
   themselves are not).
 
+- **Next version: who sent a file** ("Shard by") is new in `index.db`
+  (schema 3), added on the first start. 0.11 to 0.13 then say the file list
+  "was made by a newer SharD". To go back, close SharD, copy the
+  `users\<discord id>` folder, and run
+  `UPDATE meta SET value = '2' WHERE key = 'schema_version';` on `index.db`.
+
 ## Can't sign in
 
 - **Lost or wrong Application ID:** on the sign-in screen use **Change Discord

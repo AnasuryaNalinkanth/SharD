@@ -1,26 +1,22 @@
 /**
- * The window the retro themes draw around SharD: a period title bar with
- * caption buttons, a menu bar, and a status bar. In the desktop app the
- * Windows frame is hidden while a retro theme is on, so this frame is the
+ * The window every look draws around SharD: a title bar with caption buttons,
+ * and for the period looks a menu bar and a status bar. In the desktop app the
+ * system's frame is hidden while SharD is signed in, so this frame is the
  * real one: it drags, resizes, minimises, maximises and closes the window.
  */
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Theme } from './Appearance'
 import { RetroIcon, RetroIconDefs } from './RetroIcons'
 
-/** looks that draw their own window (every one but the three defaults) */
-export type Framed = 'classic' | 'luna' | 'aero' | 'minimal' | 'apple' | 'mono' | 'discord'
 export type Retro = 'classic' | 'luna' | 'aero'
-const FRAMED: readonly Theme[] = ['classic', 'luna', 'aero', 'minimal', 'apple', 'mono', 'discord']
 const RETRO: readonly Theme[] = ['classic', 'luna', 'aero']
-export const isFramed = (t: Theme): t is Framed => FRAMED.includes(t)
 /** the period looks, which also swap in period icons */
 export const isRetro = (t: Theme): t is Retro => RETRO.includes(t)
 /** a menu bar and a status bar are period furniture; Apple keeps a dock instead */
-const MENUBAR: readonly Framed[] = ['classic', 'luna', 'aero']
-const BOTTOM: readonly Framed[] = ['classic', 'luna', 'aero', 'apple']
+const MENUBAR: readonly Theme[] = ['classic', 'luna', 'aero']
+const BOTTOM: readonly Theme[] = ['classic', 'luna', 'aero', 'apple']
 
-export const ThemeContext = createContext<Theme>('system')
+export const ThemeContext = createContext<Theme>('mono')
 /** The period theme in use (for icons), or null. */
 export function useRetro(): Retro | null {
   const t = useContext(ThemeContext)
@@ -31,16 +27,18 @@ type Bridge = Record<string, ((...a: unknown[]) => Promise<unknown>) | undefined
 const bridge = (): Bridge | undefined => (window as unknown as { pywebview?: { api: Bridge } }).pywebview?.api
 const win = (m: string, arg?: unknown) => void bridge()?.[m]?.(arg)
 
-/** Hide the Windows frame while a retro frame is drawn (desktop app only). */
-export function useNativeFrame(retro: boolean) {
+/** Hide the system's window frame while SharD draws its own (desktop app only). */
+export function useOwnFrame() {
   useEffect(() => {
-    const set = () => win('window_frame', !retro)
-    if (bridge()) set()
-    window.addEventListener('pywebviewready', set)
-    return () => window.removeEventListener('pywebviewready', set)
-  }, [retro])
-  // signed out (or anything else unmounting the app): give the Windows frame back
-  useEffect(() => () => win('window_frame', true), [])
+    const hide = () => win('window_frame', false)
+    if (bridge()) hide()
+    window.addEventListener('pywebviewready', hide)
+    return () => {
+      window.removeEventListener('pywebviewready', hide)
+      // signed out (or anything else unmounting the app): give the system's frame back
+      win('window_frame', true)
+    }
+  }, [])
 }
 
 export type MenuItem = { label: string; onSelect: () => void; disabled?: boolean; checked?: boolean } | '-'
@@ -107,7 +105,7 @@ function MenuBar({ menus }: { menus: Menu[] }) {
 
 const EDGES = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'] as const
 
-function Caption({ retro }: { retro: Framed }) {
+function Caption() {
   const btn = (kind: 'min' | 'max' | 'close', label: string) => (
     <button
       type="button"
@@ -121,7 +119,7 @@ function Caption({ retro }: { retro: Framed }) {
     </button>
   )
   return (
-    <div className={`retro-caps retro-caps-${retro}`}>
+    <div className="retro-caps">
       {btn('min', 'Minimize')}
       {btn('max', 'Maximize')}
       {btn('close', 'Close')}
@@ -140,7 +138,7 @@ function SmallControl({ c }: { c: Control }) {
 }
 
 export function RetroFrame({
-  retro,
+  look,
   title,
   menus,
   status,
@@ -148,7 +146,7 @@ export function RetroFrame({
   side,
   children,
 }: {
-  retro: Framed
+  look: Theme
   title: string
   menus: Menu[]
   status: ReactNode[]
@@ -160,8 +158,8 @@ export function RetroFrame({
 }) {
   const desktop = !!bridge()
   return (
-    <div className={`retro-window retro-${retro}`}>
-      {(retro === 'luna' || retro === 'aero') && <RetroIconDefs />}
+    <div className={`retro-window retro-${look === 'whitespace' ? 'mono' : look}`}>
+      {(look === 'luna' || look === 'aero') && <RetroIconDefs />}
       {desktop &&
         EDGES.map((d) => (
           <div key={d} className={`retro-edge retro-edge-${d}`} onMouseDown={(e) => e.button === 0 && win('window_resize', d)} aria-hidden />
@@ -171,13 +169,13 @@ export function RetroFrame({
         onMouseDown={(e) => e.button === 0 && e.detail === 1 && win('window_drag')}
         onDoubleClick={() => win('window_max')}
       >
-        {isRetro(retro) ? <RetroIcon name="app" size={16} className="retro-title-icon" /> : <img src="/favicon.svg" alt="" className="retro-title-icon size-4" />}
+        {isRetro(look) ? <RetroIcon name="app" size={16} className="retro-title-icon" /> : <img src="/favicon.svg" alt="" className="retro-title-icon size-4" />}
         <span className="retro-title-text">{title}</span>
-        <Caption retro={retro} />
+        <Caption />
       </div>
-      {MENUBAR.includes(retro) && <MenuBar menus={menus} />}
+      {MENUBAR.includes(look) && <MenuBar menus={menus} />}
       <div className="retro-client">{children}</div>
-      {BOTTOM.includes(retro) && (
+      {BOTTOM.includes(look) && (
       <div className="retro-statusbar" role="status">
         {status.map((s, i) => (
           <span key={i} className="retro-status-cell">

@@ -3,6 +3,75 @@
 What changed in each SharD release. The full story, with test results, is in
 [docs/DEVLOG.md](docs/DEVLOG.md); what's next is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
+## Unreleased
+
+- **Monochrome is the look SharD starts with,** and **Whitespace** is its new
+  light edition: the same window in white, black and greys.
+- **Default light, Default dark and System default are gone.** If you used
+  Default light you get Whitespace; Default dark and System default become
+  Monochrome. Any other look you picked stays as it is. Change it in
+  Settings > Appearance.
+- **The sidebar is in groups:** Files, Media, Share and sync, then Transfers and
+  Trash. It has 10 items instead of 13.
+- **Your name at the bottom opens a menu** with Settings, Security, themes, Check
+  for updates and Sign out.
+- **New replaces Upload** and holds Upload files, New folder and Import from
+  YouTube. Dropping files anywhere still uploads them.
+- Right-click menus are split into parts, and the menu bar in Classic, Luna and
+  Aero has a Go menu for the pages.
+
+### Security
+- **A share link can't be changed by the people who have it.** Anyone holding a
+  link could replace its file list for everybody else. The link's key now
+  vouches for the list, and SharD refuses one that was changed. This protects
+  links made from this version on, when both people have it; the links look
+  the same and older versions still open them.
+- **A crafted share link can't crash SharD** (serde_json, RUSTSEC-2026-0650).
+- **The window never leaves SharD.** Web links inside a PDF open in your
+  browser, and the page has a strict content security policy.
+- "Open in my player" refuses SVG pictures and playlists, which can run code or
+  load things from the internet.
+- The local server answers only to 127.0.0.1 and localhost (DNS rebinding).
+- A malformed file type in a share link no longer breaks its preview.
+
+### Photos and videos lose their metadata
+- **Location, camera, author, dates and editing details are removed from every
+  photo and video before it is encrypted,** so nobody you share it with gets
+  them. Uploads, folder sync, saved links and YouTube imports alike.
+- Pictures and sound aren't touched: nothing is compressed again. Photos still
+  show the right way up with the right colours, motion photos keep their clip,
+  and the files on your computer stay as they were.
+- Photos are still sorted by the date they were taken. SharD reads it first and
+  keeps it in your own file list. Videos now get their recording date too.
+- Works with JPEG, PNG, HEIC, AVIF, WebP, GIF, TIFF and JPEG XL, and with MP4,
+  MOV, 3GP, MKV, WebM, AVI and WMV. Raw photos lose location and dates, but
+  keep the camera details they are developed with. Transfers says so when a
+  file could only be cleaned partly or not at all (SVG, FLV, MPEG, Fuji RAF).
+- On by default; turn it off under **Settings > Privacy**.
+- Files already in SharD stay as they are; upload them again to clean them.
+- The extra HDR brightness that some phones add to a JPEG goes with the
+  metadata; the normal picture is unchanged.
+
+### Files from other people
+- **A warning before you download something that can run.** Programs, apps
+  (.exe, .apk, .dmg), scripts, shortcuts and Office files with macros that came
+  through a link are named before they are saved. You decide.
+- **Windows: your own antivirus checks them** (Defender or whichever you have).
+  If it finds something, the download waits in Transfers for you to delete it or
+  keep it anyway.
+- **They are marked as coming from the internet**, so Windows and macOS show
+  their own warnings when you open them.
+- Your own files are never scanned, and nothing runs in the background. Files
+  you added from links before this version aren't known to be someone else's.
+- Invisible characters that make "photo.exe" look like a picture are removed
+  from file names.
+
+### Shard by
+- **Files from someone else say who sent them.** "Shard by: @username" on files
+  you add from a share link, with the sharer's Discord username.
+- The line stays with the file, on a new computer too. Files you added before
+  this update don't have it.
+
 ## 0.13.0 (2026-12-24)
 
 ### Setting up, from start to finish

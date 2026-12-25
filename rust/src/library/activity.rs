@@ -38,6 +38,10 @@ pub const TYPES: &[(&str, &str)] = &[
     ("share_expired", "sharing"),
     ("link_opened", "sharing"),
     ("link_saved", "sharing"),
+    ("receive_created", "sharing"),
+    ("receive_closed", "sharing"),
+    ("receive_refused", "sharing"),
+    ("received", "sharing"),
     ("sync_started", "sync"),
     ("sync_stopped", "sync"),
     ("sync_paused", "sync"),
@@ -49,6 +53,7 @@ pub const TYPES: &[(&str, &str)] = &[
     ("recovery_key_viewed", "security"),
     ("recovery_key_added", "security"),
     ("library_restored", "security"),
+    ("privacy_settings", "security"),
     ("app_updated", "app"),
 ];
 pub const CATEGORIES: &[&str] = &["account", "files", "sharing", "sync", "security", "app"];
