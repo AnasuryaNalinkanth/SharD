@@ -15,7 +15,7 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, formatBytes, formatTime, type FileInfo, type PieceMap } from '../api'
-import { isAndroid, isMac, PC } from '../platform'
+import { isPhone, isMac, PC } from '../platform'
 
 const POS_KEY = 'shard-video-pos'
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
@@ -248,7 +248,7 @@ export function VideoPlayer({ file, onLoaded, onFailed }: { file: FileInfo; onLo
         autoPlay
         playsInline
         // a tap first shows the controls
-        onClick={isAndroid && !shown && playing ? poke : toggle}
+        onClick={isPhone && !shown && playing ? poke : toggle}
         onDoubleClick={() => void toggleFull()}
         onLoadedMetadata={onMeta}
         onLoadedData={onLoaded}

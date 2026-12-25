@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { Check } from 'lucide-react'
 import type { MenuItems } from '../menus'
-import { isAndroid } from '../platform'
+import { isPhone } from '../platform'
 
 interface Props<A extends string> {
   x: number
@@ -41,7 +41,7 @@ export function ContextMenu<A extends string>({ x, y, up, label, items, onAction
 
   const left = Math.min(x, window.innerWidth - 232)
   const lines = items.filter((i) => i === '-').length
-  const height = (items.length - lines) * (isAndroid ? 44 : 34) + lines * 9 + 12
+  const height = (items.length - lines) * (isPhone ? 44 : 34) + lines * 9 + 12
   const at = up ? { left, bottom: window.innerHeight - y } : { left, top: Math.min(y, window.innerHeight - height) }
 
   return (
@@ -71,7 +71,7 @@ export function ContextMenu<A extends string>({ x, y, up, label, items, onAction
             onClose()
             onAction(action)
           }}
-          className={`flex w-full items-center gap-2.5 rounded-md px-2.5 ${isAndroid ? 'py-[11px]' : 'py-1.5'} text-sm hover:bg-surface-2 focus-visible:bg-surface-2 focus-visible:outline-none ${danger ? 'text-danger' : ''}`}
+          className={`flex w-full items-center gap-2.5 rounded-md px-2.5 ${isPhone ? 'py-[11px]' : 'py-1.5'} text-sm hover:bg-surface-2 focus-visible:bg-surface-2 focus-visible:outline-none ${danger ? 'text-danger' : ''}`}
         >
           <Icon size={16} strokeWidth={1.8} aria-hidden />
           <span className="flex-1 text-left">{label}</span>

@@ -2994,6 +2994,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "shard-ios"
+version = "0.0.0"
+dependencies = [
+ "include_dir",
+ "serde_json",
+ "shard",
+ "tokio",
+]
+
+[[package]]
 name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

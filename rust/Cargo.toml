@@ -1,7 +1,7 @@
-# rust/android is the library inside the Android app; plain cargo commands here
-# leave it out
+# rust/android and rust/ios are the libraries inside the phone apps; plain cargo
+# commands here leave them out
 [workspace]
-members = ["android"]
+members = ["android", "ios"]
 default-members = ["."]
 
 [package]

@@ -14,7 +14,7 @@ use crate::error::Result;
 /// What messages call this computer.
 pub const PC: &str = if cfg!(target_os = "macos") {
     "Mac"
-} else if cfg!(target_os = "android") {
+} else if cfg!(any(target_os = "android", target_os = "ios")) {
     "phone"
 } else {
     "PC"

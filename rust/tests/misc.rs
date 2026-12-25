@@ -642,7 +642,7 @@ async fn updates_installed_copies_run_the_setup() {
 async fn updates_on_android_link_to_the_apk() {
     let android = |base: &str| {
         let mut u = updater(base, "0.13.0", None, Arc::new(std::sync::Mutex::new(vec![])));
-        u.android = true;
+        u.phone = Some(shard::updates::ANDROID_ASSET);
         u
     };
     // a release without an Android download isn't offered
@@ -709,7 +709,7 @@ async fn updates_on_a_mac_swap_the_app() {
 #[test]
 fn apps_are_never_opened_for_installation() {
     use shard::library::may_open_elsewhere;
-    for name in ["game.apk", "Game.APK", "holiday.jpg.apk", "game.xapk", "game.apks"] {
+    for name in ["game.apk", "Game.APK", "holiday.jpg.apk", "game.xapk", "game.apks", "game.ipa"] {
         assert!(may_open_elsewhere(name, "other", true).is_err(), "{name}");
         assert!(may_open_elsewhere(name, "image", false).is_err(), "{name}");
     }

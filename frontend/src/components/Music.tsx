@@ -26,7 +26,7 @@ import {
   MonitorPlay,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { isAndroid } from '../platform'
+import { isPhone } from '../platform'
 import { api, formatTime, type Playlist, type Track } from '../api'
 import { player, usePlayer } from '../player'
 import { Modal, NameDialog } from './Dialogs'
@@ -199,8 +199,8 @@ function SongList({
             key={`${t.id}-${i}`}
             role="row"
             tabIndex={0}
-            onClick={isAndroid ? () => player.playList(tracks, i, false) : undefined}
-            onDoubleClick={isAndroid ? undefined : () => player.playList(tracks, i, false)}
+            onClick={isPhone ? () => player.playList(tracks, i, false) : undefined}
+            onDoubleClick={isPhone ? undefined : () => player.playList(tracks, i, false)}
             onKeyDown={(e) => e.key === 'Enter' && player.playList(tracks, i, false)}
             onContextMenu={(e) => {
               e.preventDefault()

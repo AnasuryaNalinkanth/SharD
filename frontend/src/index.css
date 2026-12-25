@@ -113,32 +113,33 @@ body {
   outline-offset: 2px;
 }
 
-/* Android: no grey flash or text selection when touching and holding, and the
+/* On a phone: no grey flash or text selection when touching and holding, and the
    window frames of some looks are left out, so the names they carry come back */
-.android {
+.phone {
   -webkit-tap-highlight-color: transparent;
 }
-.android body {
+.phone body {
+  -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
   overscroll-behavior: none;
 }
-.android :is(input, textarea, .select-all, code) {
+.phone :is(input, textarea, .select-all, code) {
   -webkit-user-select: text;
   user-select: text;
 }
 /* no room for the Discord look's server rail */
-.android .retro-discord .retro-client > div {
+.phone .retro-discord .retro-client > div {
   padding-left: 0;
 }
-.android .retro-discord .retro-client > div::before,
-.android .retro-discord .retro-client > div::after {
+.phone .retro-discord .retro-client > div::before,
+.phone .retro-discord .retro-client > div::after {
   display: none;
 }
-.android .retro-window header > h1 {
+.phone .retro-window header > h1 {
   display: block;
 }
-.android .retro-window aside > div:first-child {
+.phone .retro-window aside > div:first-child {
   display: flex;
 }
 

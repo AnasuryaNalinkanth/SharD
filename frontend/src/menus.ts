@@ -1,6 +1,6 @@
 import { CircleCheck, Download, Eye, FileArchive, History, Link2, FolderInput, FolderOpen, PencilLine, RotateCcw, ShieldCheck, Star, StarOff, Trash2, X } from 'lucide-react'
 import type { FileInfo, FolderInfo } from './api'
-import { isAndroid } from './platform'
+import { isPhone } from './platform'
 
 export type MenuAction =
   | 'open'
@@ -28,7 +28,7 @@ export interface MenuItem<A extends string = MenuAction> {
 export type MenuItems<A extends string = MenuAction> = (MenuItem<A> | '-')[]
 
 /** With a mouse, the check mark on each item (or Ctrl-click) starts a selection. */
-const SELECT: MenuItem[] = isAndroid ? [{ action: 'select', label: 'Select', Icon: CircleCheck }] : []
+const SELECT: MenuItem[] = isPhone ? [{ action: 'select', label: 'Select', Icon: CircleCheck }] : []
 
 export function fileMenu(f: FileInfo): MenuItems {
   return [

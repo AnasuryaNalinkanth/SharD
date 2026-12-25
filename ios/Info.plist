@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- build-ios.sh fills in @VERSION@, @IOS@, @PLATFORM@ and @SDK@ -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>SharD</string>
+	<key>CFBundleDisplayName</key>
+	<string>SharD</string>
+	<key>CFBundleIdentifier</key>
+	<string>io.github.anasuryanalinkanth.shard</string>
+	<key>CFBundleExecutable</key>
+	<string>SharD</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@VERSION@</string>
+	<key>CFBundleSupportedPlatforms</key>
+	<array>
+		<string>@PLATFORM@</string>
+	</array>
+	<key>DTPlatformName</key>
+	<string>@SDK@</string>
+	<key>MinimumOSVersion</key>
+	<string>@IOS@</string>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
+	<!-- iPhone and iPad -->
+	<key>UIDeviceFamily</key>
+	<array>
+		<integer>1</integer>
+		<integer>2</integer>
+	</array>
+	<key>UIRequiredDeviceCapabilities</key>
+	<array>
+		<string>arm64</string>
+	</array>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>UILaunchScreen</key>
+	<dict/>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+		<key>UISceneConfigurations</key>
+		<dict>
+			<key>UIWindowSceneSessionRoleApplication</key>
+			<array>
+				<dict>
+					<key>UISceneConfigurationName</key>
+					<string>SharD</string>
+					<key>UISceneDelegateClassName</key>
+					<string>SharD.Scene</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
+	<!-- music goes on with the screen off -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
+	<!-- downloads show up in the Files app, under On My iPhone > SharD -->
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
+	<!-- the interface comes from SharD's own server on 127.0.0.1 -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<!-- shown by iOS when it asks for permission -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>SharD transfers files directly between your own devices when they are on the same network.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Take a photo or video to upload it to SharD.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Record sound with a video you take to upload it to SharD.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Save pictures and videos from SharD to your photos.</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>MIT License</string>
+</dict>
+</plist>

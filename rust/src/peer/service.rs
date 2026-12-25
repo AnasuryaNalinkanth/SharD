@@ -54,8 +54,8 @@ pub fn local_ipv4s() -> Vec<String> {
         }
     }
     // (macOS has only Bonjour names, and looking one up can stall for seconds;
-    // Android's is just the phone's model, nothing to look up)
-    #[cfg(not(any(target_os = "macos", target_os = "android")))]
+    // a phone's is just its model, nothing to look up)
+    #[cfg(not(any(target_os = "macos", target_os = "android", target_os = "ios")))]
     if let Ok(host) = hostname() {
         if let Ok(addrs) = std::net::ToSocketAddrs::to_socket_addrs(&(host.as_str(), 0)) {
             for a in addrs {

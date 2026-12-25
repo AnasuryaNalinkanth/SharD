@@ -66,8 +66,8 @@ import { ImportView } from './components/Import'
 import { player } from './player'
 import type { Track } from './api'
 import { ask } from './components/Ask'
-import { isAndroid, MENU_CLICK, PC, place } from './platform'
-import { closeTopmost, setWorking } from './android'
+import { isPhone, MENU_CLICK, PC, place } from './platform'
+import { closeTopmost, setWorking } from './phone'
 
 type View = 'drive' | 'recent' | 'starred' | 'photos' | 'videos' | 'music' | 'import' | 'sharing' | 'sync' | 'trash' | 'transfers' | 'security' | 'settings'
 type SecurityTab = 'activity' | 'key'
@@ -151,8 +151,8 @@ type NewAction = 'upload' | 'folder' | 'import'
 const NEW_MENU: MenuItems<NewAction> = [
   { action: 'upload', label: 'Upload files', Icon: Upload },
   { action: 'folder', label: 'New folder', Icon: FolderPlus },
-  // Android doesn't let an app run yt-dlp
-  ...(isAndroid ? [] : (['-', { action: 'import', label: 'Import from YouTube', Icon: MonitorPlay }] as const)),
+  // a phone doesn't let an app run yt-dlp
+  ...(isPhone ? [] : (['-', { action: 'import', label: 'Import from YouTube', Icon: MonitorPlay }] as const)),
 ]
 
 export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut: () => void }) {
@@ -859,15 +859,15 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
       ],
     },
   ]
-  // Android doesn't let an app watch other folders
-  const nav = isAndroid ? allNav.map((g) => ({ ...g, items: g.items.filter((n) => n.id !== 'sync') })) : allNav
+  // a phone doesn't let an app watch other folders
+  const nav = isPhone ? allNav.map((g) => ({ ...g, items: g.items.filter((n) => n.id !== 'sync') })) : allNav
 
   useEffect(() => {
     setWorking(activeTransfers > 0)
   }, [activeTransfers])
   // the phone's Back: close what is open, then up a folder, then Drive, then leave
   useEffect(() => {
-    if (!isAndroid) return
+    if (!isPhone) return
     window.__shardBack = () => {
       if (closeTopmost()) return true
       if (navOpen) setNavOpen(false)
@@ -959,7 +959,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
       onClose={(value) => {
         setSetup(null)
         if (value) saveSetup(value)
-        if (value === 'done') notify(isAndroid ? 'SharD is ready. Press New to add files.' : 'SharD is ready. Drop files anywhere to upload them.')
+        if (value === 'done') notify(isPhone ? 'SharD is ready. Press New to add files.' : 'SharD is ready. Drop files anywhere to upload them.')
       }}
     />
   ) : (
@@ -1327,7 +1327,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
               <AppearanceSettings theme={theme} onChange={setTheme} />
               <UsagePanel usage={usage} provider={storage?.provider} channelId={storage?.channel_id} serverName={storage?.server_name} />
               <StorageSettings onChanged={(s) => setStorage((old) => ({ ...s, setup: old?.setup }))} onConnect={() => setSetup({ start: 'storage', first: false })} onLibraryChanged={() => void refresh()} />
-              {isAndroid && (
+              {isPhone && (
                 <div className="mx-auto mt-5 max-w-2xl">
                   <DirectTransfers notify={notify} />
                 </div>
@@ -1455,7 +1455,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
               ) : view === 'starred' ? (
                 <p className="text-sm text-fg-2">{MENU_CLICK} a file and choose Add star to find it here quickly.</p>
               ) : view === 'recent' ? null : (
-                !searching && !q && <p className="text-sm text-fg-2">{isAndroid ? 'Press New to add files.' : 'Drag files here or use New.'}</p>
+                !searching && !q && <p className="text-sm text-fg-2">{isPhone ? 'Press New to add files.' : 'Drag files here or use New.'}</p>
               )}
             </div>
           ) : view === 'photos' ? (

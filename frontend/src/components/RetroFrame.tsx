@@ -5,7 +5,7 @@
  * real one: it drags, resizes, minimises, maximises and closes the window.
  */
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
-import { isAndroid } from '../platform'
+import { isPhone } from '../platform'
 import type { Theme } from './Appearance'
 import { RetroIcon, RetroIconDefs } from './RetroIcons'
 
@@ -160,7 +160,7 @@ export function RetroFrame({
   const desktop = !!bridge()
   const lookClass = `retro-${look === 'whitespace' ? 'mono' : look}`
   // a phone has no windows: only the look inside the frame
-  if (isAndroid)
+  if (isPhone)
     return (
       <div className={`retro-window ${lookClass}`}>
         {(look === 'luna' || look === 'aero') && <RetroIconDefs />}

@@ -1,4 +1,4 @@
-import { isAndroid, isMac, MENU_CLICK, OS } from '../platform'
+import { isPhone, isMac, MENU_CLICK, OS, isAndroid, isIOS } from '../platform'
 import { ChevronLeft, ChevronRight, Download, ExternalLink, LoaderCircle, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, formatBytes, type FileInfo } from '../api'
@@ -53,7 +53,7 @@ export function Viewer({ file, files, onNavigate, onSave, onClose, onThumbnail }
   const idx = media.findIndex((f) => f.id === file.id)
   const mode = modeFor(file)
   // any other type can open in the app Android has for it
-  const openable = playableKind(file) || isAndroid
+  const openable = playableKind(file) || isPhone
 
   useEffect(() => {
     setLoaded(false)
@@ -66,7 +66,7 @@ export function Viewer({ file, files, onNavigate, onSave, onClose, onThumbnail }
     setOpening(COPYING)
     try {
       await api.openInApp(file.id)
-      setOpening('Opened in another app.')
+      setOpening(isIOS ? null : 'Opened in another app.') // iOS shows its own list of apps
     } catch (e) {
       setOpening((e as Error).message)
     }
@@ -143,7 +143,7 @@ export function Viewer({ file, files, onNavigate, onSave, onClose, onThumbnail }
               <ExternalLink size={16} aria-hidden /> {playable ? 'Open in my video player' : 'Open in another app'}
             </button>
             {opening && <p role="status" className="max-w-xs text-xs">{opening}</p>}
-            <p className="max-w-xs text-xs">Uses the app {OS} opens this type with ({isAndroid ? 'your gallery' : isMac ? 'QuickTime Player' : 'Films & TV'}, VLC…). The copy is deleted after a day.</p>
+            <p className="max-w-xs text-xs">Uses the app {OS} opens this type with ({isAndroid ? 'your gallery' : isIOS ? 'Files' : isMac ? 'QuickTime Player' : 'Films & TV'}, VLC…). The copy is deleted after a day.</p>
           </div>
         )}
         <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-left text-xs">
@@ -193,7 +193,7 @@ export function Viewer({ file, files, onNavigate, onSave, onClose, onThumbnail }
         {!loaded && <p className="text-xs">Fetching the first pieces…</p>}
       </div>
     )
-  } else if (mode === 'pdf' && isAndroid) {
+  } else if (mode === 'pdf' && isPhone) {
     // Android's web view has no PDF viewer of its own
     body = <PdfPages key={file.id} src={api.streamUrl(file.id)} onLoaded={() => setLoaded(true)} onFailed={() => setFailed(true)} />
   } else {

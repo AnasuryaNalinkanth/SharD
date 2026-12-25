@@ -1,0 +1,17 @@
+[package]
+name = "shard-ios"
+version = "0.0.0" # the app's version is rust/Cargo.toml's
+edition = "2021"
+description = "The native library inside the SharD iPhone and iPad app"
+license = "MIT"
+publish = false
+
+[lib]
+name = "shard_ios"
+crate-type = ["staticlib"]
+
+[target.'cfg(target_os = "ios")'.dependencies]
+shard = { path = ".." }
+include_dir = "0.7"
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread"] }

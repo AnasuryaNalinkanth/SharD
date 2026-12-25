@@ -1,7 +1,7 @@
 import { Check, Play, Star } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from 'react'
 import { api, formatBytes, type FileInfo, type FolderInfo } from '../api'
-import { isAndroid } from '../platform'
+import { isPhone } from '../platform'
 import { DRAG_TYPE, fileKey, folderKey, useDropTarget } from '../selection'
 import { FileIcon, FolderIcon } from './FileIcon'
 
@@ -9,7 +9,7 @@ import { FileIcon, FolderIcon } from './FileIcon'
 const WINDOW_AT = 150
 const OVERSCAN = 3
 /** narrowest tile, as in the grid classes below: a phone fits three photos or two files across */
-const TILE = isAndroid ? { photo: 104, file: 140 } : { photo: 150, file: 168 }
+const TILE = isPhone ? { photo: 104, file: 140 } : { photo: 150, file: 168 }
 
 function scrollParent(el: HTMLElement | null): HTMLElement | null {
   for (let p = el?.parentElement; p; p = p.parentElement) {
@@ -211,7 +211,7 @@ export function FileGrid({
   }
   const tick = (key: string) => (e: MouseEvent) => onSelect?.(key, e, ordered)
   // touching and holding opens the menu instead
-  const drag = (key: string) => (dragFor && !isAndroid ? dragFor(key) : undefined)
+  const drag = (key: string) => (dragFor && !isPhone ? dragFor(key) : undefined)
 
   const folderList = folders.length > 0 && (
     <div role="list" aria-label="Folders" className="mb-6 grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-2">
@@ -294,7 +294,7 @@ export function FileGrid({
 
   if (mosaic) {
     return (
-      <Windowed rows={gridRows} className={`grid ${isAndroid ? 'grid-cols-[repeat(auto-fill,minmax(104px,1fr))]' : 'grid-cols-[repeat(auto-fill,minmax(150px,1fr))]'} gap-[3px]`}>
+      <Windowed rows={gridRows} className={`grid ${isPhone ? 'grid-cols-[repeat(auto-fill,minmax(104px,1fr))]' : 'grid-cols-[repeat(auto-fill,minmax(150px,1fr))]'} gap-[3px]`}>
         {files.slice(gridRows.first, gridRows.last).map((f) => {
           const isSel = selected.has(fileKey(f))
           return (
@@ -345,7 +345,7 @@ export function FileGrid({
   return (
     <>
       {folderList}
-      <Windowed rows={gridRows} className={`grid ${isAndroid ? 'grid-cols-[repeat(auto-fill,minmax(140px,1fr))]' : 'grid-cols-[repeat(auto-fill,minmax(168px,1fr))]'} gap-3`}>
+      <Windowed rows={gridRows} className={`grid ${isPhone ? 'grid-cols-[repeat(auto-fill,minmax(140px,1fr))]' : 'grid-cols-[repeat(auto-fill,minmax(168px,1fr))]'} gap-3`}>
         {files.slice(gridRows.first, gridRows.last).map((f) => {
           const isSel = selected.has(fileKey(f))
           return (

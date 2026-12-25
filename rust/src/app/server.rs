@@ -1,5 +1,5 @@
 //! Starts the local server the interface talks to: the desktop apps (main.rs)
-//! and the Android app (rust/android) share this.
+//! and the phone apps (rust/android, rust/ios) share this.
 
 use std::net::TcpListener;
 use std::path::Path;
@@ -26,6 +26,41 @@ pub struct Server {
     /// made fresh for every launch; each /api request must carry it
     pub token: String,
     pub task: tokio::task::JoinHandle<()>,
+    port: u16,
+    app: axum::Router,
+}
+
+fn serve(rt: &Runtime, listener: TcpListener, app: axum::Router) -> tokio::task::JoinHandle<()> {
+    rt.spawn(async move {
+        listener.set_nonblocking(true).unwrap();
+        let l = tokio::net::TcpListener::from_std(listener).unwrap();
+        if let Err(e) = axum::serve(l, app).await {
+            log_warn!("Server stopped: {e}");
+        }
+    })
+}
+
+impl Server {
+    /// iOS closes the sockets of an app it has put to sleep. Listen again, at
+    /// the same address, if that happened.
+    pub fn listen_again(&mut self, rt: &Runtime) {
+        let here = std::net::SocketAddr::from(([127, 0, 0, 1], self.port));
+        if std::net::TcpStream::connect_timeout(&here, std::time::Duration::from_millis(500)).is_ok() {
+            return;
+        }
+        self.task.abort();
+        let _ = rt.block_on(&mut self.task); // the old socket is closed now
+        match TcpListener::bind(here) {
+            Ok(l) => {
+                self.task = serve(rt, l, self.app.clone());
+                log_info!("Listening again after a pause");
+            }
+            Err(e) => {
+                log_warn!("Couldn't listen again: {e}");
+                self.task = rt.spawn(async {});
+            }
+        }
+    }
 }
 
 pub fn runtime() -> Runtime {
@@ -82,17 +117,11 @@ pub fn start(rt: &Runtime, data: &Path, port: u16, frontend: &'static include_di
         api.open_dir = Some(data.join("open"));
     }
     let app = router(Arc::new(api));
-    let task = rt.spawn(async move {
-        listener.set_nonblocking(true).unwrap();
-        let l = tokio::net::TcpListener::from_std(listener).unwrap();
-        if let Err(e) = axum::serve(l, app).await {
-            log_warn!("Server stopped: {e}");
-        }
-    });
+    let task = serve(rt, listener, app.clone());
     rt.block_on(async {
         state.resume().await;
     });
     let base = format!("http://127.0.0.1:{port}");
     log_info!("SharD {} running at {base} (data: {}, signed in: {})", crate::VERSION, data.display(), state.user().is_some());
-    Server { state, base, token, task }
+    Server { state, base, token, task, port, app }
 }

@@ -13,7 +13,7 @@ on:
       system:
         description: Which system to build for
         type: choice
-        options: [all, windows, macos, android]
+        options: [all, windows, macos, android, ios]
         default: all
 
 permissions:
@@ -265,4 +265,67 @@ jobs:
         if: always()
         with:
           name: screenshots-android
+          path: try-screenshots
+
+  ios:
+    if: contains(fromJSON('["", "all", "ios"]'), inputs.system || '')
+    runs-on: macos-latest # has Xcode
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: ios-${{ hashFiles('rust/Cargo.lock') }}
+
+      - name: Build SharD-iOS.ipa
+        run: ./build-ios.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SharD-iOS-${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+          path: dist/SharD-iOS.ipa
+          if-no-files-found: error
+
+      # the same app in Apple's simulator, set up and used
+      - name: Build it for the simulator
+        run: ./build-ios.sh --simulator
+
+      - name: Set it up and use it
+        run: node installer/try/ios.mjs dist/ios-simulator/SharD.app try-screenshots
+
+      - name: TEMP show screenshots in the log
+        if: always()
+        run: |
+          npm install --no-save --no-package-lock playwright-core@1.56.1
+          cat > sheet.mjs <<'X'
+          import { chromium } from 'playwright-core'
+          import { readdirSync, readFileSync } from 'node:fs'
+          const b = await chromium.launch({ channel: 'chrome' })
+          const p = await b.newPage({ viewport: { width: 1500, height: 100 } })
+          const imgs = readdirSync('try-screenshots').map((f) => `<figure style="display:inline-block;margin:3px;font:11px sans-serif">${f}<br><img style="max-width:240px" src="data:image/png;base64,${readFileSync('try-screenshots/' + f).toString('base64')}"></figure>`)
+          await p.setContent(imgs.join(''))
+          const j = await p.screenshot({ fullPage: true, type: 'jpeg', quality: 60 })
+          console.log('SHEET<' + j.toString('base64').replace(/.{1000}/g, '$&\nSHEET<'))
+          await b.close()
+          X
+          node sheet.mjs
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-ios
           path: try-screenshots

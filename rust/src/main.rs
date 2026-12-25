@@ -106,7 +106,7 @@ fn main() {
     shard::updates::remove_old_exe(None); // left behind by the last update
 
     let rt = server::runtime();
-    let server::Server { state, base, token, task: server } = server::start(&rt, &data_dir(), app_port(), &FRONTEND, windowed);
+    let server::Server { state, base, token, task: server, .. } = server::start(&rt, &data_dir(), app_port(), &FRONTEND, windowed);
     let url = format!("{base}/?t={token}");
 
     if !windowed {
