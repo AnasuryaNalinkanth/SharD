@@ -92,9 +92,11 @@ try {
       return ok
     }
   })
+  // the next address handed to the browser, which can take seconds to start
+  let seen = 0
   const opened = async () => {
-    await sleep(500)
-    return page.evaluate(() => window.opened.at(-1))
+    await page.waitForFunction((n) => window.opened.length > n, seen)
+    return page.evaluate((n) => window.opened[n], seen++)
   }
   await shot('discord-application')
   await page.getByLabel('Discord application ID').fill('123456789012345678')
