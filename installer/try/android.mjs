@@ -96,7 +96,7 @@ try {
   adb('reverse', 'tcp:9911', 'tcp:9911')
   adb('forward', 'tcp:53134', 'tcp:53134') // the browser on the phone, coming back from Discord
   adb('push', 'installer/macos/icon.png', '/sdcard/Download/picture.png')
-  sh('am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/picture.png')
+  sh('content call --uri content://media --method scan_volume --arg external_primary') // the picker lists what Android has indexed
   sh('logcat -c')
   start()
 
@@ -125,8 +125,8 @@ try {
   const { url } = await signIn
   await until('SharD stays awake while the browser is open', () => service().includes('isForeground=true'))
   check('another app is in front', !sh('dumpsys activity activities | grep -i ResumedActivity').includes(pkg))
-  await shot('browser')
   await sleep(15_000) // long enough for Android to freeze an app it thinks is idle
+  await shot('browser')
   const back = await fetch(`${origin}/auth/callback?code=c&state=${encodeURIComponent(new URL(url).searchParams.get('state'))}`)
   check('the browser is told there is one more step', (await back.text()).includes('connect your storage'))
   start()
