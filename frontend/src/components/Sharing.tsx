@@ -7,6 +7,7 @@ import { ask } from './Ask'
 import { btn, CopyButton, DAY, daysLeft, primary, when } from './LinkBits'
 import { QuickShards } from './QuickShards'
 import { RISK_NAME, riskOf } from '../risk'
+import { SharedByLine } from './SharedByLine'
 
 function kindOf(mime: string): FileKind {
   const major = mime.split('/')[0]
@@ -385,7 +386,9 @@ export function SharingView({
                       <div className="text-xs text-fg-2">
                         {many && `${r.count} files · `}
                         {formatBytes(r.size)}
-                        {r.from && ` · from ${r.from}`} ·{' '}
+                        {' · '}
+                        <SharedByLine by={r.shared_by} className="align-bottom" />
+                        {' · '}
                         {r.saved_file_id ? 'In your SharD' : r.expired ? <span className="text-danger">link ended</span> : daysLeft(r.expires_at)}
                       </div>
                     </div>

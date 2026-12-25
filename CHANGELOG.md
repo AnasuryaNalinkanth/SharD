@@ -44,6 +44,14 @@ What changed in each SharD release. The full story, with test results, is in
 - Files arrive while SharD is running, in the tray too. Sent while your computer
   is off, they wait for you. A file named like one you have never replaces it.
 
+### Shard by
+- **Files from someone else say who sent them.** "Shard by: @username" on files
+  you add from a share link, with the sharer's Discord username.
+- On files from a QuickSharDs link it is the name the sender typed, marked
+  **unverified** and never shown with an @, because anyone can type any name.
+- The line stays with the file, on a new computer too. Files you added before
+  this update don't have it.
+
 ## 0.13.0 (2026-12-24)
 
 ### Setting up, from start to finish

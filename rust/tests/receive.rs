@@ -105,6 +105,8 @@ async fn files_from_the_page_land_in_the_folder() {
     let mut got = lib.list();
     got.sort_by(|x, y| x.name.cmp(&y.name));
     assert_eq!(got.iter().map(|x| (x.name.as_str(), x.path.as_str(), x.size)).collect::<Vec<_>>(), [("beach é.jpg", "Trip photos", 4500), ("empty.txt", "Trip photos", 0)]);
+    let typed = |n: &str| Some(shard::manifest::SharedBy { name: n.into(), account: false });
+    assert!(got.iter().all(|x| x.shared_by == typed("Bo")), "a typed name is never shown as an account");
     let out = d.path().join("back");
     lib.restore_to(&got[0].id, &out, false).await.unwrap();
     assert_eq!(std::fs::read(out).unwrap(), big);
@@ -115,11 +117,12 @@ async fn files_from_the_page_land_in_the_folder() {
 
     // someone else's file of the same name never replaces the first one
     let a2 = write(&d.path().join("cy"), "beach é.jpg", &data(300, 2));
-    send(&f, s(&l, "link"), "", "", &[&a2, &a2]).await.unwrap();
+    send(&f, s(&l, "link"), "", " @nelly", &[&a2, &a2]).await.unwrap();
     lib.receiving.check().await.unwrap();
     idle(&lib).await;
     let mut names: Vec<_> = lib.list().into_iter().map(|x| (x.name, x.versions)).collect();
     names.sort();
+    assert_eq!(lib.list().iter().filter(|x| x.shared_by == typed("nelly")).count(), 2);
     assert_eq!(names, [("beach é (2).jpg", 0), ("beach é (3).jpg", 0), ("beach é.jpg", 0), ("empty.txt", 0)].map(|(n, v)| (n.to_string(), v)));
 
     // turning it off collects what is waiting, then removes every trace
@@ -127,7 +130,7 @@ async fn files_from_the_page_land_in_the_folder() {
     send(&f, s(&l, "link"), "", "", &[&last]).await.unwrap();
     lib.receiving.close(s(&l, "id"), false).await.unwrap();
     idle(&lib).await;
-    assert!(lib.list().iter().any(|x| x.name == "last.txt"));
+    assert!(lib.list().iter().any(|x| x.name == "last.txt" && x.shared_by == typed("")));
     assert!(receive_channel(&f).is_none() && f.s().webhooks.is_empty());
     assert_eq!(lib.receiving.list().unwrap()["links"], json!([]));
     assert!(send(&f, s(&l, "link"), "", "", &[&last]).await.unwrap_err().contains("turned off"));

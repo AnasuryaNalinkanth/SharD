@@ -1757,6 +1757,10 @@ Design, link and message formats, and limits: [QUICKSHARDS.md](QUICKSHARDS.md).
   `.github/workflows/pages.yml` publishes it with GitHub Pages.
 - `components/QuickShards.tsx`: the section in Sharing and the new-link box.
 
+- "Shard by" on files from someone else: `Manifest.shared_by`, a new column in
+  `files` (also schema 3), `from_user` in share links, `SharedByLine.tsx`. Typed
+  names are always marked unverified.
+
 ### Checked first
 Discord answers webhook calls from any web page (tried from a page on another
 site: the POST got through and its answer, rate-limit headers included, could be
@@ -1778,14 +1782,13 @@ SharD warns, the person decides: nothing is blocked. It must not cost speed or
 idle memory.
 
 ### Built
-- `files.from_others` (schema 4, `Manifest.from_others`, in the backup too): set
-  when a file arrives through a share link or QuickSharDs.
+- A file is someone else's when it has `shared_by` (share links, QuickSharDs).
 - `frontend/src/risk.ts`: `riskOf(name)` gives the kind of a file that can run
   something, and `downloadWarning(files)` the question asked before a download.
   Shared by every app that uses this interface.
 - `rust/src/guard.rs`: `scan` asks the installed antivirus through AMSI, `mark`
   writes Zone.Identifier (Windows) or com.apple.quarantine (Mac). amsi.dll is
-  loaded for one scan and freed again. Only downloads of `from_others` files get
+  loaded for one scan and freed again. Only downloads of those files get
   here, so the person's own files cost nothing.
 - A flagged download becomes `held` in Transfers: Delete or Keep anyway.
 

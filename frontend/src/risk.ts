@@ -35,9 +35,9 @@ export function riskOf(name: string): Risk | null {
 }
 
 /** The question to ask before these are downloaded, or null when there is none. */
-export function downloadWarning(files: Pick<FileInfo, 'name' | 'from_others'>[]): string | null {
+export function downloadWarning(files: Pick<FileInfo, 'name' | 'shared_by'>[]): string | null {
   const risky = files.flatMap((f) => {
-    const risk = f.from_others && riskOf(f.name)
+    const risk = f.shared_by && riskOf(f.name)
     return risk ? [{ name: f.name, risk }] : []
   })
   if (!risky.length) return null

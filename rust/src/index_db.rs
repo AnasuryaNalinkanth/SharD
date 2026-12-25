@@ -28,8 +28,7 @@ use crate::manifest::{ChunkEntry, Manifest, MediaTags, Stored};
 /// 2 (0.11.0): folders, collections (photo albums, music playlists, and any
 ///    future kind of list), recents, backup_refs.
 /// 3 (0.14.0): receive links (files other people send in) and what came in.
-/// 4 (0.14.0): files.from_others (made by someone else).
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 3;
 
 const SCHEMA_V1: &str = "
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
@@ -136,7 +135,7 @@ CREATE TABLE IF NOT EXISTS receive_items (
 ";
 
 const FILE_COLS: &str = "id, original_filename, size_bytes, sha256, chunk_size, provider, version, encryption_scheme, \
-     key_ref, wrapped_key, file_uid, folder_id, trashed_at, starred, version_of, taken_at, media, created_at, from_others";
+     key_ref, wrapped_key, file_uid, folder_id, trashed_at, starred, version_of, taken_at, media, created_at, shared_by";
 
 impl From<rusqlite::Error> for Error {
     fn from(e: rusqlite::Error) -> Self {
@@ -197,9 +196,10 @@ impl IndexDb {
         }
         if have < 3 {
             tx.execute_batch(SCHEMA_V3)?;
-        }
-        if have < 4 && !tx.prepare("SELECT 1 FROM pragma_table_info('files') WHERE name = 'from_others'")?.exists([])? {
-            tx.execute_batch("ALTER TABLE files ADD COLUMN from_others INTEGER NOT NULL DEFAULT 0;")?;
+            // ADD COLUMN has no IF NOT EXISTS
+            if !tx.prepare("SELECT 1 FROM pragma_table_info('files') WHERE name = 'shared_by'")?.exists([])? {
+                tx.execute_batch("ALTER TABLE files ADD COLUMN shared_by TEXT;")?;
+            }
         }
         if have < SCHEMA_VERSION {
             meta_set(&tx, "schema_version", &SCHEMA_VERSION.to_string())?;
@@ -278,6 +278,7 @@ pub fn put(conn: &Connection, id: &str, m: &Manifest, created_at: f64) -> Result
         Some(t) => Some(serde_json::to_string(t)?),
         None => None,
     };
+    let shared_by = m.shared_by.as_ref().map(serde_json::to_string).transpose()?;
     conn.execute("DELETE FROM chunks WHERE file_id = ?1", params![id])?;
     conn.execute(
         &format!(
@@ -287,7 +288,7 @@ pub fn put(conn: &Connection, id: &str, m: &Manifest, created_at: f64) -> Result
                encryption_scheme=excluded.encryption_scheme, key_ref=excluded.key_ref, wrapped_key=excluded.wrapped_key,
                file_uid=excluded.file_uid, folder_id=excluded.folder_id, trashed_at=excluded.trashed_at,
                starred=excluded.starred, version_of=excluded.version_of, taken_at=excluded.taken_at,
-               media=excluded.media, created_at=excluded.created_at, from_others=excluded.from_others"
+               media=excluded.media, created_at=excluded.created_at, shared_by=excluded.shared_by"
         ),
         params![
             id,
@@ -308,7 +309,7 @@ pub fn put(conn: &Connection, id: &str, m: &Manifest, created_at: f64) -> Result
             m.taken_at,
             media,
             created_at,
-            m.from_others,
+            shared_by,
         ],
     )?;
     let mut stmt = conn.prepare("INSERT INTO chunks (file_id, sequence, offset, length, sha256, storage_ref) VALUES (?1,?2,?3,?4,?5,?6)")?;
@@ -331,12 +332,14 @@ struct Row {
     created_at: f64,
 }
 
+/// Column `col` of a row, kept as JSON text.
+fn json_at<T: serde::de::DeserializeOwned>(r: &rusqlite::Row, col: usize) -> rusqlite::Result<Option<T>> {
+    let text: Option<String> = r.get(col)?;
+    text.map(|t| serde_json::from_str(&t)).transpose().map_err(|e| rusqlite::Error::FromSqlConversionFailure(col, rusqlite::types::Type::Text, Box::new(e)))
+}
+
 fn read_row(r: &rusqlite::Row) -> rusqlite::Result<Row> {
-    let media: Option<String> = r.get(16)?;
-    let media: Option<MediaTags> = match media {
-        Some(t) => Some(serde_json::from_str(&t).map_err(|e| rusqlite::Error::FromSqlConversionFailure(16, rusqlite::types::Type::Text, Box::new(e)))?),
-        None => None,
-    };
+    let media: Option<MediaTags> = json_at(r, 16)?;
     Ok(Row {
         id: r.get(0)?,
         m: Manifest {
@@ -357,7 +360,7 @@ fn read_row(r: &rusqlite::Row) -> rusqlite::Result<Row> {
             version_of: r.get(14)?,
             taken_at: r.get(15)?,
             media,
-            from_others: r.get(18)?,
+            shared_by: json_at(r, 18)?,
         },
         created_at: r.get(17)?,
     })
@@ -555,6 +558,7 @@ mod tests {
         m.version_of = crate::util::new_id();
         m.taken_at = Some(0.1 + 0.2);
         m.media = Some(MediaTags { title: "T".into(), artist: "Ä ✓".into(), track: 3, duration: 201.333_333_3, v: 2, ..Default::default() });
+        m.shared_by = Some(crate::manifest::SharedBy::link("nelly", "Nelly"));
         db.put(&id, &m, 1234.5678).unwrap();
         let s = db.get(&id).unwrap().unwrap();
         assert_eq!(*s.manifest, m);
@@ -586,6 +590,35 @@ mod tests {
         });
         assert!(r.is_err());
         assert_eq!(db.file_count().unwrap(), 0);
+    }
+
+    #[test]
+    fn files_from_before_shared_by_are_kept() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("index.db");
+        let id = crate::util::new_id();
+        {
+            // an index as 0.13.0 leaves it (schema 2)
+            let conn = Connection::open(&p).unwrap();
+            conn.execute_batch("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;").unwrap();
+            conn.execute_batch(SCHEMA_V1).unwrap();
+            conn.execute_batch(SCHEMA_V2).unwrap();
+            meta_set(&conn, "schema_version", "2").unwrap();
+            conn.execute(
+                "INSERT INTO files (id, original_filename, size_bytes, sha256, chunk_size, provider, version, encryption_scheme, created_at)
+                 VALUES (?1, 'old.txt', 0, ?2, 2, 'local', 1, 'none', 5.0)",
+                params![id, "0".repeat(64)],
+            )
+            .unwrap();
+        }
+        let db = IndexDb::open(&p).unwrap();
+        let s = db.get(&id).unwrap().unwrap();
+        assert!(s.manifest.original_filename == "old.txt" && s.manifest.shared_by.is_none());
+        let mut m = (*s.manifest).clone();
+        m.shared_by = Some(crate::manifest::SharedBy::typed("Priya"));
+        db.put(&id, &m, s.mtime).unwrap();
+        drop(db);
+        assert_eq!(*IndexDb::open(&p).unwrap().get(&id).unwrap().unwrap().manifest, m);
     }
 
     #[test]

@@ -184,6 +184,8 @@ try {
   await shot('received')
   await button('Open folder').click()
   await page.getByText('icon.png').first().waitFor()
+  await page.getByText('Shard by: Priya').first().waitFor()
+  await shot('shard-by')
   // a program from someone else: SharD warns, the person decides
   await page.getByText('holiday photos.bat').first().click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Download' }).click()

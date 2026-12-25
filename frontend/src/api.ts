@@ -1,5 +1,13 @@
 export type FileKind = 'image' | 'video' | 'audio' | 'document' | 'archive' | 'file'
 
+/** Who a file from someone else came from. */
+export interface SharedBy {
+  /** "" = they gave no name */
+  name: string
+  /** true: the username their SharD is signed in with. false: just a name they typed. */
+  account: boolean
+}
+
 export interface FileInfo {
   id: string
   name: string
@@ -23,8 +31,8 @@ export interface FileInfo {
   version_of: string
   /** photos: when it was taken (EXIF), if known */
   taken_at: string | null
-  /** it came through a share link or QuickSharDs */
-  from_others: boolean
+  /** null: added by you */
+  shared_by: SharedBy | null
 }
 
 /** A folder on this PC backed up into SharD automatically (one way). */
@@ -581,7 +589,7 @@ export interface ReceivedLink {
   name: string
   size: number
   mime: string
-  from: string
+  shared_by: SharedBy
   expires_at: number
   opened_at: number
   expired: boolean

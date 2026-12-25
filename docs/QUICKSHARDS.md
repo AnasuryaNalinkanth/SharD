@@ -41,11 +41,27 @@ In the code it is called "receive": `rust/src/sharing/receive.rs`,
   deleted from the channel and listed as not taken.
 - With technical skill, use the webhook directly: fill that one channel, or
   delete the webhook, which only turns the link off. They can't read the channel.
-- The sender's name is whatever they typed. Don't rely on it.
+- The sender's name is whatever they typed. Don't rely on it. SharD shows it as
+  "Shard by: Priya" marked unverified, and never as a username (see below).
 
 Whoever can change the published page could change what it does with files
 before encrypting them. It is served from this repository by GitHub Pages, uses
 no outside code, and its content rules allow connections to Discord only.
+
+## Shard by
+
+`Manifest.shared_by` (`files.shared_by` in `index.db`) says who a file came from.
+The SharD that receives the file writes it:
+
+- **Share links:** the `from_user` field of the link's file list, the Discord
+  username the sharer's SharD is signed in with, if it is shaped like one. Shown
+  as "Shard by: @nelly". Links without it fall back to the display name, marked
+  unverified.
+- **QuickSharDs:** the typed name, always marked unverified. A leading @ and
+  invisible characters are removed. No name: "no name given".
+
+Discord offers no proof of who someone is that a third person could check, so a
+modified SharD could put another username in its own links. The tooltip says so.
 
 ## Limits
 

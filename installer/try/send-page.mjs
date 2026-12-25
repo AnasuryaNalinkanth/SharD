@@ -1,8 +1,12 @@
 // Opens a QuickSharDs link in a real browser and sends files like a person, with
 // the page from this folder (web/send) and the stand-in for Discord:
 //   node installer/try/send-page.mjs <chromium|webkit|firefox|msedge> <discord> <screenshot.jpg> <link> <file>...
+// The page is served here with the stand-in's address in place of Discord's, so
+// that the browser itself posts the files (WebKit hides upload bodies from
+// Playwright's request interception).
 // Needs playwright-core. PASSWORD and FROM fill in those boxes.
 import { readFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { extname } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import * as playwright from 'playwright-core'
@@ -10,6 +14,13 @@ import * as playwright from 'playwright-core'
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' }
 
 export async function sendFromPage({ browser: name, discord, shot, link, files, password = '', from = '', context: look = {} }) {
+  const server = createServer((req, res) => {
+    const path = req.url.replace('/send/', '') || 'index.html'
+    if (!/^[a-z]+\.[a-z]+$/.test(path) || !types[extname(path)]) return res.writeHead(404).end()
+    const text = readFileSync(new URL(`../../web/send/${path}`, import.meta.url), 'utf8')
+    res.writeHead(200, { 'content-type': types[extname(path)] }).end(text.replaceAll('https://discord.com', discord))
+  })
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok))
   const browser = await (playwright[name] ?? playwright.chromium).launch(playwright[name] ? {} : { channel: name })
   try {
     const context = await browser.newContext(look)
@@ -18,21 +29,7 @@ export async function sendFromPage({ browser: name, discord, shot, link, files, 
     const wrong = []
     page.on('pageerror', (e) => wrong.push(e.message))
     page.on('console', (m) => m.type() === 'error' && wrong.push(m.text()))
-    const home = new URL('.', link)
-    await context.route(
-      (url) => url.href.startsWith(home.href),
-      (route) => {
-        const path = route.request().url().slice(home.href.length).split(/[?#]/)[0] || 'index.html'
-        return route.fulfill({ contentType: types[extname(path)], body: readFileSync(new URL(`../../web/send/${path}`, import.meta.url)) })
-      },
-    )
-    await context.route('https://discord.com/**', async (route) => {
-      const r = route.request()
-      const headers = { 'content-type': r.headers()['content-type'] }
-      const answer = await fetch(r.url().replace('https://discord.com', discord), { method: r.method(), headers, body: r.postDataBuffer() })
-      return route.fulfill({ status: answer.status, headers: Object.fromEntries(answer.headers), body: Buffer.from(await answer.arrayBuffer()) })
-    })
-    await page.goto(link)
+    await page.goto(`http://127.0.0.1:${server.address().port}/send/${new URL(link).hash}`)
     if (password) {
       await page.getByLabel('Password').fill(password)
       await page.getByRole('button', { name: 'Open' }).click()
@@ -41,12 +38,15 @@ export async function sendFromPage({ browser: name, discord, shot, link, files, 
     const heading = await page.locator('#send h1').textContent()
     await page.getByLabel('Your name').fill(from)
     await page.locator('#pick').setInputFiles(files)
-    await page.getByText(/^Done, /).waitFor()
+    await page.getByText(/^Done, /).waitFor().catch(async (e) => {
+      throw new Error([e.message, await page.locator('body').innerText(), ...wrong].join('\n'))
+    })
     if (shot) await page.screenshot({ path: shot, type: 'jpeg', quality: 85 })
     if (wrong.length) throw new Error(wrong.join('\n'))
     return heading
   } finally {
     await browser.close()
+    server.close()
   }
 }
 

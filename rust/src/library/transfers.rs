@@ -29,7 +29,7 @@ use crate::engine::reconstruction::{move_into_place, restore_resumable};
 use crate::engine::{delete_refs, DynSource};
 use crate::error::{Error, Result};
 use crate::guard::{self, Scanner, Verdict};
-use crate::manifest::{expected_chunk_count, ChunkEntry};
+use crate::manifest::{expected_chunk_count, ChunkEntry, SharedBy};
 use crate::util;
 
 pub const ACTIVE: [&str; 3] = ["queued", "running", "retrying"];
@@ -83,6 +83,8 @@ pub struct Job {
     #[serde(default)]
     pub origin: String,
     #[serde(default)]
+    pub shared_by: Option<SharedBy>,
+    #[serde(default)]
     pub dest: String,
     #[serde(default)]
     pub items: Vec<ZipItem>,
@@ -123,6 +125,7 @@ impl Job {
             entries: vec![],
             folder_id: String::new(),
             origin: String::new(),
+            shared_by: None,
             dest: String::new(),
             items: vec![],
             direct_bytes: 0,
@@ -345,6 +348,12 @@ impl TransferManager {
     }
 
     pub fn upload(&self, job_id: &str, received: &Path, name: &str, size: u64, folder_id: &str, origin: &str) -> Result<Value> {
+        self.upload_from(job_id, received, name, size, folder_id, origin, None)
+    }
+
+    /// `upload` of a file that came from someone else.
+    #[allow(clippy::too_many_arguments)]
+    pub fn upload_from(&self, job_id: &str, received: &Path, name: &str, size: u64, folder_id: &str, origin: &str, shared_by: Option<SharedBy>) -> Result<Value> {
         let lib = self.lib()?;
         let engine = &lib.engine;
         let file_id = util::new_id();
@@ -354,6 +363,7 @@ impl TransferManager {
         job.total_chunks = expected_chunk_count(size, engine.chunk_size);
         job.folder_id = folder_id.to_string();
         job.origin = origin.to_string();
+        job.shared_by = shared_by;
         if engine.encrypt {
             let master = lib.keyring().primary();
             let (_, wrapped) = FileCipher::create(&master, &file_id);
@@ -854,7 +864,7 @@ impl TransferManager {
             if !job.folder_id.is_empty() && lib.folders.exists(&job.folder_id) && !lib.folders.in_trash(&job.folder_id) {
                 manifest.folder_id = job.folder_id.clone();
             }
-            manifest.from_others = matches!(job.origin.as_str(), "link" | "receive");
+            manifest.shared_by = job.shared_by.clone();
             engine.store.save(&job.file_id, &manifest)?;
         }
         lib.finish_add(&job.file_id, &src).await;
@@ -892,11 +902,11 @@ impl TransferManager {
         if let Some(p) = dest.parent() {
             fs::create_dir_all(p)?;
         }
-        if m.from_others {
+        if m.shared_by.is_some() {
             self.ask_antivirus(job, &part, &m.original_filename)?;
         }
         move_into_place(&part, &dest)?;
-        if m.from_others {
+        if m.shared_by.is_some() {
             guard::mark(&dest);
         }
         lib.peer.seeds.add(&job.file_id, &dest); // this PC can now serve the file
@@ -934,7 +944,7 @@ impl TransferManager {
             };
             let _ = fs::remove_file(&item);
             restore_resumable(&m, lib.engine.adapter_for(&m)?, &item, lib.engine.retry, lib.engine.keyring.clone(), Some(&on), peer).await?;
-            if m.from_others {
+            if m.shared_by.is_some() {
                 from_others = true;
                 self.ask_antivirus(job, &item, &m.original_filename)?;
             }
