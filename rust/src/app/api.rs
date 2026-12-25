@@ -1934,8 +1934,16 @@ async fn clear_imports(State(api): S) -> R {
 
 async fn fetch_tool(State(api): S, P(key): P<String>) -> R {
     api.lib()?; // signed in
-    let t = crate::media::ytdlp::spec(&key).ok_or_else(|| ApiError::new(404, "Unknown tool"))?;
-    api.state.importer.tools.start_fetch(t)?;
+    let tools = &api.state.importer.tools;
+    let want = match key.as_str() {
+        "missing" => {
+            // Node.js does Deno's job
+            let has_js = tools.js_runtime().await.is_some();
+            tools.missing().await.into_iter().filter(|t| t.key != "deno" || !has_js).collect()
+        }
+        k => vec![crate::media::ytdlp::spec(k).ok_or_else(|| ApiError::new(404, "Unknown tool"))?],
+    };
+    tools.start_fetch(want)?;
     status(202, api.state.importer.tools.status().await)
 }
 

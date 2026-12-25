@@ -1,6 +1,6 @@
 import { CheckCircle2, Disc3, Download, Film, ListMusic, LoaderCircle, MonitorPlay, Music2, RefreshCw, Trash2, X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
-import { api, formatBytes, type FolderInfo, type ImportJob, type ImportTools } from '../api'
+import { api, formatBytes, type FolderInfo, type ImportJob, type ImportTools, type ToolInfo } from '../api'
 import { treeOrder } from '../menus'
 import { isPhone, PC } from '../platform'
 
@@ -49,7 +49,7 @@ function ToolRow({
   name: string
   what: string
   size: string
-  info: { path: string; own: boolean; version?: string | null } | null
+  info: ToolInfo | null
   tools: ImportTools
   onFetch: () => void
   onRemove: () => void
@@ -58,16 +58,18 @@ function ToolRow({
   const key = name === 'yt-dlp' ? 'ytdlp' : name === 'FFmpeg' ? 'ffmpeg' : 'deno'
   const f = tools.fetching?.tool === key ? tools.fetching : null
   const busy = !!tools.fetching && !tools.fetching.error
+  const works = !!info && !info.broken
   return (
     <div className="border-t border-line py-3 first:border-t-0">
       <div className="min-w-0">
         <div className="flex items-center gap-2 text-sm font-medium">
-          {info ? <CheckCircle2 size={16} className="text-success" aria-hidden /> : <span className="size-4 rounded-full border border-line" aria-hidden />}
+          {works ? <CheckCircle2 size={16} className="text-success" aria-hidden /> : <span className="size-4 rounded-full border border-line" aria-hidden />}
           {name}
           {info?.version && <span className="num text-xs font-normal text-fg-2">{info.version}</span>}
-          {optional && !info && <span className="text-xs font-normal text-fg-2">optional</span>}
+          {optional && !works && <span className="text-xs font-normal text-fg-2">{optional}</span>}
         </div>
         <p className="mt-0.5 text-xs text-fg-2">{what}</p>
+        {info?.broken && <p className="mt-0.5 text-xs text-warning">This copy doesn’t start on this {PC}. Get {name} again.</p>}
         {info && <p className="mt-0.5 truncate text-xs text-fg-2" title={info.path}>{info.own ? 'SharD’s copy' : `Found on this ${PC}`}: {info.path}</p>}
         {f && !f.error && (
           <div className="mt-2">
@@ -81,10 +83,10 @@ function ToolRow({
         )}
         {f?.error && <p className="mt-1 text-xs text-danger">{f.error}</p>}
       </div>
-      <div className="mt-2 flex gap-1.5">
-        <button onClick={onFetch} disabled={busy} className="flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1 text-sm hover:bg-surface-2 disabled:opacity-50">
-          {info?.own ? <RefreshCw size={14} aria-hidden /> : <Download size={14} aria-hidden />}
-          {info?.own ? 'Update' : `Get ${name}`} <span className="text-xs text-fg-2">{size}</span>
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        <button onClick={onFetch} disabled={busy} className="flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-line px-2.5 py-1 text-sm hover:bg-surface-2 disabled:opacity-50">
+          {works && info.own ? <RefreshCw size={14} aria-hidden /> : <Download size={14} aria-hidden />}
+          {works && info.own ? 'Update' : `Get ${name}`} <span className="text-xs text-fg-2">{size}</span>
         </button>
         {info?.own && (
           <button onClick={onRemove} disabled={busy} aria-label={`Remove ${name}`} className="rounded-lg p-1.5 text-fg-2 hover:bg-surface-2 hover:text-danger">
@@ -153,7 +155,10 @@ export function ImportView({ folders, notify, onStored }: { folders: FolderInfo[
   }
 
   // a phone doesn't know what the computer has; the computer says so if something is missing
-  const ff = isPhone || !!tools?.ffmpeg
+  const has = (t?: ToolInfo | null) => isPhone || (!!t && !t.broken)
+  const yt = has(tools?.ytdlp)
+  const ff = has(tools?.ffmpeg)
+  const js = has(tools?.deno) || !!tools?.node
   const quality = mode === 'video' ? vq : aq
   const needsFf = mode === 'audio' && AUDIO_Q.find((q) => q.v === aq)?.ff && !ff
 
@@ -170,7 +175,7 @@ export function ImportView({ folders, notify, onStored }: { folders: FolderInfo[
     }
   }
 
-  const fetchTool = async (k: 'ytdlp' | 'ffmpeg' | 'deno') => {
+  const fetchTool = async (k: 'ytdlp' | 'ffmpeg' | 'deno' | 'missing') => {
     try {
       setTools(await api.fetchTool(k))
     } catch (e) {
@@ -254,7 +259,7 @@ export function ImportView({ folders, notify, onStored }: { folders: FolderInfo[
               )}
               <button
                 type="submit"
-                disabled={!url.trim() || busy || (!isPhone && !tools?.ytdlp) || !!needsFf}
+                disabled={!url.trim() || busy || !yt || !!needsFf}
                 className="ml-auto flex items-center gap-2 rounded-lg bg-accent px-4 py-1.5 text-sm font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50"
               >
                 {busy ? <LoaderCircle size={16} className="animate-spin" aria-hidden /> : <Download size={16} aria-hidden />} Import
@@ -274,8 +279,9 @@ export function ImportView({ folders, notify, onStored }: { folders: FolderInfo[
               </label>
             )}
             {kind && kind !== 'video' && <p className="text-xs text-fg-2">{kind === 'album' ? 'Whole album' : 'Whole playlist'}: up to 300 items, one after another. Anything unavailable is skipped.</p>}
-            {!isPhone && !tools?.ytdlp && <p className="text-sm text-warning">Get yt-dlp first (on the right). It's a separate free program; SharD runs it, it isn't built in.</p>}
-            {mode === 'video' && !ff && tools?.ytdlp && <p className="text-xs text-fg-2">Without FFmpeg, YouTube only offers files up to about 360p that hold both picture and sound. Get FFmpeg for 720p, 1080p and higher.</p>}
+            {!yt && <p className="text-sm text-warning">Get yt-dlp first (on the right). It's a separate free program; SharD runs it, it isn't built in.</p>}
+            {yt && !js && <p className="text-xs text-warning">Get Deno too: without it, YouTube imports usually fail.</p>}
+            {mode === 'video' && !ff && yt && <p className="text-xs text-fg-2">Without FFmpeg, YouTube only offers files up to about 360p that hold both picture and sound. Get FFmpeg for 720p, 1080p and higher.</p>}
             {needsFf && <p className="text-xs text-warning">This format needs FFmpeg.</p>}
           </form>
         </section>
@@ -328,16 +334,25 @@ export function ImportView({ folders, notify, onStored }: { folders: FolderInfo[
         {tools && (
           <section className="rounded-xl border border-line bg-surface px-4 py-2">
             <h2 className="pt-2 font-semibold">Helpers</h2>
-            <p className="pb-1 text-xs text-fg-2">Free programs SharD runs on this {PC}. Downloaded only when you ask, from each project's own GitHub releases.</p>
-            <ToolRow name="yt-dlp" what="Downloads from YouTube. Update it when YouTube imports start failing." size="~18 MB" info={tools.ytdlp} tools={tools} onFetch={() => void fetchTool('ytdlp')} onRemove={() => void removeTool('ytdlp')} />
-            <ToolRow name="FFmpeg" what="Joins HD video and sound, makes MP3 and Opus, and puts titles and covers inside the files." size="~150 MB" info={tools.ffmpeg} tools={tools} optional="recommended" onFetch={() => void fetchTool('ffmpeg')} onRemove={() => void removeTool('ffmpeg')} />
+            <p className="pb-1 text-xs text-fg-2">Free programs SharD runs on this {PC}. Downloaded only when you ask, from GitHub.</p>
+            {(!yt || !ff || !js) && (
+              <button
+                onClick={() => void fetchTool('missing')}
+                disabled={!!tools.fetching && !tools.fetching.error}
+                className="my-2 flex w-full items-center justify-center gap-2 rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50"
+              >
+                <Download size={15} aria-hidden /> Get what's missing
+              </button>
+            )}
+            <ToolRow name="yt-dlp" what="Downloads from YouTube. Update it when YouTube imports start failing." size={PC === 'Mac' ? '~38 MB' : '~18 MB'} info={tools.ytdlp} tools={tools} onFetch={() => void fetchTool('ytdlp')} onRemove={() => void removeTool('ytdlp')} />
+            <ToolRow name="FFmpeg" what="Joins HD video and sound, makes MP3 and Opus, and puts titles and covers inside the files." size={PC === 'Mac' ? '~35 MB' : '~150 MB'} info={tools.ffmpeg} tools={tools} optional="recommended" onFetch={() => void fetchTool('ffmpeg')} onRemove={() => void removeTool('ffmpeg')} />
             <ToolRow
               name="Deno"
-              what={tools.node && !tools.deno ? `Not needed: Node.js on this ${PC} is used.` : 'The JavaScript runtime newer yt-dlp needs to read YouTube.'}
+              what={tools.node && !has(tools.deno) ? `Not needed: Node.js on this ${PC} is used.` : 'The JavaScript runtime newer yt-dlp needs to read YouTube.'}
               size="~45 MB"
               info={tools.deno}
               tools={tools}
-              optional="optional"
+              optional={tools.node ? 'optional' : 'needed'}
               onFetch={() => void fetchTool('deno')}
               onRemove={() => void removeTool('deno')}
             />
