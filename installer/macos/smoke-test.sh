@@ -164,12 +164,25 @@ check "the video had metadata" grep -q SECRETtitle "$media/Clip.mp4"
 check "the stored video has none" sh -c '! grep -q SECRETtitle "$1"' sh "$media/stored.mp4"
 "$ffmpeg" -v error -i "$media/stored.mp4" -f null -; check "and still plays" test $? = 0
 # Imports, with the real yt-dlp, FFmpeg and Deno. YouTube turns GitHub's
-# computers away, so a wrapper swaps the YouTube link for a page served here.
+# computers away, so a wrapper swaps the YouTube link for a description of a
+# video served here, with picture and sound apart like YouTube's.
 if [ -x "$data/tools/yt-dlp" ] && [ -x "$data/tools/ffmpeg" ]; then
-  title="A long title $(printf 'word %.0s' $(seq 25))end"
   mkdir "$media/site"
-  cp "$media/Clip.mp4" "$media/Picture.png" "$media/site"
-  echo "<html><head><title>$title</title><meta property=\"og:title\" content=\"$title\"><meta property=\"og:video\" content=\"http://127.0.0.1:9922/Clip.mp4\"><meta property=\"og:image\" content=\"http://127.0.0.1:9922/Picture.png\"></head></html>" > "$media/site/watch.html"
+  cp "$media/Picture.png" "$media/site"
+  "$ffmpeg" -v error -i "$media/Clip.mp4" -map 0:v -c copy "$media/site/v.mp4" -map 0:a -c copy "$media/site/a.m4a" -map 0:a -c:a libopus "$media/site/a.webm"
+  python3 - > "$data/tools/info.json" << 'INFO'
+import json
+at = "http://127.0.0.1:9922/"
+print(json.dumps({
+    "id": "dQw4w9WgXcQ", "title": "A long title " + "word " * 25 + "end", "uploader": "Band",
+    "extractor": "youtube", "extractor_key": "Youtube", "webpage_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    "thumbnails": [{"url": at + "Picture.png", "id": "0"}],
+    "formats": [
+        {"format_id": "140", "url": at + "a.m4a", "ext": "m4a", "vcodec": "none", "acodec": "mp4a.40.2", "abr": 128},
+        {"format_id": "251", "url": at + "a.webm", "ext": "webm", "vcodec": "none", "acodec": "opus", "abr": 130},
+        {"format_id": "136", "url": at + "v.mp4", "ext": "mp4", "vcodec": "avc1.64001f", "acodec": "none", "width": 1280, "height": 720},
+    ]}))
+INFO
   python3 -m http.server 9922 --bind 127.0.0.1 --directory "$media/site" 2> /dev/null &
   site=$!
   mv "$data/tools/yt-dlp" "$data/tools/yt-dlp-real"
@@ -177,7 +190,7 @@ if [ -x "$data/tools/yt-dlp" ] && [ -x "$data/tools/ffmpeg" ]; then
 #!/bin/bash
 real="$(dirname "$0")/yt-dlp-real"
 [ "$1" = --version ] && exec "$real" --version
-exec "$real" "${@:1:$#-1}" http://127.0.0.1:9922/watch.html
+exec "$real" "${@:1:$#-2}" --load-info-json "$(dirname "$0")/info.json" # without "-- link"
 WRAPPER
   chmod +x "$data/tools/yt-dlp"
   api() { curl -s -H "X-SharD-Token: $token" -H "Content-Type: application/json" "$@"; }
@@ -189,8 +202,9 @@ WRAPPER
     check "import $mode $quality" test $? = 0
   done
   api "$base/api/import"; echo
+  grep "yt-dlp:" "$media/log" # its own messages
   kill $site
-  mv "$data/tools/yt-dlp-real" "$data/tools/yt-dlp"
+  mv "$data/tools/yt-dlp-real" "$data/tools/yt-dlp"; rm "$data/tools/info.json"
 fi
 curl -fsS -X PUT -H "X-SharD-Token: $token" -H "Content-Type: application/json" -d '{"setup": "local"}' "$base/api/settings/setup" || bad "keep files on this Mac"
 curl -s -H "X-SharD-Token: $token" "$base/api/storage/usage" | head -c 600; echo
