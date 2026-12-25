@@ -42,6 +42,22 @@ pub const RECENT_LIMIT: usize = 100;
 pub const ACTIVITY_BACKUP_DELAY: f64 = 30.0;
 pub const MAX_NAME_LEN: usize = 200;
 pub const OPEN_EXTERNALLY: [&str; 3] = ["video", "audio", "image"];
+/// Android apps. Opening one starts its installation, so SharD never does.
+const ANDROID_APPS: [&str; 5] = ["apk", "apks", "apkm", "xapk", "aab"];
+
+/// Whether a file may be handed to another app. A phone has an app for
+/// documents and the like, and each app there is kept apart from the rest; a
+/// computer would simply run whatever it is given.
+pub fn may_open_elsewhere(name: &str, kind: &str, phone: bool) -> Result<()> {
+    let ext = name.rsplit('.').next().unwrap_or("").trim().to_lowercase();
+    if ANDROID_APPS.contains(&ext.as_str()) {
+        return Err(Error::Invalid("SharD doesn't open or install apps. If you trust whoever sent it, download it and open it from your Files app.".into()));
+    }
+    if !phone && !OPEN_EXTERNALLY.contains(&kind) {
+        return Err(Error::Invalid("Only videos, music and pictures can be opened in another app".into()));
+    }
+    Ok(())
+}
 
 /// Keep only a safe display name: no folders, control or reserved chars.
 pub fn clean_filename(name: &str) -> String {
@@ -965,12 +981,10 @@ impl Library {
         groups.into_iter().map(|(r, fs)| json!({"reason": r, "files": fs.iter().map(|f| f.to_value()).collect::<Vec<_>>()})).collect()
     }
 
-    /// A verified copy of a video, song or picture for the PC's default app.
+    /// A verified copy of a file for the app this device opens it with.
     pub async fn copy_for_player(&self, id: &str, folder: &Path) -> Result<PathBuf> {
         let info = self.get(id)?;
-        if !OPEN_EXTERNALLY.contains(&info.kind.as_str()) {
-            return Err(Error::Invalid("Only videos, music and pictures can be opened in another app".into()));
-        }
+        may_open_elsewhere(&info.name, &info.kind, cfg!(target_os = "android"))?;
         std::fs::create_dir_all(folder)?;
         let now = util::now();
         if let Ok(rd) = std::fs::read_dir(folder) {

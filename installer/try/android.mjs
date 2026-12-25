@@ -184,11 +184,16 @@ try {
   await shot('picture')
   sh('input keyevent BACK')
   await page.getByRole('dialog').waitFor({ state: 'detached' })
-  const opened = await page.evaluate(async () => {
-    const token = sessionStorage.getItem('shard-token')
-    const files = await (await fetch('/api/files', { headers: { 'X-SharD-Token': token } })).json()
-    return window.pywebview.api.open_in_app(files.find((f) => f.name === 'picture.png').id)
-  })
+  const openElsewhere = (name) =>
+    page.evaluate(async (name) => {
+      const token = sessionStorage.getItem('shard-token')
+      const files = await (await fetch('/api/files', { headers: { 'X-SharD-Token': token } })).json()
+      return window.pywebview.api.open_in_app(files.find((f) => f.name === name).id)
+    }, name)
+  await page.locator('input[type=file]').first().setInputFiles([{ name: 'game.apk', mimeType: 'application/vnd.android.package-archive', buffer: Buffer.from('PK not really an app') }])
+  await page.getByText('game.apk').first().waitFor()
+  check('SharD never starts installing an app', !(await openElsewhere('game.apk')).ok)
+  const opened = await openElsewhere('picture.png')
   await sleep(2500)
   await shot('opened-in-another-app')
   check(`a picture opens in another app (${opened.error ?? 'opened'})`, opened.ok)

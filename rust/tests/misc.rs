@@ -705,3 +705,15 @@ async fn updates_on_a_mac_swap_the_app() {
     shard::updates::remove_old_exe(Some(&app));
     assert!(!app.with_file_name(MAC_OLD).exists());
 }
+
+#[test]
+fn apps_are_never_opened_for_installation() {
+    use shard::library::may_open_elsewhere;
+    for name in ["game.apk", "Game.APK", "holiday.jpg.apk", "game.xapk", "game.apks"] {
+        assert!(may_open_elsewhere(name, "other", true).is_err(), "{name}");
+        assert!(may_open_elsewhere(name, "image", false).is_err(), "{name}");
+    }
+    assert!(may_open_elsewhere("letter.docx", "other", true).is_ok());
+    assert!(may_open_elsewhere("letter.docx", "other", false).is_err());
+    assert!(may_open_elsewhere("clip.avi", "video", false).is_ok());
+}
