@@ -3,6 +3,22 @@
 What changed in each SharD release. The full story, with test results, is in
 [docs/DEVLOG.md](docs/DEVLOG.md); what's next is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
+## Unreleased
+
+### Security
+- **A share link can't be changed by the people who have it.** Anyone holding a
+  link could replace its file list for everybody else. The link's key now
+  vouches for the list, and SharD refuses one that was changed. This protects
+  links made from this version on, when both people have it; the links look
+  the same and older versions still open them.
+- **A crafted share link can't crash SharD** (serde_json, RUSTSEC-2026-0650).
+- **The window never leaves SharD.** Web links inside a PDF open in your
+  browser, and the page has a strict content security policy.
+- "Open in my player" refuses SVG pictures and playlists, which can run code or
+  load things from the internet.
+- The local server answers only to 127.0.0.1 and localhost (DNS rebinding).
+- A malformed file type in a share link no longer breaks its preview.
+
 ## 0.13.0 (2026-12-24)
 
 ### Setting up, from start to finish

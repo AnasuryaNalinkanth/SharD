@@ -549,7 +549,7 @@ pub async fn serve(state: Arc<shard::app::state::AppState>, api_net: Option<Net>
         api.make_setup = Box::new(move |t| shard::storage::discord::DiscordSetup::new(&n1, t));
         api.make_adapter = Box::new(move |t, ch, cap| Ok(Arc::new(shard::storage::discord::DiscordStorage::new(&n2, t, ch, cap)?) as DynStorage));
     }
-    api.open_dir = None;
+    api.open_dir = Some(state.root.join("open"));
     let app = shard::app::api::router(Arc::new(api));
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", l.local_addr().unwrap());
