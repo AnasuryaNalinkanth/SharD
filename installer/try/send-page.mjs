@@ -41,8 +41,9 @@ export async function sendFromPage({ browser: name, discord, shot, link, files, 
     await page.getByText(/^Done, /).waitFor().catch(async (e) => {
       throw new Error([e.message, await page.locator('body').innerText(), ...wrong].join('\n'))
     })
-    if (shot) await page.screenshot({ path: shot, type: 'jpeg', quality: 85 })
     if (wrong.length) throw new Error(wrong.join('\n'))
+    // last: Playwright adds a style of its own for this, which the page's rules refuse
+    if (shot) await page.screenshot({ path: shot, type: 'jpeg', quality: 85 })
     return heading
   } finally {
     await browser.close()
