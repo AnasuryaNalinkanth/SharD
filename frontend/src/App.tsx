@@ -44,8 +44,8 @@ import { SyncView } from './components/Sync'
 import { ShareDialog, SharingView } from './components/Sharing'
 import { StorageSettings } from './components/StorageSettings'
 import { Onboarding, SetupBanner, type SetupState } from './components/Onboarding'
-import { AppearanceSettings, THEMES, isTheme, type Theme } from './components/Appearance'
-import { RetroFrame, ThemeContext, isFramed, isRetro, useNativeFrame, type Menu } from './components/RetroFrame'
+import { AppearanceSettings, THEMES, savedTheme } from './components/Appearance'
+import { RetroFrame, ThemeContext, isRetro, useOwnFrame, type Menu } from './components/RetroFrame'
 import { RetroIcon, type RetroIconName } from './components/RetroIcons'
 import { TransferList, type LocalUpload } from './components/Transfers'
 import { BotBanner, UpdateBanner, checkBot } from './components/Updates'
@@ -114,21 +114,12 @@ function sinceDays(days: string): string | undefined {
 const selectCls =
   'rounded-lg border border-line bg-surface px-2 py-1.5 text-sm text-fg outline-none focus:border-accent'
 
-/** Follows the system (light or dark) unless the person picks a look in Settings; the choice is remembered. */
+/** The look picked in Settings, remembered on this computer. */
 function useTheme() {
-  const [theme, setTheme] = useState<Theme>(() => {
-    const t = localStorage.getItem('shard-theme')
-    return isTheme(t) ? t : 'system'
-  })
+  const [theme, setTheme] = useState(savedTheme)
   useEffect(() => {
-    const root = document.documentElement
-    if (theme === 'system') {
-      delete root.dataset.theme
-      localStorage.removeItem('shard-theme')
-    } else {
-      root.dataset.theme = theme
-      localStorage.setItem('shard-theme', theme)
-    }
+    document.documentElement.dataset.theme = theme
+    localStorage.setItem('shard-theme', theme)
   }, [theme])
   return [theme, setTheme] as const
 }
@@ -151,8 +142,7 @@ function DropButton({
 export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut: () => void }) {
   const [theme, setTheme] = useTheme()
   const retro = isRetro(theme) ? theme : null
-  const framed = isFramed(theme) ? theme : null
-  useNativeFrame(!!framed)
+  useOwnFrame()
   /** a period icon in the retro themes, the usual one otherwise */
   const ic = (name: RetroIconName, modern: ReactNode, size = 16) => (retro ? <RetroIcon name={name} size={size} /> : modern)
   const [view, setView] = useState<View>('drive')
@@ -1543,7 +1533,6 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     </div>
   )
 
-  if (!framed) return <ThemeContext.Provider value={theme}>{app}</ThemeContext.Provider>
   const go = (v: View) => () => setView(v)
   const menus: Menu[] = [
     {
@@ -1586,12 +1575,12 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
   return (
     <ThemeContext.Provider value={theme}>
       <RetroFrame
-        retro={framed}
+        look={theme}
         title={retro ? `SharD - ${searching ? 'Search' : title}` : 'SharD'}
         menus={setup ? [] : menus}
         status={setup ? ['Setting up SharD'] : status}
         center={
-          setup || (framed !== 'aero' && framed !== 'apple')
+          setup || (theme !== 'aero' && theme !== 'apple')
             ? undefined
             : { label: 'Upload files', icon: ic('upload', <Upload size={22} aria-hidden />, 22), onClick: () => inputRef.current?.click() }
         }

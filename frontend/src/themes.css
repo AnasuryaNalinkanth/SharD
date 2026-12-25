@@ -1327,24 +1327,6 @@
   background: var(--sw-btn);
   box-shadow: var(--sw-btn-edge, none);
 }
-.theme-swatch[data-swatch='system'] {
-  --sw-bg: linear-gradient(135deg, #f2f4f5 50%, #11171b 50%);
-  --sw-bar: linear-gradient(90deg, #ffffff 50%, #172025 50%);
-  --sw-side: transparent;
-  --sw-btn: #0a6c64;
-}
-.theme-swatch[data-swatch='light'] {
-  --sw-bg: #f2f4f5;
-  --sw-bar: #ffffff;
-  --sw-side: #e6eaec;
-  --sw-btn: #0a6c64;
-}
-.theme-swatch[data-swatch='dark'] {
-  --sw-bg: #11171b;
-  --sw-bar: #172025;
-  --sw-side: #1f2a30;
-  --sw-btn: #6fcabd;
-}
 .theme-swatch[data-swatch='classic'] {
   --sw-bg: #c0c0c0;
   --sw-bar: linear-gradient(90deg, #000080, #1084d0);
@@ -1387,7 +1369,8 @@
  * entry animation, all switched off by prefers-reduced-motion (index.css).
  *   minimal  soft graphite cards, one lime accent, smooth motion
  *   apple    liquid glass: frosted panels, glass pill buttons, a glass dock
- *   mono     true black, white and greys only
+ *   mono     true black, white and greys only (the default)
+ *   whitespace  mono's light edition: white, black and greys
  *   discord  dark greys, blurple, a channel-list sidebar and server rail
  */
 
@@ -1709,48 +1692,82 @@
   --brick: #ff6b6b;
   --amber: #bdbdbd;
   --scrim: rgb(0 0 0 / 0.8);
+  --m-title: #5c5c5c;
+  --m-hair: #141414;
+  --m-edge: #262626;
+  --m-edge-hover: #3a3a3a;
+  --m-tile: #0a0a0a;
+  --m-panel: #050505;
+  --m-icon: #bdbdbd;
+  --m-glow: rgb(255 255 255 / 0.6);
   color-scheme: dark;
 }
-:root[data-theme='mono'] body,
+/* its light edition: the same window (.retro-mono) in white and greys */
+:root[data-theme='whitespace'] {
+  --paper: #ffffff;
+  --paper-raised: #ffffff;
+  --stone: #f2f2f2;
+  --stone-line: #e2e2e2;
+  --stone-text: #666666;
+  --ink: #111111;
+  --lagoon: #000000;
+  --lagoon-deep: #333333;
+  --lagoon-wash: rgb(0 0 0 / 0.06);
+  --on-lagoon: #ffffff;
+  --brick: #c62828;
+  --amber: #595959;
+  --scrim: rgb(255 255 255 / 0.85);
+  --m-title: #757575;
+  --m-hair: #ececec;
+  --m-edge: #d6d6d6;
+  --m-edge-hover: #a8a8a8;
+  --m-tile: #fafafa;
+  --m-panel: #ffffff;
+  --m-icon: #4a4a4a;
+  --m-glow: rgb(0 0 0 / 0.18);
+  color-scheme: light;
+}
+:root:is([data-theme='mono'], [data-theme='whitespace']) body,
 .retro-mono {
-  background: #000;
+  background: var(--bg);
 }
 .retro-mono .retro-titlebar {
-  border-bottom: 1px solid #111;
-  color: #5c5c5c;
+  border-bottom: 1px solid var(--m-hair);
+  color: var(--m-title);
 }
 .retro-mono .retro-cap:hover {
-  background: #141414;
+  background: var(--m-hair);
+  color: var(--text);
 }
 .retro-mono aside {
   width: 220px;
   padding: 14px 10px;
-  border-right: 1px solid #141414;
+  border-right: 1px solid var(--m-hair);
 }
 .retro-mono aside nav > * {
   padding: 8px 12px;
   border-radius: 0;
-  color: #8a8a8a;
+  color: var(--text-2);
 }
 .retro-mono aside nav > *:hover {
   background: transparent;
-  color: #fff;
+  color: var(--accent);
 }
 .retro-mono aside nav [aria-current='page'] {
-  background: linear-gradient(90deg, rgb(255 255 255 / 0.08), transparent 85%);
-  box-shadow: inset 2px 0 #fff, -8px 0 16px -8px rgb(255 255 255 / 0.6);
-  color: #fff;
+  background: linear-gradient(90deg, var(--accent-soft), transparent 85%);
+  box-shadow: inset 2px 0 var(--accent), -8px 0 16px -8px var(--m-glow);
+  color: var(--accent);
   font-weight: 600;
 }
 .retro-mono aside nav [aria-current='page'] svg {
-  color: #fff;
+  color: var(--accent);
 }
 .retro-mono aside > div:last-child > div.border-t {
-  border-color: #141414;
+  border-color: var(--m-hair);
 }
 .retro-mono main header {
   padding: 18px 24px 12px;
-  border-bottom: 1px solid #141414;
+  border-bottom: 1px solid var(--m-hair);
 }
 .retro-mono header > h1 {
   margin-right: 12px;
@@ -1761,83 +1778,83 @@
 .retro-mono button.border:not(.theme-option),
 .retro-mono [role='tab'],
 .retro-mono [role='dialog'] button.text-fg-2 {
-  border: 1px solid #262626;
+  border: 1px solid var(--m-edge);
   border-radius: 10px;
-  background: #0a0a0a;
-  color: #e5e5e5;
+  background: var(--m-tile);
+  color: var(--text);
 }
 .retro-mono button.border:not(.theme-option):hover,
 .retro-mono [role='tab']:hover {
-  border-color: #404040;
-  background: #121212;
-  color: #fff;
+  border-color: var(--m-edge-hover);
+  background: var(--m-hair);
+  color: var(--accent);
 }
 .retro-mono [role='tab'][aria-selected='true'] {
-  border-color: #fff;
-  background: #fff;
-  color: #000;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
 }
 .retro-mono button.bg-accent {
   border-radius: 10px;
   font-weight: 600;
 }
 .retro-mono button.bg-accent:hover {
-  background: #d4d4d4;
+  background: var(--accent-hover);
 }
 .retro-mono [role='group'][aria-label='Layout'] {
-  border-color: #262626;
+  border-color: var(--m-edge);
   border-radius: 10px;
 }
 .retro-mono [role='group'][aria-label='Layout'] button[aria-pressed='true'] {
-  background: #1a1a1a;
+  background: var(--border);
 }
 .retro-mono select,
 .retro-mono textarea,
 .retro-mono input:not([type='checkbox'], [type='radio'], [type='range'], label.border input),
 .retro-mono label.border {
-  border: 1px solid #1f1f1f;
+  border: 1px solid var(--border);
   border-radius: 10px;
-  background: #0a0a0a;
+  background: var(--m-tile);
 }
 .retro-mono label.border:focus-within,
 .retro-mono select:focus,
 .retro-mono input:focus {
-  border-color: #fff;
+  border-color: var(--accent);
 }
 .retro-mono section.border,
 .retro-mono .rounded-xl.border:not(button),
 .retro-mono [role='dialog'],
 .retro-mono [role='menu'] {
-  border: 1px solid #1a1a1a;
+  border: 1px solid var(--border);
   border-radius: 16px;
-  background: #050505;
+  background: var(--m-panel);
 }
 .retro-mono [role='listitem'] > .aspect-square {
-  border: 1px solid #141414;
+  border: 1px solid var(--m-hair);
   border-radius: 14px;
-  background: #0a0a0a;
-  color: #bdbdbd;
+  background: var(--m-tile);
+  color: var(--m-icon);
   --tw-ring-shadow: 0 0 #0000;
 }
 .retro-mono [role='listitem']:hover > .aspect-square {
-  border-color: #3a3a3a;
+  border-color: var(--m-edge-hover);
 }
 .retro-mono [role='listitem'][aria-selected='true'] > .aspect-square {
-  border-color: #fff;
-  box-shadow: 0 0 0 1px #fff;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
 }
 .retro-mono [role='list'][aria-label='Folders'] > button.border {
-  border: 1px solid #141414;
+  border: 1px solid var(--m-hair);
   border-radius: 12px;
-  background: #0a0a0a;
+  background: var(--m-tile);
 }
 .retro-mono [role='list'][aria-label='Folders'] > button.border:hover {
-  border-color: #3a3a3a;
+  border-color: var(--m-edge-hover);
 }
 .retro-mono ::-webkit-scrollbar-thumb {
   border: 3px solid transparent;
   border-radius: 5px;
-  background: #262626 padding-box;
+  background: var(--m-edge) padding-box;
 }
 
 /* ───────────────────────── Apple (liquid glass) ───────────────────────── */
@@ -2413,6 +2430,13 @@
   --sw-btn: #fff;
   --sw-r: 4px;
 }
+.theme-swatch[data-swatch='whitespace'] {
+  --sw-bg: #fff;
+  --sw-bar: linear-gradient(180deg, #fff 90%, #e2e2e2 90%);
+  --sw-side: linear-gradient(90deg, #fff 97%, #e2e2e2 97%);
+  --sw-btn: #000;
+  --sw-r: 4px;
+}
 .theme-swatch[data-swatch='discord'] {
   --sw-bg: #313338;
   --sw-bar: #1e1f22;
@@ -2421,7 +2445,7 @@
   --sw-r: 2px;
 }
 
-/* Monochrome: the usage bars go grey too */
+/* Monochrome and Whitespace: the usage bars go grey too */
 .retro-mono [title='See storage usage'],
 .retro-mono section[aria-label='Storage usage'] {
   filter: grayscale(1);

@@ -330,7 +330,7 @@ pub fn run() {
     let webview = builder
         .with_url(format!("{base}/?t={token}"))
         .with_initialization_script(BRIDGE)
-        .with_background_color((17, 23, 27, 255))
+        .with_background_color((0, 0, 0, 255))
         .with_ipc_handler(move |req| {
             let msg: Value = serde_json::from_str(req.body()).unwrap_or(Value::Null);
             let id = msg["id"].as_u64().unwrap_or(0);

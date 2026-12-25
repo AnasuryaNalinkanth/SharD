@@ -1,7 +1,8 @@
 // Use a running app's window by the names of its controls, through macOS's
 // accessibility interface (System Events mixes up SharD's two processes, which
 // share a name).
-//   ui <pid> press|focus|sees <name or text>     exit code 0 when it is there
+//   ui <pid> press|pick|focus|sees <name or text>     exit code 0 when it is there
+//   (pick: one of a group of choices, by how its name starts)
 //   ui <pid> list
 import ApplicationServices
 
@@ -21,6 +22,8 @@ func visit(_ e: AXUIElement, _ depth: Int = 0) -> Bool {
   let names = [text(e, kAXTitleAttribute), text(e, kAXDescriptionAttribute)]
   switch what {
   case "press" where (role == "AXButton" || role == "AXLink") && names.contains(wanted):
+    return AXUIElementPerformAction(e, kAXPressAction as CFString) == .success
+  case "pick" where role == "AXRadioButton" && names.contains(where: { $0.hasPrefix(wanted) }):
     return AXUIElementPerformAction(e, kAXPressAction as CFString) == .success
   case "focus" where role == "AXTextField" && names.contains(wanted):
     return AXUIElementSetAttributeValue(e, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success

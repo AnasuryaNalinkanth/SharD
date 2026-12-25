@@ -145,6 +145,20 @@ try {
   check('the application can be changed', true)
   await page.getByRole('heading', { name: 'New uploads are stored on' }).scrollIntoViewIfNeeded()
   await shot('settings')
+  // the look: Monochrome to start with, and the old light and dark looks move over
+  const look = () => page.evaluate(() => document.documentElement.dataset.theme)
+  check('starts in Monochrome', (await look()) === 'mono')
+  for (const [old, now] of [['light', 'whitespace'], ['dark', 'mono'], ['luna', 'luna']]) {
+    await page.evaluate((t) => localStorage.setItem('shard-theme', t), old)
+    await page.reload()
+    await button('Settings').waitFor()
+    check(`"${old}" opens as ${now}`, (await look()) === now)
+    await shot(`look-${now}`)
+  }
+  await button('Settings').click()
+  await page.getByRole('radio', { name: /^Whitespace/ }).click()
+  check('Whitespace can be picked', (await look()) === 'whitespace')
+  await page.getByRole('radio', { name: /^Monochrome/ }).click()
   check('no browser pop-ups', popups === 0)
   const menu = await page.evaluate(() => document.body.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
   check('no browser right-click menu', menu === false)

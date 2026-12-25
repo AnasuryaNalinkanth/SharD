@@ -1743,3 +1743,22 @@ found the bot setup in Settings, so their files stayed on one computer.
   the first screen to a connected bot, then Empty trash. The Mac smoke test does
   the same setup in SharD.app and finds buttons by name instead of by place
   (`installer/macos/ui.swift`).
+
+## Monochrome by default, and Whitespace (2026-12-25, not released)
+
+### Built
+- Monochrome is the starting look. Whitespace is its light edition: the same
+  CSS (`.retro-mono`), whose greys are now `--m-*` tokens that each of the two
+  sets for itself.
+- Default light, Default dark and System default are removed. `savedTheme()`
+  (`Appearance.tsx`) and the script in `index.html` move a saved `light` to
+  Whitespace and everything else that no longer exists to Monochrome. System
+  default was stored as "nothing saved", so it can't be told apart from a new
+  install and becomes Monochrome too.
+- Every look now draws its own window, so the code for a look with the system's
+  frame is gone. Signing out still gives the system's frame back.
+
+### Tests
+- `windows-try` checks the starting look and the move of old looks in the real
+  window. The Mac smoke test goes through the app by button name and switches
+  to Whitespace and Classic.

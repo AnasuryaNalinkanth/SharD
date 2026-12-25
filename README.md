@@ -42,11 +42,11 @@ updating keeps everything. The full build specification is
   from their own GitHub releases on request, checked against GitHub's
   SHA-256; only YouTube links are accepted (videos, and since 0.9.0
   playlists and albums).
-- **Themes (0.6.0):** Settings > Appearance has ten looks: System default,
-  Default light, Default dark; Classic, Luna and Aero, which draw their own
-  period window (title bar, working menus, status bar, original pixel or
-  glossy icons); Minimalistic, Apple (liquid glass) and Monochrome (true
-  black); and a Discord-style look. All CSS, no images.
+- **Themes (0.6.0):** Settings > Appearance has eight looks: Monochrome (true
+  black, the default) and Whitespace, its light edition; Classic, Luna and
+  Aero, which draw a period window (title bar, working menus, status bar,
+  original pixel or glossy icons); Minimalistic and Apple (liquid glass); and
+  a Discord-style look. All CSS, no images.
 - **Rust rewrite (0.5.0):** the whole app in Rust. Starts in about 0.05 s
   (Python: 1.8 s), uses about 11 MB of memory while idle (Python: 61 MB) and
   about 1 MB in the tray with the window closed, a 12.7 MB exe (Python:
@@ -59,7 +59,7 @@ updating keeps everything. The full build specification is
 - **Windows test build (`SharD.exe`):** uploader, Drive and Photos views with
   cached thumbnails, a viewer that rebuilds the full file only when opened,
   right-click Download / Rename / Move / Check integrity / Move to trash, transfer progress, and
-  light/dark themes.
+  themes.
 - **Discord storage (testing):** each install connects its own bot and server
   in the guided setup; no token is built into the .exe.
 - **Encryption and file-list backup:** AES-256-GCM per piece, recovery key,
