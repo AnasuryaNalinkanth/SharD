@@ -60,36 +60,41 @@ const touch = (type, target, x, y) => {
 }
 const files = async () => (await fetch('/api/files', { headers: { 'X-SharD-Token': sessionStorage.getItem('shard-token') } })).json()
 `
-let send = null // the simulator is waiting for a step
-let asked = null // the page is running one
+let waiting = null // the request of an app that waits for a step
+let step = null // what the page should do now: { id, text, done }
+let steps = 0
+const give = () => {
+  if (!waiting || !step) return
+  waiting.writeHead(200, { 'x-step': String(step.id) })
+  waiting.end(step.text)
+  waiting = null
+}
 const guide = createServer((req, res) => {
   let body = ''
   req.on('data', (d) => (body += d))
   req.on('end', () => {
+    // Any other answer is an old one sent again, or a freshly opened app: the
+    // step got lost on the way, so it is given again
     const answer = JSON.parse(body)
-    // the first thing a freshly opened app says is an empty answer
-    if ('value' in answer || 'error' in answer) asked?.(answer)
-    else asked?.({ error: 'SharD was opened again meanwhile' })
-    asked = null
-    const step = (text) => res.end(text)
-    send = step
-    // the app may be closed, or iOS may give up, while there is no step
-    res.on('close', () => send === step && (send = null))
+    if (step && answer.step === String(step.id)) {
+      step.done(answer)
+      step = null
+    }
+    waiting = res
+    res.on('close', () => waiting === res && (waiting = null))
+    give()
   })
 }).listen(9912, '127.0.0.1')
-const run = async (step, seconds = 60) => {
-  for (let i = 0; !send; i++) {
-    if (i > seconds * 10) throw new Error('SharD never asked what to do')
-    await sleep(100)
-  }
-  const answer = new Promise((r, no) => {
-    asked = r
-    setTimeout(() => no(new Error('no answer from the page')), seconds * 1000).unref()
+const run = async (text, seconds = 60) => {
+  const { value, error } = await new Promise((done) => {
+    const mine = { id: ++steps, text: helpers + text, done }
+    step = mine
+    give()
+    setTimeout(() => {
+      if (step === mine) step = null
+      done({ error: 'no answer from the page' })
+    }, seconds * 1000).unref()
   })
-  const now = send
-  send = null
-  now(helpers + step)
-  const { value, error } = await answer
   if (error) throw new Error(error)
   return value
 }
@@ -248,6 +253,17 @@ try {
     simctl('launch', phone, id)
     await run(`await press('Menu'); await press('Drive', 'aside'); await text('notes.txt'); if ((await files()).length !== 6) throw new Error('files are missing')`)
     check('SharD answers again after a pause', pid === simctl('spawn', phone, 'launchctl', 'list').split('\n').find((l) => l.includes(id))?.split(/\s+/)[0])
+  })
+  await part('YouTube import', async () => {
+    // a computer would do it; here none is on
+    await run(`
+      await press('New'); await press('Import from YouTube', '[role=menu]')
+      await fill('YouTube link', 'https://youtu.be/dQw4w9WgXcQ')
+      await press('Import')
+      await text('Needs one of your computers to be on', 55)`)
+    await shot('youtube-import')
+    await run(`await press('Cancel import'); await text('Cancelled'); await press('Menu'); await press('Drive', 'aside')`)
+    check('a YouTube import asks for a computer, and can be cancelled', true)
   })
   await part('settings', async () => {
     await run(`await press('Menu'); await press('Account menu'); await press('Settings', '[role=menu]'); await text('Direct transfers')`)

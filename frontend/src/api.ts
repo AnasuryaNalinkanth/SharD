@@ -506,7 +506,8 @@ export const api = {
   deletePlaylist: (id: string) => send<void>('DELETE', `/api/playlists/${id}`),
   playlistTracks: (id: string, p: { add?: string[]; remove?: string[]; order?: string[] }) => post<Playlist>(`/api/playlists/${id}/tracks`, p),
   playerState: (p: { title: string; artist: string; playing: boolean; active: boolean }) => post<void>('/api/player/state', p),
-  imports: () => request<{ tools: ImportTools; jobs: ImportJob[] }>('/api/import'),
+  /** `tools` is null on a phone: one of the person's computers does the import */
+  imports: () => request<{ tools: ImportTools | null; jobs: ImportJob[] }>('/api/import'),
   startImport: (url: string, mode: 'video' | 'audio', quality: string, folder_id = '', organize = true) =>
     post<ImportJob>('/api/import', { url, mode, quality, folder_id, organize }),
   cancelImport: (id: string) => post<ImportJob>(`/api/import/${id}/cancel`),

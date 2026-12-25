@@ -380,11 +380,17 @@ impl CatalogBackup {
 
     /// Bring back every catalog entry this PC has a key for.
     pub async fn restore(&self) -> Result<RestoreReport> {
+        self.restore_since(0).await
+    }
+
+    /// Only the entries written after `message` (a Discord message id), such
+    /// as those another computer just added.
+    pub async fn restore_since(&self, message: u64) -> Result<RestoreReport> {
         let mut report = RestoreReport::default();
         let mut refs = self.load_refs();
         let mut newest: HashMap<String, (f64, String, Map<String, Value>)> = HashMap::new();
         let mut tables: HashMap<&str, Vec<(f64, String, Map<String, Value>)>> = HashMap::new();
-        for r in self.adapter.list_refs().await? {
+        for r in self.adapter.list_refs_since(message).await? {
             let blob = match self.adapter.get(&r).await {
                 Ok(b) => b,
                 Err(e) => {

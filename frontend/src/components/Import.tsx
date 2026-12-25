@@ -2,7 +2,7 @@ import { CheckCircle2, Disc3, Download, Film, ListMusic, LoaderCircle, MonitorPl
 import { useCallback, useEffect, useState } from 'react'
 import { api, formatBytes, type FolderInfo, type ImportJob, type ImportTools } from '../api'
 import { treeOrder } from '../menus'
-import { PC } from '../platform'
+import { isPhone, PC } from '../platform'
 
 const VIDEO_Q = [
   { v: 'best', label: 'Best available' },
@@ -102,6 +102,7 @@ function ToolRow({
  * pieces on your Discord). Then it plays from Videos or Music any time.
  */
 export function ImportView({ folders, notify, onStored }: { folders: FolderInfo[]; notify: (t: string, error?: boolean) => void; onStored: () => void }) {
+  const [loaded, setLoaded] = useState(false)
   const [tools, setTools] = useState<ImportTools | null>(null)
   const [jobs, setJobs] = useState<ImportJob[]>([])
   const [url, setUrl] = useState('')
@@ -116,6 +117,7 @@ export function ImportView({ folders, notify, onStored }: { folders: FolderInfo[
     try {
       const r = await api.imports()
       setTools(r.tools)
+      setLoaded(true)
       setJobs((before) => {
         const was = new Map(before.map((j) => [j.id, j.state]))
         if (r.jobs.some((j) => j.state === 'done' && was.get(j.id) && was.get(j.id) !== 'done')) onStored()
@@ -132,7 +134,7 @@ export function ImportView({ folders, notify, onStored }: { folders: FolderInfo[
   const live = jobs.some((j) => ACTIVE.includes(j.state)) || (!!tools?.fetching && !tools.fetching.error)
   useEffect(() => {
     if (!live) return
-    const t = window.setInterval(() => void load(), 1000)
+    const t = window.setInterval(() => void load(), isPhone ? 2000 : 1000)
     return () => window.clearInterval(t)
   }, [live, load])
 
@@ -150,7 +152,8 @@ export function ImportView({ folders, notify, onStored }: { folders: FolderInfo[
     if (/music\.youtube\.com/.test(v) || linkKind(v) === 'album') setMode('audio')
   }
 
-  const ff = !!tools?.ffmpeg
+  // a phone doesn't know what the computer has; the computer says so if something is missing
+  const ff = isPhone || !!tools?.ffmpeg
   const quality = mode === 'video' ? vq : aq
   const needsFf = mode === 'audio' && AUDIO_Q.find((q) => q.v === aq)?.ff && !ff
 
@@ -182,10 +185,10 @@ export function ImportView({ folders, notify, onStored }: { folders: FolderInfo[
     }
   }
 
-  if (!tools) {
+  if (!loaded) {
     return (
       <p role="status" className="flex items-center justify-center gap-2 py-16 text-sm text-fg-2">
-        <LoaderCircle size={16} className="animate-spin" aria-hidden /> Looking for yt-dlp…
+        <LoaderCircle size={16} className="animate-spin" aria-hidden /> {isPhone ? 'Looking for imports…' : 'Looking for yt-dlp…'}
       </p>
     )
   }
@@ -199,7 +202,7 @@ export function ImportView({ folders, notify, onStored }: { folders: FolderInfo[
             <MonitorPlay size={18} className="text-accent" aria-hidden /> Back up from YouTube
           </h2>
           <p className="mt-1 text-sm text-fg-2">
-            Paste a link to a video, a song, a playlist or a whole YouTube Music album. SharD downloads it with yt-dlp on this {PC}, files songs by artist and album with their covers and track numbers, then stores everything in your SharD like any upload, so it plays any time, even if it leaves YouTube.
+            Paste a link to a video, a song, a playlist or a whole YouTube Music album. {isPhone ? 'One of your computers downloads it with yt-dlp, so it has to be on, with SharD running and the same recovery key as this phone. It' : `SharD downloads it with yt-dlp on this ${PC},`} files songs by artist and album with their covers and track numbers, then stores everything in your SharD like any upload, so it plays any time, even if it leaves YouTube.
           </p>
           <form
             className="mt-4 space-y-3"
@@ -238,18 +241,20 @@ export function ImportView({ folders, notify, onStored }: { folders: FolderInfo[
                   </option>
                 ))}
               </select>
-              <select aria-label="Save into" value={folder} onChange={(e) => setFolder(e.target.value)} className="min-w-0 max-w-52 rounded-lg border border-line bg-surface px-2 py-1.5 text-sm">
-                <option value="">Drive (top level)</option>
-                {treeOrder(folders.filter((f) => !f.in_trash)).map(({ folder: f, depth }) => (
-                  <option key={f.id} value={f.id}>
-                    {'  '.repeat(depth)}
-                    {f.name}
-                  </option>
-                ))}
-              </select>
+              {!isPhone && (
+                <select aria-label="Save into" value={folder} onChange={(e) => setFolder(e.target.value)} className="min-w-0 max-w-52 rounded-lg border border-line bg-surface px-2 py-1.5 text-sm">
+                  <option value="">Drive (top level)</option>
+                  {treeOrder(folders.filter((f) => !f.in_trash)).map(({ folder: f, depth }) => (
+                    <option key={f.id} value={f.id}>
+                      {'  '.repeat(depth)}
+                      {f.name}
+                    </option>
+                  ))}
+                </select>
+              )}
               <button
                 type="submit"
-                disabled={!url.trim() || busy || !tools.ytdlp || !!needsFf}
+                disabled={!url.trim() || busy || (!isPhone && !tools?.ytdlp) || !!needsFf}
                 className="ml-auto flex items-center gap-2 rounded-lg bg-accent px-4 py-1.5 text-sm font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50"
               >
                 {busy ? <LoaderCircle size={16} className="animate-spin" aria-hidden /> : <Download size={16} aria-hidden />} Import
@@ -269,8 +274,8 @@ export function ImportView({ folders, notify, onStored }: { folders: FolderInfo[
               </label>
             )}
             {kind && kind !== 'video' && <p className="text-xs text-fg-2">{kind === 'album' ? 'Whole album' : 'Whole playlist'}: up to 300 items, one after another. Anything unavailable is skipped.</p>}
-            {!tools.ytdlp && <p className="text-sm text-warning">Get yt-dlp first (on the right). It's a separate free program; SharD runs it, it isn't built in.</p>}
-            {mode === 'video' && !ff && tools.ytdlp && <p className="text-xs text-fg-2">Without FFmpeg, YouTube only offers files up to about 360p that hold both picture and sound. Get FFmpeg for 720p, 1080p and higher.</p>}
+            {!isPhone && !tools?.ytdlp && <p className="text-sm text-warning">Get yt-dlp first (on the right). It's a separate free program; SharD runs it, it isn't built in.</p>}
+            {mode === 'video' && !ff && tools?.ytdlp && <p className="text-xs text-fg-2">Without FFmpeg, YouTube only offers files up to about 360p that hold both picture and sound. Get FFmpeg for 720p, 1080p and higher.</p>}
             {needsFf && <p className="text-xs text-warning">This format needs FFmpeg.</p>}
           </form>
         </section>
@@ -295,13 +300,13 @@ export function ImportView({ folders, notify, onStored }: { folders: FolderInfo[
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-sm font-medium">{j.title || j.url}</div>
                       <div className={`text-xs ${j.state === 'failed' ? 'text-danger' : 'text-fg-2'}`}>
-                        {j.state === 'failed' ? j.error : j.state === 'done' && j.kind === 'video' ? 'Handed to Transfers; it appears in your library when stored' : j.stage}
+                        {j.state === 'failed' ? j.error : j.state === 'done' && j.kind === 'video' && !isPhone ? 'Handed to Transfers; it appears in your library when stored' : j.stage}
                         {j.folder_path && j.state !== 'failed' ? ` · in ${j.folder_path}` : ''}
                         {' · '}
                         {j.mode === 'audio' ? j.quality.toUpperCase() : j.quality === 'best' ? 'best' : `${j.quality}p`}
                       </div>
                     </div>
-                    {ACTIVE.includes(j.state) && j.state !== 'storing' && (
+                    {ACTIVE.includes(j.state) && (isPhone || j.state !== 'storing') && (
                       <button onClick={() => void api.cancelImport(j.id).then(load)} aria-label="Cancel import" className="rounded p-1 text-fg-2 hover:bg-surface-2 hover:text-fg">
                         <X size={16} />
                       </button>
@@ -320,22 +325,24 @@ export function ImportView({ folders, notify, onStored }: { folders: FolderInfo[
       </div>
 
       <aside className="space-y-4">
-        <section className="rounded-xl border border-line bg-surface px-4 py-2">
-          <h2 className="pt-2 font-semibold">Helpers</h2>
-          <p className="pb-1 text-xs text-fg-2">Free programs SharD runs on this {PC}. Downloaded only when you ask, from each project's own GitHub releases.</p>
-          <ToolRow name="yt-dlp" what="Downloads from YouTube. Update it when YouTube imports start failing." size="~18 MB" info={tools.ytdlp} tools={tools} onFetch={() => void fetchTool('ytdlp')} onRemove={() => void removeTool('ytdlp')} />
-          <ToolRow name="FFmpeg" what="Joins HD video and sound, makes MP3 and Opus, and puts titles and covers inside the files." size="~150 MB" info={tools.ffmpeg} tools={tools} optional="recommended" onFetch={() => void fetchTool('ffmpeg')} onRemove={() => void removeTool('ffmpeg')} />
-          <ToolRow
-            name="Deno"
-            what={tools.node && !tools.deno ? `Not needed: Node.js on this ${PC} is used.` : 'The JavaScript runtime newer yt-dlp needs to read YouTube.'}
-            size="~45 MB"
-            info={tools.deno}
-            tools={tools}
-            optional="optional"
-            onFetch={() => void fetchTool('deno')}
-            onRemove={() => void removeTool('deno')}
-          />
-        </section>
+        {tools && (
+          <section className="rounded-xl border border-line bg-surface px-4 py-2">
+            <h2 className="pt-2 font-semibold">Helpers</h2>
+            <p className="pb-1 text-xs text-fg-2">Free programs SharD runs on this {PC}. Downloaded only when you ask, from each project's own GitHub releases.</p>
+            <ToolRow name="yt-dlp" what="Downloads from YouTube. Update it when YouTube imports start failing." size="~18 MB" info={tools.ytdlp} tools={tools} onFetch={() => void fetchTool('ytdlp')} onRemove={() => void removeTool('ytdlp')} />
+            <ToolRow name="FFmpeg" what="Joins HD video and sound, makes MP3 and Opus, and puts titles and covers inside the files." size="~150 MB" info={tools.ffmpeg} tools={tools} optional="recommended" onFetch={() => void fetchTool('ffmpeg')} onRemove={() => void removeTool('ffmpeg')} />
+            <ToolRow
+              name="Deno"
+              what={tools.node && !tools.deno ? `Not needed: Node.js on this ${PC} is used.` : 'The JavaScript runtime newer yt-dlp needs to read YouTube.'}
+              size="~45 MB"
+              info={tools.deno}
+              tools={tools}
+              optional="optional"
+              onFetch={() => void fetchTool('deno')}
+              onRemove={() => void removeTool('deno')}
+            />
+          </section>
+        )}
         <p className="px-1 text-xs text-fg-2">For your own backups of videos and music you're allowed to keep. YouTube and YouTube Music links only (videos, playlists, albums); mixes and other sites aren't accepted.</p>
       </aside>
     </div>

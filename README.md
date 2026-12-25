@@ -268,8 +268,12 @@ Good to know:
 - Transfers and music go on while you use other apps or the screen is off,
   with a notification. Android 15 stops background transfers after six hours a
   day; they continue the next time you open SharD.
-- Folder sync and YouTube import are not in the Android app: Android doesn't
-  let an app watch other folders or run yt-dlp.
+- **Import from YouTube** is done by one of your computers, because a phone can't
+  run yt-dlp. Paste the link on the phone; a PC or Mac with SharD running, yt-dlp,
+  the same Discord server and the same recovery key does the rest, and the files
+  appear on the phone. If no computer is on, the request waits for up to a day.
+- Folder sync is not in the Android app: Android doesn't let an app watch other
+  folders.
 - Your files, keys and bot token stay in the app's private storage and are left
   out of Android's backups, so save your recovery key. Uninstalling SharD
   deletes them, including files kept only on this phone.
@@ -301,7 +305,8 @@ Good to know:
   Downloads are in the Files app under **On My iPhone > SharD**.
 - Music goes on with the screen off. Transfers don't: iOS gives an app about half
   a minute after you leave it, so keep SharD open while it uploads or downloads.
-- Folder sync and YouTube import are not in the iPhone app; iOS doesn't allow them.
+- **Import from YouTube** is done by one of your computers, as on Android (above).
+- Folder sync is not in the iPhone app; iOS doesn't allow it.
 
 ## First start
 

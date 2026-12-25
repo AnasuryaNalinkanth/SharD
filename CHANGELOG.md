@@ -15,7 +15,7 @@ What changed in each SharD release. The full story, with test results, is in
 - Transfers and music go on in the background, and music has its buttons in the
   notification and on the lock screen.
 - PDFs open inside SharD, and other files can be opened in another app.
-- Not on Android: folder sync and YouTube import.
+- Not on Android: folder sync.
 
 ### SharD for iPhone and iPad
 - The same app for iOS 16.4 and newer. Swipe from the left edge to go back;
@@ -26,6 +26,12 @@ What changed in each SharD release. The full story, with test results, is in
   downloads: iOS stops them soon after you leave.
 
 ### On both phones
+- **Import from YouTube, done by one of your computers.** Paste a link on the
+  phone and a PC or Mac with SharD running (same server, same recovery key, with
+  yt-dlp) downloads, encrypts and stores it; then it appears on the phone. The
+  request is an encrypted note in your own Discord server, deleted afterwards. It
+  uses the same check for notes as direct transfers between your PCs, so it needs
+  that setting on. If no computer is on, the request waits for up to a day.
 - An app file (.apk, .ipa) from someone else gets a stronger warning before you
   download it, and SharD never opens or installs one itself.
 

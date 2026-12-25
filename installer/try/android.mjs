@@ -252,6 +252,19 @@ try {
     await until('the headset or lock screen can pause it', () => page.evaluate(() => navigator.mediaSession?.playbackState !== 'playing' && !!document.querySelector('button[aria-label=Play]')))
     start()
   })
+  await part('YouTube import', async () => {
+    // a computer would do it; here none is on
+    await button('New').click()
+    await page.getByRole('menuitem', { name: 'Import from YouTube' }).click()
+    await page.getByLabel('YouTube link').fill('https://youtu.be/dQw4w9WgXcQ')
+    await button('Import').click()
+    await page.getByText('Needs one of your computers to be on').waitFor({ timeout: 60_000 })
+    await shot('youtube-import')
+    await button('Cancel import').click()
+    await page.getByText('Cancelled').waitFor()
+    check('a YouTube import asks for a computer, and can be cancelled', true)
+    await go('Drive')
+  })
   await part('settings', async () => {
     await button('Menu').click()
     await button('Account menu').click()

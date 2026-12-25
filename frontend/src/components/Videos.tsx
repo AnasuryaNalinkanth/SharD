@@ -2,7 +2,6 @@ import { Film, MonitorPlay, Play, Search } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { api, formatBytes, formatTime, type FileInfo } from '../api'
 import { videoProgress } from './VideoPlayer'
-import { isPhone } from '../platform'
 
 function Card({ f, onOpen, wide = false }: { f: FileInfo; onOpen: (f: FileInfo) => void; wide?: boolean }) {
   const p = videoProgress(f.id)
@@ -61,12 +60,10 @@ export function VideosView({ files, onOpen, onImport }: { files: FileInfo[]; onO
       <div className="flex flex-col items-center gap-3 py-20 text-center">
         <Film size={44} strokeWidth={1.4} className="text-fg-2" aria-hidden />
         <p className="font-medium">No videos yet</p>
-        <p className="max-w-sm text-sm text-fg-2">{isPhone ? 'Upload videos.' : 'Upload videos, or back up YouTube videos with New, Import from YouTube.'} They play while they stream, piece by piece, with seeking.</p>
-        {!isPhone && (
-          <button onClick={onImport} className="mt-1 flex items-center gap-2 rounded-lg border border-line px-3 py-1.5 text-sm hover:bg-surface-2">
-            <MonitorPlay size={16} aria-hidden /> Import from YouTube
-          </button>
-        )}
+        <p className="max-w-sm text-sm text-fg-2">Upload videos, or back up YouTube videos with New, Import from YouTube. They play while they stream, piece by piece, with seeking.</p>
+        <button onClick={onImport} className="mt-1 flex items-center gap-2 rounded-lg border border-line px-3 py-1.5 text-sm hover:bg-surface-2">
+          <MonitorPlay size={16} aria-hidden /> Import from YouTube
+        </button>
       </div>
     )
   }

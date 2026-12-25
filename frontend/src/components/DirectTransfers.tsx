@@ -2,6 +2,7 @@ import { PC } from '../platform'
 import { ArrowLeftRight } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { api, formatBytes, type PeerStatus } from '../api'
+import { isPhone } from '../platform'
 
 /** "Direct transfers": pieces move straight between PCs when both are on,
  *  with Discord as the fallback. Two switches: your own PCs, and people who
@@ -50,7 +51,7 @@ export function DirectTransfers({ notify }: { notify: (text: string, error?: boo
         <span>
           Between my PCs
           <span className="block text-xs text-fg-2">
-            Any PC signed in with your recovery key. This one is called “{s.device_name}”.
+            Any PC signed in with your recovery key. This one is called “{s.device_name}”.{isPhone ? '' : ' It also imports from YouTube when your phone asks.'}
           </span>
         </span>
       </label>

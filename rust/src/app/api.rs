@@ -1880,6 +1880,9 @@ async fn player_state(State(api): S, b: Bytes) -> R {
 }
 
 async fn imports(State(api): S) -> R {
+    if api.state.is_phone() {
+        return ok(json!({"tools": null, "jobs": api.state.errands.list()}));
+    }
     let imp = &api.state.importer;
     ok(json!({"tools": imp.tools.status().await, "jobs": imp.list()}))
 }
@@ -1910,15 +1913,22 @@ async fn start_import(State(api): S, b: Bytes) -> R {
     len_ok(&b.folder_id, 0, 32)?;
     let lib = api.lib()?;
     let want = crate::media::ytdlp::Want { mode: b.mode, quality: b.quality };
+    if api.state.is_phone() {
+        return status(202, api.state.errands.start(&lib, &b.url, want, b.organize).await?);
+    }
     status(202, api.state.importer.start(&lib, &b.url, want, &b.folder_id, b.organize)?)
 }
 
 async fn cancel_import(State(api): S, P(id): P<String>) -> R {
+    if api.state.is_phone() {
+        return ok(api.state.errands.cancel(&api.lib()?, &id).await?);
+    }
     ok(api.state.importer.cancel(&id)?)
 }
 
 async fn clear_imports(State(api): S) -> R {
     api.state.importer.clear();
+    api.state.errands.clear();
     no_content()
 }
 

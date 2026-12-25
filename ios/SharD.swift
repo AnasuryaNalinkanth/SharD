@@ -270,17 +270,18 @@ extension Main {
         var answer = URLRequest(url: guide)
         answer.httpMethod = "POST"
         answer.httpBody = Data("{}".utf8)
+        answer.timeoutInterval = 600
         while true {
             // a script sent into the empty page before SharD's would be lost
             guard let page = web, page.url?.host == home?.host, !page.isLoading else {
                 try? await Task.sleep(nanoseconds: 200_000_000)
                 continue
             }
-            guard let (step, _) = try? await URLSession.shared.data(for: answer), let web else {
+            guard let (step, response) = try? await URLSession.shared.data(for: answer), let web else {
                 try? await Task.sleep(nanoseconds: 500_000_000)
                 continue
             }
-            var result: [String: Any] = [:]
+            var result: [String: Any] = ["step": (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "x-step") ?? ""]
             do {
                 result["value"] = try await web.callAsyncJavaScript(String(decoding: step, as: UTF8.self), contentWorld: .page) ?? NSNull()
             } catch {

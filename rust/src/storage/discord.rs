@@ -394,6 +394,10 @@ impl Storage for DiscordStorage {
     }
 
     fn list_refs(&self) -> BoxFuture<'_, Result<Vec<String>>> {
+        self.list_refs_since(0)
+    }
+
+    fn list_refs_since(&self, message: u64) -> BoxFuture<'_, Result<Vec<String>>> {
         Box::pin(async move {
             let me = self.me().await?;
             let mut out = Vec::new();
@@ -414,7 +418,8 @@ impl Storage for DiscordStorage {
                     return Err(Error::Storage(format!("Discord returned {} listing messages", resp.status().as_u16())));
                 }
                 let page: Vec<Value> = resp.json().await.map_err(|e| transport_err(e, "Discord answer"))?;
-                for msg in &page {
+                let new = |m: &Value| util::as_str(m.get("id")).parse::<u64>().is_ok_and(|id| id > message);
+                for msg in page.iter().filter(|m| new(m)) {
                     let atts = msg.get("attachments").and_then(|a| a.as_array());
                     let author = msg.get("author").and_then(|a| a.get("id")).and_then(|i| i.as_str()).unwrap_or("");
                     if let Some(atts) = atts {
@@ -423,7 +428,8 @@ impl Storage for DiscordStorage {
                         }
                     }
                 }
-                if page.len() < 100 {
+                // newest first: an older message ends the search
+                if page.len() < 100 || !page.last().is_some_and(new) {
                     return Ok(out);
                 }
                 before = page.last().map(|m| util::as_str(m.get("id")).to_string());

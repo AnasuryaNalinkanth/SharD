@@ -154,8 +154,8 @@ type NewAction = 'upload' | 'folder' | 'import'
 const NEW_MENU: MenuItems<NewAction> = [
   { action: 'upload', label: 'Upload files', Icon: Upload },
   { action: 'folder', label: 'New folder', Icon: FolderPlus },
-  // a phone doesn't let an app run yt-dlp
-  ...(isPhone ? [] : (['-', { action: 'import', label: 'Import from YouTube', Icon: MonitorPlay }] as const)),
+  '-',
+  { action: 'import', label: 'Import from YouTube', Icon: MonitorPlay },
 ]
 
 export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut: () => void }) {

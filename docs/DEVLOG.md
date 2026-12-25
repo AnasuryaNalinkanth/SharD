@@ -1904,3 +1904,32 @@ idle memory.
   when they first open.
 - No antivirus sees inside a .zip with a password.
 - If the antivirus deletes a file by itself, SharD can't overrule it.
+
+## YouTube import from a phone (2026-12-25)
+
+### Decision
+Asked for by surya. yt-dlp can't run in the phone apps: iOS doesn't let an app
+start programs, and on Android it would mean shipping Python and FFmpeg in the
+app. So one of the person's own computers does it. No server, no cost.
+
+### Built
+- `rust/src/peer/errand.rs`. The phone leaves a sealed note in #shard-peers;
+  only devices with the same recovery key can read or write one. A computer
+  finds it in the check it already does every 15 seconds for direct transfers, so
+  there is no new polling on computers.
+- The computer claims the note by adding its answer, waits two seconds and
+  looks again, so that two computers don't both do it. One without yt-dlp waits
+  20 seconds for another before it says what is missing.
+- The link is checked again by the computer (`youtube_link`), so a note can only
+  start an import that the Import page would allow.
+- "Done" means the files and their file list entries are on Discord. The phone
+  then reads only the entries written after its request (`restore_since`).
+- The note is the only record. A phone that was closed finds its own notes when
+  SharD opens. Cancelling deletes the note, and the computer stops.
+- The phone asks Discord every four seconds, only while a request is open.
+
+### Limits
+- Needs "Direct transfers between my PCs" on, on the computer.
+- A request waits for up to a day. A computer that goes quiet for three minutes
+  counts as gone, and the phone says so.
+- Not tested: real Discord and real YouTube from a phone.

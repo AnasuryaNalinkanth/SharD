@@ -433,3 +433,89 @@ async fn real_album_import() {
     assert_eq!(first["path"], "Music/Royalty Free Music/Royalty Free Music Library V2 (50 Songs)");
     assert!(first["has_thumbnail"].as_bool().unwrap() && first["duration"].as_f64().unwrap() > 10.0, "{first}");
 }
+
+// --- a phone asks, a computer imports -----------------------------------------------------------
+
+/// Two devices of one person on one Discord server: a "phone" and a computer.
+async fn phone_and_computer(f: &FakeDiscord, d: &std::path::Path) -> (Server, Server) {
+    let computer = pc(f, &d.join("computer")).await;
+    connect(&computer).await;
+    let phone = pc(f, &d.join("phone")).await;
+    phone.state.phone.store(true, std::sync::atomic::Ordering::Relaxed);
+    let (one, two) = (computer.state.library().unwrap(), phone.state.library().unwrap());
+    let key = one.keyring().primary();
+    two.keyring().add((*key).clone()).unwrap();
+    two.keyring().set_primary(&key.key_id).unwrap();
+    connect(&phone).await;
+    let fast = std::time::Duration::from_millis(100);
+    let pace = shard::peer::errand::Pace { every: fast, settle: fast, yield_for: fast };
+    *phone.state.errands.pace.lock().unwrap() = pace;
+    *one.peer.errand_pace.lock().unwrap() = pace;
+    *one.peer.importer.lock().unwrap() = Some(std::sync::Arc::downgrade(&computer.state.importer));
+    one.transfers.start();
+    (phone, computer)
+}
+
+fn notes(f: &FakeDiscord) -> usize {
+    let id = f.s().guild_channels.iter().find(|c| c["name"] == "shard-peers").map(|c| c["id"].as_str().unwrap().to_string());
+    id.map_or(0, |id| f.messages(&id))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_imports_through_a_computer() {
+    let f = FakeDiscord::start().await;
+    let d = tempfile::tempdir().unwrap();
+    let (phone, computer) = phone_and_computer(&f, d.path()).await;
+    let (one, two) = (computer.state.library().unwrap(), phone.state.library().unwrap());
+    upload(&computer, "older.txt", b"from before", "").await; // not part of this import
+    *computer.state.importer.tools.ytdlp_override.lock().unwrap() = Some(fake_album_ytdlp(d.path()));
+    let link = "https://music.youtube.com/playlist?list=OLAK5uy_l1m0thk3g31NmIIz_vMIbWtyv7eZixlH0";
+    let (code, v) = phone.json(phone.post("/api/import").json(&json!({"url": link, "mode": "audio", "quality": "m4a"}))).await;
+    assert_eq!(code, 202, "{v}");
+    assert_eq!((v["state"].as_str(), v["kind"].as_str()), (Some("queued"), Some("album")));
+    assert_eq!(notes(&f), 1);
+    // the phone was closed and opened again: it finds its request
+    phone.state.errands.forget();
+    assert_eq!(phone.state.errands.resume(&two).await.unwrap(), 1);
+    // a phone never answers requests, a computer does
+    two.peer.poll_once().await.unwrap();
+    assert_eq!(one.peer.poll_once().await.unwrap(), 1);
+    let j = wait_import(&phone, v["id"].as_str().unwrap()).await;
+    assert_eq!(j["state"], "done", "{j}");
+    assert_eq!((j["title"].as_str(), j["stage"].as_str(), j["folder_path"].as_str()), (Some("Record"), Some("2 of 3 in your library"), Some("Music/Band/Record")), "{j}");
+    assert_eq!(notes(&f), 0, "the request is deleted");
+    let track = two.music_tracks().into_iter().find(|t| t["name"] == "01 - One.m4a").expect("on the phone");
+    assert_eq!((track["title"].as_str(), track["album"].as_str()), (Some("One"), Some("Record")));
+    let file = two.list().into_iter().find(|x| x.name == "01 - One.m4a").unwrap();
+    assert_eq!(two.folders.path_of(&file.folder_id), "Music/Band/Record");
+    assert!(!two.list().iter().any(|x| x.name == "older.txt"), "only what is new was read");
+    let r = phone.get(&format!("/api/files/{}/stream", file.id)).send().await.unwrap();
+    assert!(r.text().await.unwrap().starts_with("song One"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_import_can_fail_or_be_cancelled() {
+    let f = FakeDiscord::start().await;
+    let d = tempfile::tempdir().unwrap();
+    let (phone, computer) = phone_and_computer(&f, d.path()).await;
+    let one = computer.state.library().unwrap();
+    let ask = |url: &'static str| phone.json(phone.post("/api/import").json(&json!({"url": url})));
+    assert_eq!(ask("https://example.com/v.mp4").await.0, 400);
+    // a computer without yt-dlp says so
+    *computer.state.importer.tools.ytdlp_override.lock().unwrap() = Some(d.path().join("missing.exe"));
+    let (_, v) = ask("https://youtu.be/dQw4w9WgXcQ").await;
+    one.peer.poll_once().await.unwrap();
+    let j = wait_import(&phone, v["id"].as_str().unwrap()).await;
+    assert!(j["state"] == "failed" && j["error"].as_str().unwrap().contains("Get yt-dlp"), "{j}");
+    // YouTube's own refusal comes back too
+    *computer.state.importer.tools.ytdlp_override.lock().unwrap() = Some(fake_ytdlp(d.path(), true));
+    let (_, v) = ask("https://youtu.be/dQw4w9WgXcQ").await;
+    one.peer.poll_once().await.unwrap();
+    let j = wait_import(&phone, v["id"].as_str().unwrap()).await;
+    assert!(j["state"] == "failed" && j["error"].as_str().unwrap().to_lowercase().contains("private"), "{j}");
+    // cancelled before a computer saw it: nothing is left to do
+    let (_, v) = ask("https://youtu.be/dQw4w9WgXcQ").await;
+    let (code, j) = phone.json(phone.post(&format!("/api/import/{}/cancel", v["id"].as_str().unwrap()))).await;
+    assert!(code == 200 && j["state"] == "cancelled", "{code} {j}");
+    assert_eq!((notes(&f), one.peer.poll_once().await.unwrap()), (0, 0));
+}

@@ -309,14 +309,13 @@ jobs:
           key: ios-${{ hashFiles('rust/Cargo.lock') }}
 
       - name: Build SharD-iOS.ipa
-        if: github.ref_type == 'tag' # TEMP
         run: ./build-ios.sh
 
       - uses: actions/upload-artifact@v4
         with:
           name: SharD-iOS-${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
           path: dist/SharD-iOS.ipa
-          if-no-files-found: warn # TEMP error
+          if-no-files-found: error
 
       # the same app in Apple's simulator, set up and used
       - name: Build it for the simulator
