@@ -4,164 +4,148 @@ Your digital life. Piece by piece.
 
 SharD is a Drive and Photos style app that splits files into encrypted
 pieces, stores them in your own Discord server through your own bot, and
-rebuilds them byte for byte on download. Since 0.5.0 SharD is written in
-Rust (`rust/`); the React UI is in `frontend/`. Data, keys, links and the
-direct-transfer protocol are the same as the Python builds (0.1 to 0.4), so
-updating keeps everything. The full build specification is
-`SharD_Project_Specification.md` (kept outside this repo).
+rebuilds them byte for byte on download. It runs on Windows, Mac, Android,
+iPhone and iPad, and it's free.
 
-## Status
+![SharD's Drive in the Monochrome look](screenshots/themes/mono-drive.png)
 
-- **Albums and playlists from YouTube (0.9.0):**
-  Import now takes a YouTube Music album link (`music.youtube.com/playlist?list=OLAK5uy_…`
-  or `/browse/MPREb_…`), any YouTube playlist, or a single song or video.
-  A whole album downloads one song after another (up to 300 items; songs
-  that aren't available are skipped) and each song goes to Transfers as
-  soon as it's ready, so it's backed up to your Discord while the rest
-  download. Songs are filed into `Music/Artist/Album` folders (or the
-  chosen folder), named `01 - Song.m4a`, and tagged with title, artists,
-  album, album artist, track number and year, with the album cover; the
-  tags go in the file list backup and, with FFmpeg, inside the files too.
-  A playlist gets its own folder and a SharD playlist in Music. Importing
-  the same album again reuses its folders and adds new versions. Turn off
-  "File songs into Music › Artist › Album" to keep the old behaviour.
-- **Videos, music and YouTube import (0.7.0):**
-  **Videos** lists every video with Continue watching; the new player
-  plays while it streams like a torrent client (pieces under the play head
-  first, about 32 MB read ahead in order, from this PC's own copy, then
-  another of your PCs, then Discord), with a live piece map, seeking,
-  speeds, picture in picture, full screen and resume. **Music** reads
-  titles, artists, albums, track numbers, running time and cover art from
-  MP3 (ID3), M4A, FLAC, Ogg/Opus and WAV, and has Songs, Albums, Artists,
-  Playlists (backed up), a queue, shuffle, repeat and gapless play; closing
-  the window while music plays keeps it playing, with Play/Pause, Next and
-  Previous in the tray. **Import** backs up a YouTube video or song: paste
-  a link, pick quality or audio only (M4A, Opus, MP3), and yt-dlp downloads
-  it on this PC, then SharD stores it like any upload. yt-dlp (and optional
-  FFmpeg and Deno) are separate programs SharD finds on the PC or fetches
-  from their own GitHub releases on request, checked against GitHub's
-  SHA-256; only YouTube links are accepted (videos, and since 0.9.0
-  playlists and albums).
-- **Themes (0.6.0):** Settings > Appearance has eight looks: Monochrome (true
-  black, the default) and Whitespace, its light edition; Classic, Luna and
-  Aero, which draw a period window (title bar, working menus, status bar,
-  original pixel or glossy icons); Minimalistic and Apple (liquid glass); and
-  a Discord-style look. All CSS, no images.
-- **Rust rewrite (0.5.0):** the whole app in Rust. Starts in about 0.05 s
-  (Python: 1.8 s), uses about 11 MB of memory while idle (Python: 61 MB) and
-  about 1 MB in the tray with the window closed, a 12.7 MB exe (Python:
-  31.5 MB), twice as fast encryption and local rebuilds. Measurements:
-  `rust/BENCHMARKS.md`. Transfers over Discord are about as fast as before
-  (Discord and the network set that speed).
+> **SharD is in maintenance mode.** 0.15.0 (December 2026) is the last version
+> with new features. From here on there are only bug fixes. Found a bug?
+> [Open an issue](https://github.com/AnasuryaNalinkanth/SharD/issues).
 
-- **Phase 1, core engine:** done.
-- **Phase 2, storage abstraction:** done.
-- **Windows test build (`SharD.exe`):** uploader, Drive and Photos views with
-  cached thumbnails, a viewer that rebuilds the full file only when opened,
-  right-click Download / Rename / Move / Check integrity / Move to trash, transfer progress, and
-  themes.
-- **Discord storage (testing):** each install connects its own bot and server
-  in the guided setup; no token is built into the .exe.
-- **Encryption and file-list backup:** AES-256-GCM per piece, recovery key,
-  encrypted catalog in #shard-index.
-- **Sign in with Discord (first-launch screen):** official OAuth2
-  authorization-code flow with PKCE, `identify` scope only. Each Discord
-  account gets its own library on the PC. See `docs/SETUP.md`.
-- **Reliable transfers:** uploads and saves are durable jobs that resume after
-  a crash or closed app, retry on connection problems with growing waits, and
-  can be cancelled or retried from the Transfers screen.
-- **Previews:** videos, audio, PDFs and text files open in the viewer without
-  downloading the whole file first. The player asks for byte ranges and only
-  the pieces covering them are fetched and checked. Videos and PDFs get
-  thumbnails (a frame, or page 1) drawn by the app itself.
-- **File management:** nested folders, rename, move, a trash with restore,
-  delete forever and empty, and search by name, folder, type and date. The
-  encrypted file-list backup keeps folders and trash state for a new PC.
-- **Drive extras:** multi-select (check marks, Ctrl/Shift-click, Ctrl+A) with
-  bulk download, move, star and trash; drag items onto a folder to move them;
-  download a folder or a selection as a .zip; **Starred** and **Recent**
-  views; a storage meter (sidebar and Storage page).
-- **Activity log (0.3.0):** Security > Activity shows sign-ins, uploads,
-  downloads, deletions, share links, folder sync and key changes by day,
-  encrypted on the PC and backed up with the file list.
-- **Change encryption key (0.3.0):** Security > Encryption key re-locks
-  every file's key under a new master key and retires the old recovery key;
-  an optional full re-encrypt uploads everything again. See
-  `docs/RECOVERY.md`.
-- **Faster transfers (0.3.0):** several pieces at once, Discord rate limits
-  followed from its headers, full-size pieces, batched download links; live
-  speed and time left in Transfers.
-- **Version history:** uploading a file with the same name into the same
-  folder keeps the old copy (last 10). Right-click, **Version history** to
-  open, download, restore or delete older versions.
-- **Photos:** Library sorted by date taken (from the photo's EXIF data) with
-  a timeline scrubber, Favorites, Albums, and a Duplicates finder (identical
-  files and the same picture at another size).
-- **No hidden metadata:** location, camera, author, dates and editing details
-  are removed from photos and videos before they are encrypted, without
-  compressing them again. The date taken stays in your own file list. Turn it
-  off under **Settings > Privacy**.
-- **Folder sync:** pick folders on your PC under **Folder sync** and SharD
-  backs them up by itself (new and changed files uploaded, deletions moved to
-  the trash) a few seconds after files change, with a full check every
-  15 minutes as a fallback (every minute for folders the watcher can't
-  follow, such as some network drives) and a catch-up when it opens.
-- **Runs in the tray:** closing the window keeps SharD running in the system
-  tray (uploads and folder sync carry on). The tray icon has **Open SharD**,
-  **Sync now**, **Pause sync**, **Start with Windows** and **Quit SharD**.
-  **Start with Windows** is on by default (SharD opens quietly in the tray
-  when you sign in to Windows); turn it off with the checkbox on the sign-in
-  screen, the Storage settings page or Folder sync, or under Task Manager >
-  Startup apps. Opening SharD again shows the running copy. To close it completely (for
-  example before installing a new build), use **Quit SharD** in the tray.
-- **Light in the background:** in the tray SharD uses a few MB of memory
-  and close to no CPU. Closing the window ends the browser view completely
-  (opening it again takes a second or two), SharD drops to low priority and
-  Windows efficiency mode while nothing is transferring, and memory used by a
-  transfer is handed back when it ends.
-- **Share links:** right-click a file, **Share link**. Anyone with SharD can
-  open it under **Sharing**, preview it and add it to their own SharD. Links
-  can be revoked any time and end automatically after the days you pick
-  when making them (1 to 30). A link can hold a folder or several items, and
-  can be locked with a password or made for one person only (their SharD ID,
-  under Sharing). See `docs/SHARING_PLAN.md`.
-- **Direct transfers (0.4.0):** when another PC that has the file is on,
-  downloads also pull pieces straight from it, over the home network or over
-  the internet (UDP hole punching), alongside Discord. Your PCs find each
-  other through sealed notes in a private `#shard-peers` channel of your own
-  bot; free public STUN servers tell each PC its public address. No relay,
-  no TURN, no cost. Sessions are encrypted (X25519 + AES-256-GCM) and only
-  PCs holding your recovery key can connect; every piece is checked against
-  its SHA-256. People who open your share links can pull from your PC the
-  same way while it's on. If the PCs can't reach each other (some routers
-  block it), Discord is used as before. Two switches under **Folder sync >
-  Direct transfers**. Windows may ask once whether SharD may use the network:
-  allow it on private networks.
-- **Playback:** videos the built-in player can't play (AVI, WMV, some MKV and
-  HEVC) can be opened with **Open in my video player**, which hands a
-  verified copy to the PC's default app.
-- **Updates:** on launch SharD asks GitHub for the latest release of
-  `AnasuryaNalinkanth/SharD`; if it is newer, a banner offers **Update now**.
-  An installed copy downloads `SharD-Setup.exe`, checks its SHA-256 and runs
-  it silently (SharD quits, setup replaces it and starts it again); a bare
-  portable `SharD.exe` (0.7.0 and older) downloads `SharD.exe` and swaps
-  itself as before. **Check for updates** in
-  the sidebar asks again. Version: `version` in `rust/Cargo.toml`.
-- **File index:** since 0.10.0 the file list is a SQLite database
-  (`index.db`, SQLite compiled into SharD.exe) instead of one JSON file per
-  file; the first start moves an existing list over and keeps the old folder.
-  Since 0.11.0 folders, albums, playlists, recents and backup references live
-  there too, and listings are database queries. New kinds of data always go
-  in this database. See [docs/SQLITE_PLAN.md](docs/SQLITE_PLAN.md).
-- **macOS (0.12.0):** the same app for Mac, Apple silicon and Intel, living in
-  the menu bar. See [Install on a Mac](#install-on-a-mac).
-- **Android:** the same core and interface as an app for phones, tablets and
-  Chromebooks. See [Install on Android](#install-on-android).
-- **Not yet:** Linux, iOS.
+**Install:** [Windows](#install-on-windows) · [Mac](#install-on-a-mac) ·
+[Android](#install-on-android) · [iPhone and iPad](#install-on-an-iphone-or-ipad)
+
+## Latest updates
+
+Everything in each release is in the [changelog](CHANGELOG.md).
+
+- **Android and iPhone apps (0.15.0):** the same SharD on phones and tablets,
+  with the same encryption and the same bot, made for touch. They have been
+  tried on emulated phones, but not yet on real ones, so save your recovery key
+  before you rely on them.
+- **YouTube import from your phone (0.15.0):** paste a link on the phone and one
+  of your own computers downloads, encrypts and stores it.
+- **Bot token locked to your computer (0.14.1):** Windows ties it to your Windows
+  account, a Mac keeps it in your Keychain. It used to be saved as plain text.
+- **YouTube import fixed on Macs (0.14.1):** yt-dlp, FFmpeg and Deno are each
+  started once before SharD installs them, FFmpeg now comes from builds that run
+  on every Mac SharD supports, and **Get what's missing** fetches all three.
+- **Monochrome and Whitespace (0.14.0):** true black is the look SharD starts
+  with, and Whitespace is its light edition.
+- **Simpler menus (0.14.0):** a grouped sidebar, one **New** button, and
+  Settings, Security and themes under your name.
+- **Photos and videos lose their metadata (0.14.0)** before they are encrypted:
+  location, camera, author, dates and editing details.
+- **Warnings for risky files from other people (0.14.0),** with a check by your
+  own antivirus on Windows.
+- **"Shard by" (0.14.0):** files from a share link say who sent them.
+- **Safer share links (0.14.0):** people who have a link can't change what it
+  delivers to others.
+
+## What it does
+
+### Files
+
+- **Drive:** nested folders, rename, move, drag to move, stars, recent files, and
+  search by name, folder, type and date. Select several items to download, move,
+  star or trash them together, or download a folder as a .zip.
+- **Trash and version history:** deleted files can be restored until you empty
+  the trash. Uploading a file with the same name into the same folder keeps the
+  old copy (the last 10).
+- **Previews:** videos, music, PDFs and text open without downloading the whole
+  file first; only the pieces needed are fetched and checked. Videos the built-in
+  player can't play (AVI, WMV, some MKV and HEVC) open with **Open in my video
+  player**.
+- **Reliable transfers:** uploads and downloads resume after a crash or a closed
+  app, retry when the connection drops, and can be cancelled. Several pieces go
+  at once, as fast as Discord allows.
+- **Folder sync** (computers only): pick folders and SharD backs them up by itself
+  a few seconds after something changes. It is a one-way backup; files you delete
+  go to SharD's trash.
+
+### Photos, videos and music
+
+- **Photos:** a library sorted by date taken with a timeline, Favorites, Albums,
+  and a finder for duplicates and near-duplicates.
+- **Videos:** a player that streams while it downloads, with Continue watching,
+  speeds, picture in picture and a live map of the pieces.
+- **Music:** songs, albums, artists and playlists with tags and cover art, a
+  queue, shuffle, repeat and gapless play. It keeps playing with the window closed.
+- **Import from YouTube:** a video, a song, a playlist or a whole YouTube Music
+  album, up to 300 items. Songs are filed into `Music/Artist/Album` with their tags
+  and cover. The work is done by yt-dlp, with FFmpeg and Deno: separate programs
+  that SharD finds on your computer or downloads when you ask, checked by SHA-256.
+- **No hidden metadata:** location, camera, author, dates and editing details are
+  removed before a photo or video is encrypted, without compressing it again. The
+  date taken stays in your own file list, so sorting still works, and the originals
+  on your computer aren't touched. Raw photos keep the camera details they need, and
+  Transfers says when a file could only be partly cleaned. Files stored before
+  0.14.0 stay as they were. Turn it off under **Settings > Privacy**.
+
+### Sharing
+
+- **Share links:** right-click a file or folder, **Share link**. Anyone with SharD
+  can open it under **Sharing**, preview it and add it to their own SharD. Links end
+  after the days you pick (1 to 30) or when you revoke them, and can be locked with a
+  password or made for one person only (their SharD ID). See
+  [docs/SHARING_PLAN.md](docs/SHARING_PLAN.md).
+- **"Shard by: @username"** shows who sent you a file, and stays with it.
+- **Warnings for risky files:** before you download something from someone else that
+  can run (programs, apps, scripts, shortcuts, Office files with macros), SharD
+  names it and warns you. On Windows your own antivirus checks files from other
+  people. SharD never blocks a download; you decide. Your own files are not scanned.
+- **Direct transfers:** when another of your computers, or the person who shared a
+  file, is online, pieces also come straight from there, over the home network or
+  the internet. If the two can't reach each other, Discord does it all. While this
+  is on, the other side can see your IP address. The switches are under **Folder
+  sync > Direct transfers** (on phones, in **Settings**).
+
+### Privacy and safety
+
+- **Encryption:** AES-256-GCM on every piece, before it leaves your device.
+- **Recovery key:** your encrypted file list is backed up to your own Discord
+  server, and the recovery key brings everything back on a new device. See
+  [docs/RECOVERY.md](docs/RECOVERY.md).
+- **Change your encryption key** and see an encrypted **activity log** under
+  **Security**.
+- **Your own bot:** each person connects their own bot and server in a guided
+  setup, and the token is locked to your computer.
+- **Discord sign-in** goes through Discord's official page (OAuth2, `identify`
+  only).
 
 SharD never uses self-bots, never asks for or stores a Discord account token,
 and never acts as the user's Discord account. Storage goes through a bot the
 user adds to their own server.
+
+### Looks and menus
+
+- **Eight looks** in **Settings > Appearance**: Monochrome (the default) and
+  Whitespace; Classic, Luna and Aero, with their own period windows; Minimalistic
+  and Apple; and a Discord-style one.
+- **The sidebar** has your files (Drive, Recent, Starred), media (Photos, Videos,
+  Music), Sharing and Folder sync, then Transfers and Trash.
+- **New** holds Upload files, New folder and Import from YouTube. You can also drop
+  files anywhere in the window.
+- **Your name** at the bottom opens Settings, Security, themes, Check for updates and
+  Sign out.
+
+### In the background
+
+- **Closing the window keeps SharD running** in the system tray (the menu bar on a
+  Mac), so uploads, folder sync and music carry on. It uses a few MB of memory there.
+  **Quit SharD** in its menu stops it completely.
+- **Start with Windows** (on a Mac, **Open at login**) is on by default. Turn it off
+  in the tray menu, in Settings or on the sign-in screen.
+- **Updates:** SharD asks GitHub for a newer version when it starts and offers
+  **Update now**. Each download is checked against GitHub's SHA-256.
+
+## How it's built
+
+SharD is written in Rust (`rust/`) with a React interface (`frontend/`), and the
+phone apps run the same core. The file list is a SQLite database built into the app.
+Versions 0.1 to 0.4 were written in Python; their data, keys and links still work.
+Speed and memory measurements are in [rust/BENCHMARKS.md](rust/BENCHMARKS.md).
 
 | Piece | File |
 |---|---|
@@ -177,6 +161,9 @@ user adds to their own server.
 | Music tags, playlists, YouTube import (yt-dlp) | `rust/src/media/` |
 | Sign in with Discord, local HTTP API | `rust/src/app/` |
 | Updates | `rust/src/updates.rs` |
+| Metadata removal | `rust/src/media/strip/` |
+| Care with files from other people | `rust/src/guard.rs` |
+| Bot token lock (DPAPI, Keychain) | `rust/src/vault.rs` |
 | Setup wizard (Inno Setup) | `installer/SharD.iss`, `build.ps1` |
 | Mac app and disk image | `installer/macos/`, `build-macos.sh` |
 | Android app | `android/`, `rust/android/`, `frontend/src/phone.ts`, `build-android.sh` |
@@ -216,9 +203,8 @@ choose **More info**, then **Run anyway**.
   portable `SharD.exe` had it on, setup points it at the installed copy.
   The old portable `SharD.exe` can be deleted afterwards.
 
-Releases ship the setup only. The one exception is the first release with
-the setup (0.8.0), which also carries a bare `SharD.exe` so 0.7.0 and older
-copies, which only know that asset, can update themselves one last time.
+`SharD.exe` in a release is only for updating older portable copies; you don't
+need to download it.
 
 ## Install on a Mac
 
@@ -325,7 +311,7 @@ Node.js, and Inno Setup 6.3+ (free:
 `SharD` folder:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .uild.ps1
+powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
 This builds the UI, compiles SharD (the UI is built into the exe), writes
@@ -375,9 +361,8 @@ workflow.
 To release: raise `version` in `rust/Cargo.toml`, build, and publish a
 GitHub release tagged `v<version>` with `SharD-Setup.exe`, `SharD.exe`,
 `SharD-macOS.dmg`, `SharD-macOS.zip`, `SharD-Android.apk` and `SharD-iOS.ipa` from the Release build workflow attached
-(installed copies update by running it silently). For 0.8.0 only, also
-attach `dist\SharD.exe` so 0.7.0 copies can still update; after that,
-portable copies are moved to the installed layout by the setup wizard.
+(installed copies update by running the setup silently). The names must stay exactly
+the same, because the updaters look for them.
 Copies offer the update on their next launch. Neither exe is committed to
 git any more.
 
@@ -385,7 +370,7 @@ git any more.
 
 ```powershell
 cd frontend; npm ci; npm run build; cd ..
-ust
+cd rust
 cargo run --release              # app window and tray
 cargo run --release -- --browser # in your browser instead
 ```
@@ -400,7 +385,7 @@ cargo test
 The tests run against a fake Discord on a local port and write only to
 temporary folders.
 
-## Security notes for the test build
+## Security notes
 
 The API listens on 127.0.0.1 only (fixed port 53134 so Discord can redirect
 back) and every `/api` call needs a random per-launch token, so other programs
@@ -440,7 +425,7 @@ environment variables. The defaults are what the app needs.
 ## Development log
 
 See `docs/DEVLOG.md`. Setup: `docs/SETUP.md`. Recovery: `docs/RECOVERY.md`.
-What's next: `docs/ROADMAP.md`. File sharing plan: `docs/SHARING_PLAN.md`.
+Earlier plans and ideas: `docs/ROADMAP.md`. File sharing plan: `docs/SHARING_PLAN.md`.
 
 ## License
 
