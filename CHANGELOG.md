@@ -33,6 +33,10 @@ What changed in each SharD release. The full story, with test results, is in
   load things from the internet.
 - The local server answers only to 127.0.0.1 and localhost (DNS rebinding).
 - A malformed file type in a share link no longer breaks its preview.
+- **Your bot token is no longer saved as plain text.** Windows locks it to your
+  Windows account, and on a Mac it is in your Keychain. A token you saved before
+  moves over by itself. If your computer can't open it later, SharD says so and
+  asks for it again.
 
 ### Photos and videos lose their metadata
 - **Location, camera, author, dates and editing details are removed from every

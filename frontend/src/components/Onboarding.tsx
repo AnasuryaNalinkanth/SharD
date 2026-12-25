@@ -551,18 +551,20 @@ export function Onboarding({
 }
 
 /** Setup was left halfway: say what is missing and open it again. */
-export function SetupBanner({ setup, onOpen, onStop }: { setup: 'later' | 'key'; onOpen: () => void; onStop: () => void }) {
+export function SetupBanner({ setup, onOpen, onStop }: { setup: 'later' | 'key' | 'token'; onOpen: () => void; onStop: () => void }) {
   const key = setup === 'key'
   return (
     <div role="status" className="flex flex-wrap items-center gap-3 border-b border-line bg-accent-soft px-6 py-2.5 text-sm">
       {key ? <KeyRound size={16} className="shrink-0 text-accent" aria-hidden /> : <Lock size={16} className="shrink-0 text-accent" aria-hidden />}
       <span className="min-w-0 flex-1">
-        {key
+        {setup === 'token'
+          ? `SharD can't read your saved bot token, so new files stay on this ${PC}. Restart SharD, or enter the token again.`
+          : key
           ? `Save your recovery key. Without it, your files can't be opened if this ${PC} breaks.`
           : `Setup isn't finished: your files are only on this ${PC}, not on Discord.`}
       </span>
       <button onClick={onOpen} className="rounded-lg bg-accent px-3 py-1 font-medium text-on-accent hover:bg-accent-hover">
-        {key ? 'Save it now' : 'Finish setup'}
+        {key ? 'Save it now' : setup === 'token' ? 'Enter the token' : 'Finish setup'}
       </button>
       <button onClick={onStop} className="rounded-lg px-2 py-1 text-fg-2 hover:bg-surface-2 hover:text-fg">
         {key ? 'I have it' : `Keep files on this ${PC}`}

@@ -282,7 +282,7 @@ pub struct Library {
 impl Library {
     /// Open one signed-in user's library under `root` (`users/<id>`).
     pub fn open(root: &Path, net: Net) -> Result<Arc<Library>> {
-        let cfg = UserConfig::load(&root.join("config.json"));
+        let cfg = UserConfig::open(&root.join("config.json"));
         let settings = Settings::for_user(&cfg, root);
         let local: DynStorage = Arc::new(LocalStorage::new(&root.join("storage"), settings.local_object_limit)?);
         let store = ManifestStore::open(&root.join("manifests"))?;
