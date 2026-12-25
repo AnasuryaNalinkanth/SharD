@@ -1743,3 +1743,24 @@ found the bot setup in Settings, so their files stayed on one computer.
   the first screen to a connected bot, then Empty trash. The Mac smoke test does
   the same setup in SharD.app and finds buttons by name instead of by place
   (`installer/macos/ui.swift`).
+
+## 2026-12-25 · SharD for Android
+
+The desktop design carries over whole: the Rust core runs its local server
+inside the app's process (`rust/android`, two JNI functions) and a web view
+shows the same React interface from it. `rust/src/app/server.rs` is the start-up
+both the desktop programs and Android share. The Java shell (`android/`) has no
+libraries, only the platform's own classes.
+
+- **HTTPS:** rustls on the ring we already use, with Mozilla's authorities,
+  because Android has no system TLS for native code. The desktops keep the
+  system's.
+- **Sign-in:** the browser on the phone returns to `127.0.0.1:53134` like on a
+  PC. A foreground service keeps SharD from being frozen meanwhile.
+- **Background work:** the same service runs while transfers or music do, holds
+  a wake lock, and ends by itself.
+- **Security:** plain HTTP is allowed to 127.0.0.1 only, the data folder is
+  private and excluded from backups, and other apps can read only a file SharD
+  just opened in them.
+- **Left out:** folder sync (scoped storage) and YouTube import (Android refuses
+  to run downloaded programs).

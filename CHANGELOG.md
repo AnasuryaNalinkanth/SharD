@@ -3,6 +3,20 @@
 What changed in each SharD release. The full story, with test results, is in
 [docs/DEVLOG.md](docs/DEVLOG.md); what's next is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
+## Unreleased
+
+### SharD for Android
+- **The same SharD on your phone:** Drive, Photos, Videos, Music, sharing,
+  trash and security, with the same encryption and the same bot. Android 8 and
+  newer, on phones, tablets and Chromebooks.
+- **Made for touch.** The sidebar slides in from the menu button, touching and
+  holding a file opens its menu (with Select), and Back closes what is open.
+- Pick files with Android's own picker; downloads go to Downloads/SharD.
+- Transfers and music go on in the background, and music has its buttons in the
+  notification and on the lock screen.
+- PDFs open inside SharD, and other files can be opened in another app.
+- Not on Android: folder sync and YouTube import.
+
 ## 0.13.0 (2026-12-24)
 
 ### Setting up, from start to finish

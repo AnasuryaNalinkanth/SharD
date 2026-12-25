@@ -172,12 +172,12 @@ In priority order. Details and test results in DEVLOG.
     Apple Developer ID and notarization ($99 a year, so not now), media keys
     while the window is closed, a Homebrew cask.
 
-Not in this round: Linux, Android, iOS.
+Not in this round: Linux, iOS. (Android was built 2026-12-25.)
 
 ## Later
 
-An installer that bundles everything SharD needs, then Linux,
-Android, iOS.
+An installer that bundles everything SharD needs, then Linux and
+iOS.
 
 ## Rules that stay
 

@@ -151,7 +151,9 @@ updating keeps everything. The full build specification is
   in this database. See [docs/SQLITE_PLAN.md](docs/SQLITE_PLAN.md).
 - **macOS (0.12.0):** the same app for Mac, Apple silicon and Intel, living in
   the menu bar. See [Install on a Mac](#install-on-a-mac).
-- **Not yet:** Linux, Android, iOS.
+- **Android:** the same core and interface as an app for phones, tablets and
+  Chromebooks. See [Install on Android](#install-on-android).
+- **Not yet:** Linux, iOS.
 
 SharD never uses self-bots, never asks for or stores a Discord account token,
 and never acts as the user's Discord account. Storage goes through a bot the
@@ -173,6 +175,7 @@ user adds to their own server.
 | Updates | `rust/src/updates.rs` |
 | Setup wizard (Inno Setup) | `installer/SharD.iss`, `build.ps1` |
 | Mac app and disk image | `installer/macos/`, `build-macos.sh` |
+| Android app | `android/`, `rust/android/`, `frontend/src/android.ts`, `build-android.sh` |
 | Tray, window, single instance, start at sign-in | `rust/src/desktop/`, `rust/src/main.rs` |
 | UI (React, TypeScript, Vite, Tailwind) | `frontend/src` |
 
@@ -240,6 +243,33 @@ Good to know:
 - To remove SharD: turn off Open at login, quit it, and drag it from
   Applications to the Trash. Your data stays until you delete that folder.
 
+## Install on Android
+
+Needs Android 8 or newer with an up-to-date Android System WebView (the Play
+Store keeps it current).
+
+1. On the phone, download `SharD-Android.apk` from the
+   [latest release](https://github.com/AnasuryaNalinkanth/SharD/releases/latest)
+   and open it.
+2. Android asks whether your browser may install apps: allow it, go back, and
+   choose **Install**.
+
+Good to know:
+
+- **Sign-in works as on a PC,** with the same Discord application, redirect
+  address and bot. To see files you stored from another device, connect the
+  same bot and server, then add that device's recovery key in Settings.
+- **Touch and hold** a file for its menu. Downloads go to **Downloads/SharD**.
+- Transfers and music go on while you use other apps or the screen is off,
+  with a notification. Android 15 stops background transfers after six hours a
+  day; they continue the next time you open SharD.
+- Folder sync and YouTube import are not in the Android app: Android doesn't
+  let an app watch other folders or run yt-dlp.
+- Your files, keys and bot token stay in the app's private storage and are left
+  out of Android's backups, so save your recovery key. Uninstalling SharD
+  deletes them, including files kept only on this phone.
+- An update is downloaded by your browser, and Android asks before installing it.
+
 ## First start
 
 The first screen is **Sign in with Discord**. One-time setup is in
@@ -278,9 +308,24 @@ This writes `dist/SharD-macOS.dmg` (the download) and `dist/SharD-macOS.zip`
 macOS to run it, but not to skip the first-start approval.
 `installer/macos/smoke-test.sh` installs and uses the result on GitHub's Macs.
 
+For Android, on Linux or a Mac, with Rust, Node.js, Java 17+ and the Android SDK
+with an NDK:
+
+```bash
+./build-android.sh            # every kind of phone; --emulator for this computer's emulator
+```
+
+This writes `dist/SharD-Android.apk`. The app is plain Java with no libraries;
+`installer/try/android.mjs` uses it on an emulator in the Release build
+workflow. Android only updates an app with one signed by the same key, so
+releases must always be signed with SharD's own: the repository secrets
+`ANDROID_KEYSTORE_BASE64` (a keystore whose key is called `shard`) and
+`ANDROID_KEYSTORE_PASSWORD`. **Keep a copy of both; a lost key means everyone has
+to reinstall.** Without them the workflow signs with a throwaway key.
+
 To release: raise `version` in `rust/Cargo.toml`, build, and publish a
 GitHub release tagged `v<version>` with `SharD-Setup.exe`, `SharD.exe`,
-`SharD-macOS.dmg` and `SharD-macOS.zip` from the Release build workflow attached
+`SharD-macOS.dmg`, `SharD-macOS.zip` and `SharD-Android.apk` from the Release build workflow attached
 (installed copies update by running it silently). For 0.8.0 only, also
 attach `dist\SharD.exe` so 0.7.0 copies can still update; after that,
 portable copies are moved to the installed layout by the setup wizard.
