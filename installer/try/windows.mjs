@@ -143,6 +143,7 @@ try {
   await page.getByRole('dialog').getByRole('button').last().click()
   await page.getByText('notes.txt').first().waitFor({ state: 'detached' })
   // a link inside somebody's PDF must not take the window to another site
+  await button('Drive').click()
   await page.locator('input[type=file]').first().setInputFiles({ name: 'link.pdf', mimeType: 'application/pdf', buffer: linkPdf() })
   await page.getByText('link.pdf').first().waitFor()
   await sleep(3000) // its thumbnail
