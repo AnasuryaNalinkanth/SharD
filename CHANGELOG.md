@@ -3,7 +3,7 @@
 What changed in each SharD release. The full story, with test results, is in
 [docs/DEVLOG.md](docs/DEVLOG.md); what's next is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
-## Unreleased
+## 0.15.0 (2026-12-25)
 
 ### SharD for Android
 - **The same SharD on your phone:** Drive, Photos, Videos, Music, sharing,

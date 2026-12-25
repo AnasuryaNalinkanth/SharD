@@ -1923,7 +1923,7 @@ idle memory.
 - The encryption key is still a plain file. Locking it the same way could cost
   someone their files after a Windows password reset, without the recovery key.
 
-## YouTube import from a phone (2026-12-25)
+## 0.15.0: YouTube import from a phone (2026-12-25)
 
 ### Decision
 Asked for by surya. yt-dlp can't run in the phone apps: iOS doesn't let an app
