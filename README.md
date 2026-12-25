@@ -422,8 +422,11 @@ care when you download them: SharD warns about ones that can run code, has
 Windows' installed antivirus check them, and marks them as coming from the
 internet. It never blocks a download; you decide. Your own files are not scanned.
 
-Known limits: the encryption key and the bot token are stored unencrypted in
-SharD's data folder, so anything running as you can read them. Whoever has a
+The bot token is locked to your Windows account (DPAPI) or kept in your Mac's
+login Keychain, so a copy of the data folder doesn't give it away.
+
+Known limits: the encryption key is stored unencrypted in SharD's data folder,
+and malware running under your account could read both it and the bot token. Whoever has a
 share link can also delete it or post to its channel, because Discord webhooks
 allow that; they can't change what it delivers without SharD noticing. Updates
 are checked against the checksum GitHub publishes, not a separate signature.

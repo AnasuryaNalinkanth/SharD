@@ -5,6 +5,15 @@ What changed in each SharD release. The full story, with test results, is in
 
 ## Unreleased
 
+- **Your bot token is no longer saved as plain text.** Windows locks it to your
+  Windows account, and on a Mac it is in your Keychain. A token you saved before
+  moves over by itself. If your computer can't open it later, SharD says so and
+  asks for it again.
+- **Cancelling a download always counts,** also while your antivirus is checking
+  the file or in the instant its warning appears. Before, the cancel could be lost.
+- **An upload started right after SharD opens stays in Transfers.** It could
+  disappear from the list, though the file was stored.
+
 ### SharD for Android
 - **The same SharD on your phone:** Drive, Photos, Videos, Music, sharing,
   trash and security, with the same encryption and the same bot. Android 8 and

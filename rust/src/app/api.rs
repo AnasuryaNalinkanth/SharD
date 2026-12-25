@@ -1472,7 +1472,8 @@ fn setup_state(lib: &Library) -> String {
 /// Signed in, but nobody has chosen where files go yet.
 fn storage_undecided(api: &Api) -> bool {
     let (Ok(lib), Ok(path)) = (api.lib(), cfg_path(api)) else { return false };
-    UserConfig::load(&path).discord_bot_token.is_empty() && setup_state(&lib).is_empty()
+    let cfg = UserConfig::load(&path);
+    cfg.discord_bot_token.is_empty() && !cfg.token_lost() && setup_state(&lib).is_empty()
 }
 
 #[derive(Deserialize, Default)]

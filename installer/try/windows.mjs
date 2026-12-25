@@ -4,7 +4,7 @@
 //   node installer/try/windows.mjs dist/SharD.exe <folder for screenshots>
 // Needs playwright-core; it drives the app's own WebView2 window.
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { chromium } from 'playwright-core'
@@ -160,6 +160,10 @@ try {
   await button('I saved it, open SharD').click()
   await page.getByText('New uploads go to Discord').waitFor()
   await shot('ready')
+
+  const users = `${process.env.LOCALAPPDATA}\\SharD\\users`
+  const settings = readFileSync(`${users}\\${readdirSync(users)[0]}\\config.json`, 'utf8')
+  check('Windows locks the bot token to this account', settings.includes('"dpapi:') && !settings.includes('token-for-the-walkthrough'))
 
   // a question comes in SharD's own box, not the browser's
   await page.locator('input[type=file]').first().setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') })
@@ -328,6 +332,7 @@ try {
   check('no browser right-click menu', menu === false)
 } catch (e) {
   check(e.message, false)
+  console.log(await page?.locator('body').innerText().catch(() => ''))
   await page?.screenshot({ path: `${shots}/failed.jpg`, type: 'jpeg', quality: 80 }).catch(() => {})
 }
 const powershell = (command) => {
