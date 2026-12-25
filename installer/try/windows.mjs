@@ -147,6 +147,7 @@ try {
   await page.getByRole('dialog').getByRole('button').last().click()
   await page.getByText('notes.txt').first().waitFor({ state: 'detached' })
   // a link inside somebody's PDF must not take the window to another site
+  await button('Drive').click()
   await page.locator('input[type=file]').first().setInputFiles({ name: 'link.pdf', mimeType: 'application/pdf', buffer: linkPdf() })
   await page.getByText('link.pdf').first().waitFor()
   await sleep(3000) // its thumbnail
@@ -163,6 +164,21 @@ try {
   check('the window never leaves SharD', stayed() && (await page.evaluate(() => !!window.pywebview?.api && !!document.querySelector('#root'))))
   await shot('still-shard')
   await page.reload()
+
+  // a photo loses its metadata before it is encrypted
+  const photo = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/4QBQRXhpZgAATU0AKgAAAAgAAgEyAAIAAAAUAAAAJgE7AAIAAAANAAAAOgAAAAAyMDIzOjA1OjA2IDA3OjA4OjA5AFNFQ1JFVGFydGlzdAAA/9sAQwANCQoLCggNCwoLDg4NDxMgFRMSEhMnHB4XIC4pMTAuKS0sMzpKPjM2RjcsLUBXQUZMTlJTUjI+WmFaUGBKUVJP/9sAQwEODg4TERMmFRUmTzUtNU9PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09P/8AAEQgAMABAAwEiAAIRAQMRAf/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/EAB8BAAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKC//EALURAAIBAgQEAwQHBQQEAAECdwABAgMRBAUhMQYSQVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDThJfEXGBkaJicoKSo1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoKDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uLj5OXm5+jp6vLz9PX29/j5+v/aAAwDAQACEQMRAD8AhooorzD6EKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigD/9k=', 'base64')
+  await page.locator('input[type=file]').first().setInputFiles({ name: 'holiday.jpg', mimeType: 'image/jpeg', buffer: photo })
+  await page.getByRole('button', { name: /^Transfers/ }).first().click()
+  await page.getByText('metadata removed').waitFor()
+  await shot('metadata-removed')
+  const stored = await page.evaluate(async () => {
+    const headers = { 'X-SharD-Token': new URLSearchParams(location.search).get('t') ?? sessionStorage.getItem('shard-token') ?? '' }
+    const list = await (await fetch('/api/files', { headers })).json()
+    const f = (list.files ?? list).find((f) => f.name === 'holiday.jpg')
+    return { taken: f.taken_at, text: await (await fetch(`/api/files/${f.id}/content`, { headers })).text() }
+  })
+  check('the stored photo has no metadata', photo.includes('SECRETartist') && stored.text.length > 100 && !stored.text.includes('SECRETartist'))
+  check('its date is kept for Photos', stored.taken?.startsWith('2023-05-0'))
   // QuickSharDs: a link made in the app, files sent from Edge
   await button('Sharing').click()
   await button('Receive files').click()
@@ -172,7 +188,7 @@ try {
   await shot('receive-files')
   await button('Create link').click()
   const link = await page.getByRole('textbox', { name: 'QuickSharDs link' }).inputValue()
-  await button('Close').click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click()
   // Microsoft's harmless sample that every antivirus must flag, in two halves so none reacts to this file
   const sample = join(tmpdir(), 'holiday photos.bat')
   writeFileSync(sample, ['AMSI Test Sample: 7e72c3ce-861b-4339-', '8740-0ac1484c1386'].join(''))
@@ -187,6 +203,8 @@ try {
   await shot('received')
   await button('Open folder').click()
   await page.getByText('icon.png').first().waitFor()
+  await page.getByText('Shard by: Priya').first().waitFor()
+  await shot('shard-by')
   // a program from someone else: SharD warns, the person decides
   await page.getByText('holiday photos.bat').first().click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Download' }).click()
@@ -234,7 +252,7 @@ try {
   check('a different bot is warned about', true)
   await shot('different-bot')
   await button('Cancel').click()
-  await button('Close').click()
+  await button('Close').last().click() // the first one closes the window
   await button('Change bot or server').click()
   await button('Use My SharD').click()
   await button('Change application').click()
@@ -244,6 +262,10 @@ try {
   check('the application can be changed', true)
   await page.getByRole('heading', { name: 'New uploads are stored on' }).scrollIntoViewIfNeeded()
   await shot('settings')
+  const privacy = page.getByRole('checkbox', { name: /Remove metadata from photos and videos/ })
+  await privacy.scrollIntoViewIfNeeded()
+  check('removing metadata is on', await privacy.isChecked())
+  await shot('settings-privacy')
   // the look: Monochrome to start with, and the old light and dark looks move over
   const look = () => page.evaluate(() => document.documentElement.dataset.theme)
   check('starts in Monochrome', (await look()) === 'mono')

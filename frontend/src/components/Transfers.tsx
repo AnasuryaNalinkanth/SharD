@@ -47,6 +47,19 @@ function direct(j: Job): string {
   return ` · ${formatBytes(j.direct_bytes)} directly from ${j.direct_from || 'your other PC'}`
 }
 
+function metadataNote(j: Job): string {
+  switch (j.metadata) {
+    case 'removed':
+      return ' · metadata removed'
+    case 'partly':
+      return ' · most metadata removed, some has to stay for the file to open'
+    case 'kept':
+      return " · metadata not removed: SharD can't clean this file"
+    default:
+      return ''
+  }
+}
+
 function jobLabel(j: Job): string {
   if (j.cancelling) return 'Cancelling after the current piece…'
   switch (j.state) {
@@ -59,7 +72,7 @@ function jobLabel(j: Job): string {
       return `Connection problem, retrying in ${secs}s (try ${j.attempt + 1}) · ${j.error ?? ''}`
     }
     case 'done':
-      return j.kind === 'upload' ? 'Uploaded and checked' : `Saved to ${place(j.dest) ?? 'disk'}${direct(j)}`
+      return j.kind === 'upload' ? `Uploaded and checked${metadataNote(j)}` : `Saved to ${place(j.dest) ?? 'disk'}${direct(j)}`
     case 'held':
       return `${j.error ?? 'Your antivirus says this is harmful.'} It isn't in your folder yet.`
     case 'failed':

@@ -49,6 +49,7 @@ import { SyncView } from './components/Sync'
 import { DirectTransfers } from './components/DirectTransfers'
 import { useReceiveNews } from './components/QuickShards'
 import { ShareDialog, SharingView } from './components/Sharing'
+import { PrivacySettings } from './components/PrivacySettings'
 import { StorageSettings } from './components/StorageSettings'
 import { Onboarding, SetupBanner, type SetupState } from './components/Onboarding'
 import { AppearanceSettings, savedTheme } from './components/Appearance'
@@ -1364,6 +1365,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
                   <DirectTransfers notify={notify} />
                 </div>
               )}
+              <PrivacySettings notify={notify} />
             </>
           ) : view === 'transfers' ? (
             <TransferList

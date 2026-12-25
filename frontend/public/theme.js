@@ -1,6 +1,5 @@
-// Runs before the page draws. A file of its own, because the page's security
-// policy allows no scripts written into the HTML.
-// The look chosen in SharD's Settings (same rule as savedTheme in Appearance.tsx).
+// The look chosen in SharD's Settings, before the first paint (same rule as savedTheme in
+// Appearance.tsx). A file of its own because the content security policy allows no inline scripts.
 var t = 'mono'
 try {
   var saved = localStorage.getItem('shard-theme')

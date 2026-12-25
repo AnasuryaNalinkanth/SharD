@@ -5,6 +5,7 @@ import { ChevronLeft, ChevronRight, Download, ExternalLink, LoaderCircle, X } fr
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, formatBytes, type FileInfo } from '../api'
 import { makeThumbnail, thumbSourceFor } from '../previews'
+import { SharedByLine } from './SharedByLine'
 import { FileIcon } from './FileIcon'
 import { PdfPages } from './PdfPages'
 import { VideoPlayer } from './VideoPlayer'
@@ -230,6 +231,12 @@ export function Viewer({ file, files, onNavigate, onSave, onClose, onThumbnail }
           <div className="text-xs text-fg-2">
             {formatBytes(file.size)} · {file.chunks} {file.chunks === 1 ? 'chunk' : 'chunks'}
             {(mode === 'video' || mode === 'audio' || mode === 'pdf') && ' · streaming, pieces checked as they arrive'}
+            {file.shared_by && (
+              <>
+                {' · '}
+                <SharedByLine by={file.shared_by} className="align-bottom" />
+              </>
+            )}
           </div>
         </div>
         <button

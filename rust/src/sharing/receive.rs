@@ -31,6 +31,7 @@ use x25519_dalek::{PublicKey, StaticSecret};
 
 use super::link_keys::{public_bytes, MIN_PASSWORD};
 use super::{DAY, LINK_DAYS, LINK_RETRY, MIN_LINK_DAYS};
+use crate::manifest::SharedBy;
 use crate::crypto;
 use crate::engine::with_retries;
 use crate::error::{Error, Result};
@@ -279,7 +280,7 @@ fn open_list(private: &StaticSecret, blob: &[u8]) -> std::result::Result<FileLis
     {
         return Err(BAD);
     }
-    Ok(FileList { key, name: clean_filename(&text("name", 255)), sender: text("from", 60).trim().to_string(), size, piece, pieces })
+    Ok(FileList { key, name: clean_filename(&text("name", 255)), sender: SharedBy::typed(util::as_str(v.get("from"))).name, size, piece, pieces })
 }
 
 pub fn piece_aad(index: usize, count: usize) -> Vec<u8> {
@@ -674,7 +675,7 @@ impl Receiving {
                 .map(|(_, s)| util::fold(&s.manifest.original_filename)),
         );
         let name = free_name(&f.name, &taken);
-        let job = lib.transfers.upload(&job_id, &path, &name, f.size, &folder, "receive")?;
+        let job = lib.transfers.upload_from(&job_id, &path, &name, f.size, &folder, "receive", Some(SharedBy::typed(&f.sender)))?;
         Ok(Ok((name, util::as_str(job.get("file_id")).to_string())))
     }
 

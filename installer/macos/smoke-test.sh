@@ -54,9 +54,9 @@ done
 ui=$(mktemp -d)/ui
 swiftc -O -o "$ui" installer/macos/ui.swift || bad "compiling ui.swift"
 does() { "$ui" "$(window_pid)" "$1" "$2"; }
-press() { check "press $1" until_ok 6 does press "$1"; sleep 1; }
+press() { if until_ok 6 does press "$1"; then ok "press $1"; else bad "press $1"; look; fi; sleep 1; }
 # what was on the screen when something is missing
-look() { echo "in front: $(front)"; "$ui" "$(window_pid)" list | grep -E "AXStaticText|AXButton|AXTextField"; }
+look() { echo "in front: $(front)"; "$ui" "$(window_pid)" list | grep -E "AXStaticText|AXButton|AXPopUpButton|AXMenuButton|AXMenuItem|AXTextField"; }
 sees() {
   if until_ok 6 does sees "$1"; then ok "it says: $1"; else bad "it says: $1"; look; fi
 }
@@ -119,7 +119,7 @@ sees "is ready"
 press "Copy link"
 link=$(pbpaste)
 check "Copy gives the link" test "${link%%#*}" = https://anasuryanalinkanth.github.io/SharD/send/
-press Close
+osascript -e 'tell application "System Events" to key code 53'; sleep 1 # a button named Close also closes the window
 FROM=Priya node installer/try/send-page.mjs webkit $discord "$shots/0-9b-send-page.jpg" "$link" installer/macos/icon.png README.md
 check "a sender's browser sends files" test $? = 0
 press "Check now"
@@ -154,7 +154,7 @@ if [ ! -x "$ffmpeg" ]; then # only for the test files: the workflow's token has 
   gh release download -R shaka-project/static-ffmpeg-binaries -p "ffmpeg-osx-$([ "$(uname -m)" = arm64 ] && echo arm64 || echo x64)" -O "$ffmpeg"
   chmod +x "$ffmpeg" || exit 1
 fi
-"$ffmpeg" -v error -f lavfi -i testsrc=size=1280x720:rate=30 -f lavfi -i sine=440 -t 8 -c:v libx264 -pix_fmt yuv420p -c:a aac "$media/Clip.mp4"
+"$ffmpeg" -v error -f lavfi -i testsrc=size=1280x720:rate=30 -f lavfi -i sine=440 -t 8 -c:v libx264 -pix_fmt yuv420p -c:a aac -metadata title=SECRETtitle -metadata creation_time=2023-05-06T07:08:09Z "$media/Clip.mp4"
 "$ffmpeg" -v error -f lavfi -i sine=330 -t 20 -c:a libmp3lame -metadata title=Tone -metadata artist=Band -metadata album=Record "$media/Tone.mp3"
 cp installer/macos/icon.png "$media/Picture.png"
 echo "hello from a Mac" > "$media/Notes.txt"
@@ -167,6 +167,11 @@ for f in Clip.mp4 Tone.mp3 Picture.png Notes.txt; do
 done
 until_ok 20 sh -c "[ \$(curl -s -H 'X-SharD-Token: $token' $base/api/files | grep -o '\"sha256\"' | wc -l) -ge 4 ]"
 check "files stored" test $? = 0
+clip=$(curl -s -H "X-SharD-Token: $token" "$base/api/files" | python3 -c 'import json, sys; d = json.load(sys.stdin); print(next(f["id"] for f in (d["files"] if isinstance(d, dict) else d) if f["name"] == "Clip.mp4"))')
+curl -fsS -H "X-SharD-Token: $token" -o "$media/stored.mp4" "$base/api/files/$clip/content" || bad "download Clip.mp4"
+check "the video had metadata" grep -q SECRETtitle "$media/Clip.mp4"
+check "the stored video has none" sh -c '! grep -q SECRETtitle "$1"' sh "$media/stored.mp4"
+"$ffmpeg" -v error -i "$media/stored.mp4" -f null -; check "and still plays" test $? = 0
 curl -fsS -X PUT -H "X-SharD-Token: $token" -H "Content-Type: application/json" -d '{"setup": "local"}' "$base/api/settings/setup" || bad "keep files on this Mac"
 curl -s -H "X-SharD-Token: $token" "$base/api/storage/usage" | head -c 600; echo
 kill %1; wait 2> /dev/null

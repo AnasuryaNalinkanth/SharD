@@ -35,6 +35,12 @@ pub struct AppState {
     pub now_playing: std::sync::Mutex<Option<Value>>,
 }
 
+fn set_owner(lib: &Library, profile: &Value) {
+    let (shown, username) = (util::as_str(profile.get("display_name")), util::as_str(profile.get("username")));
+    *lib.owner_name.write().unwrap() = if shown.is_empty() { username } else { shown }.to_string();
+    *lib.owner_username.write().unwrap() = username.to_string();
+}
+
 impl AppState {
     pub fn new(root: &Path, redirect_uri: &str, problem: &str, net: Net) -> AppState {
         AppState {
@@ -102,13 +108,10 @@ impl AppState {
         std::fs::read_dir(&self.users_root).map_or(true, |mut d| d.next().is_none())
     }
 
-    pub fn owner_name(&self) -> String {
-        let u = self.user().unwrap_or(Value::Null);
-        let d = util::as_str(u.get("display_name"));
-        if d.is_empty() {
-            util::as_str(u.get("username")).to_string()
-        } else {
-            d.to_string()
+    /// Tell the library who is signed in (shown on links they make).
+    pub fn name_owner(&self, lib: &Library) {
+        if let Some(u) = self.user() {
+            set_owner(lib, &u);
         }
     }
 
@@ -175,15 +178,7 @@ impl AppState {
         self.close_library().await;
         let dir = self.user_dir(util::as_str(profile.get("id")))?;
         let lib = build_library(&dir, self.net.clone(), self.start_services).await?;
-        let name = {
-            let d = util::as_str(profile.get("display_name"));
-            if d.is_empty() {
-                util::as_str(profile.get("username")).to_string()
-            } else {
-                d.to_string()
-            }
-        };
-        *lib.owner_name.write().unwrap() = name;
+        set_owner(&lib, &profile);
         *self.library.write().unwrap() = Some(lib);
         *self.user.write().unwrap() = Some(profile);
         Ok(())

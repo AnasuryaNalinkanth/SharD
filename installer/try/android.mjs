@@ -84,8 +84,22 @@ endstream endobj
 5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj
 trailer<</Root 1 0 R>>`)
 
+/** one thing going wrong doesn't keep the rest from being tried */
+const part = async (name, steps) => {
+  try {
+    await steps()
+  } catch (e) {
+    check(`${name}: ${e.message}`, false)
+    await shot(`failed-${name.replaceAll(' ', '-')}`)
+    sh(`am force-stop ${pkg}`)
+    start()
+    page = await open()
+    await page.locator('main').waitFor()
+  }
+}
+
 const fake = spawn(process.execPath, ['installer/try/fake-discord.cjs', '9911'], { stdio: 'inherit' })
-let page
+let page, device, open
 try {
   try {
     adb('uninstall', pkg)
@@ -96,12 +110,11 @@ try {
   adb('reverse', 'tcp:9911', 'tcp:9911')
   adb('forward', 'tcp:53134', 'tcp:53134') // the browser on the phone, coming back from Discord
   adb('push', 'installer/macos/icon.png', '/sdcard/Download/picture.png')
-  sh('content call --uri content://media --method scan_volume --arg external_primary') // the picker lists what Android has indexed
   sh('logcat -c')
   start()
 
-  const [device] = await _android.devices()
-  const open = async () => {
+  device = (await _android.devices())[0]
+  open = async () => {
     const p = await (await device.webView({ pkg })).page()
     p.setDefaultTimeout(30_000)
     p.on('pageerror', (e) => check(`no script errors (${e.message})`, false))
@@ -146,101 +159,117 @@ try {
   await button('I saved it, open SharD').click()
   await page.getByText('Your Drive is empty').waitFor()
 
-  // a file chosen in Android's own picker
-  await button('New').click()
-  await page.getByRole('menuitem', { name: 'Upload files' }).click()
-  await sleep(3000)
-  await shot('file-picker')
-  sh(`input tap ${(await find('picture.png')).join(' ')}`)
-  await page.getByText('picture.png').first().waitFor()
-  check('a picture from the phone is in Drive', true)
-  if (sh('dumpsys activity activities | grep -i ResumedActivity').includes('permission')) sh(`input tap ${(await find('Allow')).join(' ')}`)
-  await page.locator('input[type=file]').first().setInputFiles([
-    { name: 'song one.wav', mimeType: 'audio/wav', buffer: wav(60) },
-    { name: 'song two.wav', mimeType: 'audio/wav', buffer: wav(60) },
-    { name: 'paper.pdf', mimeType: 'application/pdf', buffer: pdf },
-    { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello from the phone') },
-  ])
-  await page.getByText('notes.txt').first().waitFor()
-  await page.waitForFunction(() => document.querySelectorAll('main img').length >= 2)
-  await shot('drive')
-
-  // touching and holding opens the menu; Download goes to Downloads/SharD
-  const [x, y] = await find('notes.txt')
-  sh(`input swipe ${x} ${y - 60} ${x} ${y - 60} 900`)
-  await page.getByRole('menuitem', { name: 'Download' }).waitFor()
-  await shot('menu')
-  await page.getByRole('menuitem', { name: 'Download' }).click()
-  await page.getByText('Saved a verified copy to Downloads/SharD/notes.txt').waitFor()
-  check('the saved copy is the same', sh('cat /sdcard/Download/SharD/notes.txt') === 'hello from the phone')
-
-  await page.getByText('paper.pdf').first().click()
-  await page.locator('[role=img] canvas').first().waitFor()
-  await shot('pdf')
-  sh('input keyevent BACK')
-  await page.getByRole('dialog').waitFor({ state: 'detached' })
-  check('Back closes the viewer', true)
-  await page.getByText('picture.png').first().click()
-  await page.waitForFunction(() => [...document.querySelectorAll('[role=dialog] img')].some((i) => i.naturalWidth > 0 && !i.className.includes('invisible')))
-  await shot('picture')
-  sh('input keyevent BACK')
-  await page.getByRole('dialog').waitFor({ state: 'detached' })
-  const openElsewhere = (name) =>
-    page.evaluate(async (name) => {
-      const token = sessionStorage.getItem('shard-token')
-      const files = await (await fetch('/api/files', { headers: { 'X-SharD-Token': token } })).json()
-      return window.pywebview.api.open_in_app(files.find((f) => f.name === name).id)
-    }, name)
-  await page.locator('input[type=file]').first().setInputFiles([{ name: 'game.apk', mimeType: 'application/vnd.android.package-archive', buffer: Buffer.from('PK not really an app') }])
-  await page.getByText('game.apk').first().waitFor()
-  check('SharD never starts installing an app', !(await openElsewhere('game.apk')).ok)
-  const opened = await openElsewhere('picture.png')
-  await sleep(2500)
-  await shot('opened-in-another-app')
-  check(`a picture opens in another app (${opened.error ?? 'opened'})`, opened.ok)
-  start()
-
-  // music goes on, with its buttons, after leaving SharD
-  await go('Music')
-  await page.getByText('song one').first().click()
-  await page.waitForFunction(() => document.querySelector('button[aria-label=Pause]'))
-  await shot('music')
-  sh('input keyevent HOME')
-  await sleep(8000)
-  check('music keeps SharD awake', service().includes('isForeground=true'))
-  const playing = () => /state=PlaybackState \{state=(PLAYING\()?3/.test(sh('dumpsys media_session'))
-  await until('Android knows music is playing', playing)
-  sh('cmd statusbar expand-notifications')
-  await shot('notification')
-  sh('cmd statusbar collapse')
-  sh('cmd media_session dispatch pause')
-  await until('the headset or lock screen can pause it', () => page.evaluate(() => navigator.mediaSession?.playbackState !== 'playing' && !!document.querySelector('button[aria-label=Play]')))
-  start()
-  await button('Menu').click()
-  await button('Account menu').click()
-  await page.getByRole('menuitem', { name: 'Settings' }).click()
-  await page.getByRole('heading', { name: 'Direct transfers' }).waitFor()
-  await shot('settings')
-  sh('input keyevent BACK')
-  await page.getByText('notes.txt').first().waitFor()
-  check('Back goes to Drive', true)
-
-  sh(`am force-stop ${pkg}`)
-  start()
-  page = await open()
-  await page.getByText('notes.txt').first().waitFor()
-  check('signed in with the same files after a restart', true)
-  sh('settings put system accelerometer_rotation 0; settings put system user_rotation 1')
-  await sleep(1500)
-  await shot('sideways')
-  sh('settings put system user_rotation 0')
+  await part('file picker', async () => {
+    // a file chosen in Android's own picker
+    await button('New').click()
+    await page.getByRole('menuitem', { name: 'Upload files' }).click()
+    await sleep(3000)
+    await shot('file-picker')
+    // "Recent" can miss a file that was only just copied to the phone; Downloads shows the folder itself
+    sh(`input tap ${(await find('Show roots')).join(' ')}`)
+    await sleep(1500)
+    sh(`input tap ${(await find('Downloads')).join(' ')}`)
+    await sleep(1500)
+    await shot('file-picker-downloads')
+    sh(`input tap ${(await find('picture.png')).join(' ')}`)
+    await page.getByText('picture.png').first().waitFor()
+    check('a picture from the phone is in Drive', true)
+    if (sh('dumpsys activity activities | grep -i ResumedActivity').includes('permission')) sh(`input tap ${(await find('Allow')).join(' ')}`)
+  })
+  await part('uploads', async () => {
+    await page.locator('input[type=file]').first().setInputFiles([
+      { name: 'song one.wav', mimeType: 'audio/wav', buffer: wav(60) },
+      { name: 'song two.wav', mimeType: 'audio/wav', buffer: wav(60) },
+      { name: 'paper.pdf', mimeType: 'application/pdf', buffer: pdf },
+      { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello from the phone') },
+    ])
+    await page.getByText('notes.txt').first().waitFor()
+    await page.waitForFunction(() => document.querySelectorAll('main img').length >= 2)
+    await shot('drive')
+  })
+  await part('menu and download', async () => {
+    // touching and holding opens the menu; Download goes to Downloads/SharD
+    const [x, y] = await find('notes.txt')
+    sh(`input swipe ${x} ${y - 60} ${x} ${y - 60} 900`)
+    await page.getByRole('menuitem', { name: 'Download' }).waitFor()
+    await shot('menu')
+    await page.getByRole('menuitem', { name: 'Download' }).click()
+    await page.getByText('Saved a verified copy to Downloads/SharD/notes.txt').waitFor()
+    check('the saved copy is the same', sh('cat /sdcard/Download/SharD/notes.txt') === 'hello from the phone')
+  })
+  await part('viewer and other apps', async () => {
+    await page.getByText('paper.pdf').first().click()
+    await page.locator('[role=img] canvas').first().waitFor()
+    await shot('pdf')
+    sh('input keyevent BACK')
+    await page.getByRole('dialog').waitFor({ state: 'detached' })
+    check('Back closes the viewer', true)
+    await page.getByText('picture.png').first().click()
+    await page.waitForFunction(() => [...document.querySelectorAll('[role=dialog] img')].some((i) => i.naturalWidth > 0 && !i.className.includes('invisible')))
+    await shot('picture')
+    sh('input keyevent BACK')
+    await page.getByRole('dialog').waitFor({ state: 'detached' })
+    const openElsewhere = (name) =>
+      page.evaluate(async (name) => {
+        const token = sessionStorage.getItem('shard-token')
+        const files = await (await fetch('/api/files', { headers: { 'X-SharD-Token': token } })).json()
+        return window.pywebview.api.open_in_app(files.find((f) => f.name === name).id)
+      }, name)
+    await page.locator('input[type=file]').first().setInputFiles([{ name: 'game.apk', mimeType: 'application/vnd.android.package-archive', buffer: Buffer.from('PK not really an app') }])
+    await page.getByText('game.apk').first().waitFor()
+    check('SharD never starts installing an app', !(await openElsewhere('game.apk')).ok)
+    const opened = await openElsewhere('picture.png')
+    await sleep(2500)
+    await shot('opened-in-another-app')
+    check(`a picture opens in another app (${opened.error ?? 'opened'})`, opened.ok)
+    start()
+  })
+  await part('music', async () => {
+    // music goes on, with its buttons, after leaving SharD
+    await go('Music')
+    await page.getByText('song one').first().click()
+    await page.waitForFunction(() => document.querySelector('button[aria-label=Pause]'))
+    await shot('music')
+    sh('input keyevent HOME')
+    await sleep(8000)
+    check('music keeps SharD awake', service().includes('isForeground=true'))
+    const playing = () => /state=PlaybackState \{state=(PLAYING\()?3/.test(sh('dumpsys media_session'))
+    await until('Android knows music is playing', playing)
+    sh('cmd statusbar expand-notifications')
+    await shot('notification')
+    sh('cmd statusbar collapse')
+    sh('cmd media_session dispatch pause')
+    await until('the headset or lock screen can pause it', () => page.evaluate(() => navigator.mediaSession?.playbackState !== 'playing' && !!document.querySelector('button[aria-label=Play]')))
+    start()
+  })
+  await part('settings', async () => {
+    await button('Menu').click()
+    await button('Account menu').click()
+    await page.getByRole('menuitem', { name: 'Settings' }).click()
+    await page.getByRole('heading', { name: 'Direct transfers' }).waitFor()
+    await shot('settings')
+    sh('input keyevent BACK')
+    await page.getByText('notes.txt').first().waitFor()
+    check('Back goes to Drive', true)
+  })
+  await part('restart', async () => {
+    sh(`am force-stop ${pkg}`)
+    start()
+    page = await open()
+    await page.getByText('notes.txt').first().waitFor()
+    check('signed in with the same files after a restart', true)
+    sh('settings put system accelerometer_rotation 0; settings put system user_rotation 1')
+    await sleep(1500)
+    await shot('sideways')
+    sh('settings put system user_rotation 0')
+  })
 } catch (e) {
   check(e.message, false)
   await shot('failed')
 }
 if (process.exitCode) {
   console.log(sh(`run-as ${pkg} tail -n 40 files/SharD/logs/shard.log`))
-  console.log(sh("logcat -d -v brief | grep -iE 'shard|AndroidRuntime|chromium|DEBUG' | tail -n 80"))
+  console.log(sh("logcat -d -v brief | grep -E 'AndroidRuntime|F/DEBUG|F/libc|E/chromium' | tail -n 60"))
 }
 fake.kill()
 process.exit()

@@ -78,6 +78,8 @@ async fn link_opens_previews_and_transfers_into_a_friends_library() {
     let o = owner(&f, &d.path().join("owner"));
     let fr = friend(&f, &d.path().join("friend"));
     let (info, bytes) = add(&o, d.path(), 4500, "holiday.mp4").await;
+    assert!(info.shared_by.is_none(), "your own files have no Shard by line");
+    (*o.owner_name.write().unwrap(), *o.owner_username.write().unwrap()) = ("Nelly".into(), "nelly".into());
     let share = o.sharing.create_many(&[info.id.clone()], &[], 30, None, None, None).await.unwrap();
     assert!(share["link"].as_str().unwrap().starts_with("shard://link/") && share["name"] == "holiday.mp4");
     assert_eq!(share["expires_at"].as_f64().unwrap() - share["created_at"].as_f64().unwrap(), 30.0 * DAY);
@@ -95,6 +97,7 @@ async fn link_opens_previews_and_transfers_into_a_friends_library() {
     }
     let got = fr.sharing.open_link(share["link"].as_str().unwrap(), None).await.unwrap();
     assert!(got["name"] == "holiday.mp4" && got["size"] == 4500 && got["expired"] == false);
+    assert_eq!(got["shared_by"], json!({"name": "nelly", "account": true}));
     let rid = sid(&got);
     assert_eq!(range(&fr, &rid, 0, 1500, 3999).await, bytes[1500..4000].to_vec());
     let job = fr.sharing.save_to_library(&rid, "", 0, true).await.unwrap();
@@ -102,6 +105,10 @@ async fn link_opens_previews_and_transfers_into_a_friends_library() {
     assert_eq!(fr.transfers.get(&sid(&job)).unwrap()["state"], "done");
     let mine = fr.get(job["file_id"].as_str().unwrap()).unwrap();
     assert!(mine.name == "holiday.mp4" && mine.provider == "local");
+    assert_eq!(mine.shared_by, Some(shard::manifest::SharedBy { name: "nelly".into(), account: true }));
+    // it stays with the file
+    fr.set_starred(&mine.id, true).await.unwrap();
+    assert_eq!(fr.get(&mine.id).unwrap().shared_by, mine.shared_by);
     let out = d.path().join("back.mp4");
     fr.restore_to(&mine.id, &out, false).await.unwrap();
     assert_eq!(std::fs::read(out).unwrap(), bytes);

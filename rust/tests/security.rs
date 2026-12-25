@@ -143,7 +143,7 @@ async fn a_flagged_file_from_a_link_waits_for_the_person_to_choose() {
     o.transfers.start();
     let file = upload(&os, "tool.exe", &data(1500, 1), "").await;
     let id = file["id"].as_str().unwrap().to_string();
-    assert_eq!(file["from_others"], false);
+    assert!(file["shared_by"].is_null());
     let own = d.path().join("own.exe");
     let job = o.transfers.download(&id, &own).unwrap();
     assert_eq!(finished(&o, job["id"].as_str().unwrap()).await.state, "done");
@@ -159,7 +159,7 @@ async fn a_flagged_file_from_a_link_waits_for_the_person_to_choose() {
     let saved = friend.sharing.save_to_library(got["id"].as_str().unwrap(), "", 0, true).await.unwrap();
     assert_eq!(finished(&friend, saved["id"].as_str().unwrap()).await.state, "done"); // adding it to SharD runs nothing
     let theirs = saved["file_id"].as_str().unwrap();
-    assert!(friend.get(theirs).unwrap().from_others);
+    assert!(friend.get(theirs).unwrap().shared_by.is_some());
 
     let dest = d.path().join("tool.exe");
     let job = friend.transfers.download(theirs, &dest).unwrap();

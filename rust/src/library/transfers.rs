@@ -29,7 +29,8 @@ use crate::engine::reconstruction::{move_into_place, restore_resumable};
 use crate::engine::{delete_refs, DynSource};
 use crate::error::{Error, Result};
 use crate::guard::{self, Scanner, Verdict};
-use crate::manifest::{expected_chunk_count, ChunkEntry};
+use crate::manifest::{expected_chunk_count, ChunkEntry, SharedBy};
+use crate::media::strip;
 use crate::util;
 
 pub const ACTIVE: [&str; 3] = ["queued", "running", "retrying"];
@@ -83,6 +84,8 @@ pub struct Job {
     #[serde(default)]
     pub origin: String,
     #[serde(default)]
+    pub shared_by: Option<SharedBy>,
+    #[serde(default)]
     pub dest: String,
     #[serde(default)]
     pub items: Vec<ZipItem>,
@@ -90,6 +93,13 @@ pub struct Job {
     pub direct_bytes: u64,
     #[serde(default)]
     pub direct_from: String,
+    /// What removing metadata did ("clean", "removed", "partly", "kept",
+    /// "off"); empty until it was tried.
+    #[serde(default)]
+    pub metadata: String,
+    /// The date the file itself gave, read before that.
+    #[serde(default)]
+    pub taken_at: Option<f64>,
     /// the person wants it although the antivirus flagged it
     #[serde(default)]
     pub keep_anyway: bool,
@@ -123,10 +133,13 @@ impl Job {
             entries: vec![],
             folder_id: String::new(),
             origin: String::new(),
+            shared_by: None,
             dest: String::new(),
             items: vec![],
             direct_bytes: 0,
             direct_from: String::new(),
+            metadata: String::new(),
+            taken_at: None,
             keep_anyway: false,
         }
     }
@@ -138,7 +151,7 @@ impl Job {
             "total_chunks": self.total_chunks, "error": self.error, "attempt": self.attempt, "retry_at": self.retry_at,
             "cancelling": self.cancelling, "created_at": self.created_at,
             "dest": if self.dest.is_empty() { Value::Null } else { json!(self.dest) },
-            "direct_bytes": self.direct_bytes, "direct_from": self.direct_from,
+            "direct_bytes": self.direct_bytes, "direct_from": self.direct_from, "metadata": self.metadata,
         })
     }
 }
@@ -345,6 +358,12 @@ impl TransferManager {
     }
 
     pub fn upload(&self, job_id: &str, received: &Path, name: &str, size: u64, folder_id: &str, origin: &str) -> Result<Value> {
+        self.upload_from(job_id, received, name, size, folder_id, origin, None)
+    }
+
+    /// `upload` of a file that came from someone else.
+    #[allow(clippy::too_many_arguments)]
+    pub fn upload_from(&self, job_id: &str, received: &Path, name: &str, size: u64, folder_id: &str, origin: &str, shared_by: Option<SharedBy>) -> Result<Value> {
         let lib = self.lib()?;
         let engine = &lib.engine;
         let file_id = util::new_id();
@@ -354,6 +373,7 @@ impl TransferManager {
         job.total_chunks = expected_chunk_count(size, engine.chunk_size);
         job.folder_id = folder_id.to_string();
         job.origin = origin.to_string();
+        job.shared_by = shared_by;
         if engine.encrypt {
             let master = lib.keyring().primary();
             let (_, wrapped) = FileCipher::create(&master, &file_id);
@@ -811,10 +831,45 @@ impl TransferManager {
         }
     }
 
+    /// Take the metadata out of a photo or video before its first piece is
+    /// encrypted. `src` is SharD's own copy.
+    async fn clean_source(&self, lib: &Library, job: &Job, src: &Path) -> Result<Job> {
+        // pieces already stored (by an older version) must keep matching the file
+        if !job.metadata.is_empty() || !strip::applies(&job.name) {
+            return Ok(job.clone());
+        }
+        let started = !job.entries.is_empty() || lib.store().exists(&job.file_id);
+        let gone = || Error::NotFound(format!("Transfer {}", job.id));
+        // saved first: after a crash the date is no longer in the file
+        let taken = match job.taken_at {
+            Some(t) => Some(t),
+            None => lib.taken_at(src, &job.name).await,
+        };
+        let mut job = self.update(&job.id, |j| j.taken_at = taken).ok_or_else(gone)?;
+        if started {
+            return Ok(job);
+        }
+        let mut outcome = "off";
+        if lib.strips_metadata() {
+            let (path, name) = (src.to_path_buf(), job.name.clone());
+            outcome = crate::engine::cpu(move || strip::strip_file(&path, &name)).await?.as_str();
+        }
+        let size = fs::metadata(src)?.len();
+        job = self
+            .update(&job.id, |j| {
+                j.metadata = outcome.into();
+                j.size = size;
+                j.total_chunks = expected_chunk_count(size, j.chunk_size);
+            })
+            .ok_or_else(gone)?;
+        Ok(job)
+    }
+
     async fn do_upload(&self, job: &Job) -> Result<()> {
         let lib = self.lib()?;
         let engine = &lib.engine;
         let src = self.src_path(&job.id);
+        let job = &self.clean_source(&lib, job, &src).await?;
         if !engine.store.exists(&job.file_id) {
             let adapter = engine
                 .adapter_named(&job.provider)
@@ -854,10 +909,10 @@ impl TransferManager {
             if !job.folder_id.is_empty() && lib.folders.exists(&job.folder_id) && !lib.folders.in_trash(&job.folder_id) {
                 manifest.folder_id = job.folder_id.clone();
             }
-            manifest.from_others = matches!(job.origin.as_str(), "link" | "receive");
+            manifest.shared_by = job.shared_by.clone();
             engine.store.save(&job.file_id, &manifest)?;
         }
-        lib.finish_add(&job.file_id, &src).await;
+        lib.finish_add(&job.file_id, &src, job.taken_at).await;
         Ok(())
     }
 
@@ -892,11 +947,11 @@ impl TransferManager {
         if let Some(p) = dest.parent() {
             fs::create_dir_all(p)?;
         }
-        if m.from_others {
+        if m.shared_by.is_some() {
             self.ask_antivirus(job, &part, &m.original_filename)?;
         }
         move_into_place(&part, &dest)?;
-        if m.from_others {
+        if m.shared_by.is_some() {
             guard::mark(&dest);
         }
         lib.peer.seeds.add(&job.file_id, &dest); // this PC can now serve the file
@@ -934,7 +989,7 @@ impl TransferManager {
             };
             let _ = fs::remove_file(&item);
             restore_resumable(&m, lib.engine.adapter_for(&m)?, &item, lib.engine.retry, lib.engine.keyring.clone(), Some(&on), peer).await?;
-            if m.from_others {
+            if m.shared_by.is_some() {
                 from_others = true;
                 self.ask_antivirus(job, &item, &m.original_filename)?;
             }

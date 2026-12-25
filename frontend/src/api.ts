@@ -1,5 +1,13 @@
 export type FileKind = 'image' | 'video' | 'audio' | 'document' | 'archive' | 'file'
 
+/** Who a file from someone else came from. */
+export interface SharedBy {
+  /** "" = they gave no name */
+  name: string
+  /** true: the username their SharD is signed in with. false: just a name they typed. */
+  account: boolean
+}
+
 export interface FileInfo {
   id: string
   name: string
@@ -23,8 +31,8 @@ export interface FileInfo {
   version_of: string
   /** photos: when it was taken (EXIF), if known */
   taken_at: string | null
-  /** it came through a share link or QuickSharDs */
-  from_others: boolean
+  /** null: added by you */
+  shared_by: SharedBy | null
 }
 
 /** A folder on this PC backed up into SharD automatically (one way). */
@@ -177,6 +185,8 @@ export interface Job {
   /** bytes that came straight from another PC instead of Discord */
   direct_bytes?: number
   direct_from?: string
+  /** what removing photo and video metadata did; empty for other files */
+  metadata?: '' | 'clean' | 'removed' | 'partly' | 'kept' | 'off'
 }
 
 export interface PeerStatus {
@@ -461,6 +471,8 @@ export const api = {
   syncState: () => request<{ paused: boolean }>('/api/sync/state'),
   syncPauseAll: (paused: boolean) => send<{ paused: boolean }>('PUT', '/api/sync/state', { paused }),
   peer: () => request<PeerStatus>('/api/peer'),
+  privacy: () => request<{ strip_metadata: boolean }>('/api/settings/privacy'),
+  setPrivacy: (strip_metadata: boolean) => send<{ strip_metadata: boolean }>('PUT', '/api/settings/privacy', { strip_metadata }),
   setPeer: (body: { own?: boolean; links?: boolean }) => send<PeerStatus>('PUT', '/api/peer', body),
   syncNow: (id: string) => post<{ uploaded: number; trashed: number; folder: SyncedFolder }>(`/api/sync/${id}/run`),
   /** native folder picker in the app; null when cancelled or in a browser */
@@ -581,7 +593,7 @@ export interface ReceivedLink {
   name: string
   size: number
   mime: string
-  from: string
+  shared_by: SharedBy
   expires_at: number
   opened_at: number
   expired: boolean

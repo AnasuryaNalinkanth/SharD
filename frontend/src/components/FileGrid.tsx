@@ -4,6 +4,7 @@ import { api, formatBytes, type FileInfo, type FolderInfo } from '../api'
 import { isPhone } from '../platform'
 import { DRAG_TYPE, fileKey, folderKey, useDropTarget } from '../selection'
 import { FileIcon, FolderIcon } from './FileIcon'
+import { SharedByLine, sharedByText } from './SharedByLine'
 
 /** Lists longer than this draw only the rows near the screen. */
 const WINDOW_AT = 150
@@ -111,6 +112,8 @@ function where(path: string) {
   return path ? path.replaceAll('/', ' › ') : 'Drive'
 }
 
+const tip = (f: FileInfo) => (f.shared_by ? `${f.name}\n${sharedByText(f.shared_by)}` : f.name)
+
 function parentPath(f: FolderInfo) {
   return f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : ''
 }
@@ -200,7 +203,9 @@ export function FileGrid({
   onDropInto,
   dragFor,
 }: Props) {
-  const gridRows = useRows(files.length, mosaic ? TILE.photo : TILE.file, mosaic ? 3 : 12, mosaic ? 0 : 38)
+  // every row of tiles is equally high, so one shared file makes room in all
+  const anyShared = files.some((f) => f.shared_by)
+  const gridRows = useRows(files.length, mosaic ? TILE.photo : TILE.file, mosaic ? 3 : 12, mosaic ? 0 : anyShared ? 54 : 38)
   const listRows = useRows(files.length, 0, 0, 0, 53)
   const ordered = [...folders.map(folderKey), ...files.map(fileKey)]
   const selecting = selected.size > 0
@@ -277,7 +282,12 @@ export function FileGrid({
                       <span className="truncate">{f.name}</span>
                       {f.starred && <Star size={13} className="shrink-0 fill-warning text-warning" aria-label="Starred" />}
                     </span>
-                    {showPath && <span className="block truncate text-xs text-fg-2">{where(f.path)}</span>}
+                    {(showPath || f.shared_by) && (
+                      <span className="flex gap-2 text-xs text-fg-2">
+                        {showPath && <span className="truncate">{where(f.path)}</span>}
+                        {f.shared_by && <SharedByLine by={f.shared_by} />}
+                      </span>
+                    )}
                   </span>
                   <span className="num w-20 text-right text-xs text-fg-2">{formatBytes(f.size)}</span>
                   <span className="num hidden w-28 text-right text-xs text-fg-2 sm:block">
@@ -302,8 +312,8 @@ export function FileGrid({
               key={f.id}
               role="listitem"
               aria-selected={isSel}
-              aria-label={f.name}
-              title={f.name}
+              aria-label={tip(f)}
+              title={tip(f)}
               onClick={click(fileKey(f), () => onOpen(f))}
               onContextMenu={(e) => menuFrom(e, f, onMenu)}
               {...dragProps(fileKey(f))}
@@ -356,7 +366,7 @@ export function FileGrid({
               onClick={click(fileKey(f), () => onOpen(f))}
               onContextMenu={(e) => menuFrom(e, f, onMenu)}
               {...dragProps(fileKey(f))}
-              title={f.name}
+              title={tip(f)}
               className="group text-left"
             >
               <div
@@ -385,9 +395,10 @@ export function FileGrid({
                   </span>
                 )}
               </div>
-              <div className="h-[38px] px-0.5 pt-1.5">
+              <div className={`${anyShared ? 'h-[54px]' : 'h-[38px]'} px-0.5 pt-1.5`}>
                 <div className="truncate">{f.name}</div>
                 <div className={`truncate text-xs text-fg-2 ${showPath ? '' : 'num'}`}>{showPath ? where(f.path) : formatBytes(f.size)}</div>
+                {f.shared_by && <SharedByLine by={f.shared_by} compact className="flex text-xs leading-4 text-fg-2" />}
               </div>
             </button>
           )
