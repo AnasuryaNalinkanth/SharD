@@ -21,7 +21,9 @@ func visit(_ e: AXUIElement, _ depth: Int = 0) -> Bool {
   let role = text(e, kAXRoleAttribute)
   let names = [text(e, kAXTitleAttribute), text(e, kAXDescriptionAttribute)]
   switch what {
-  case "press" where ["AXButton", "AXLink", "AXMenuItem"].contains(role) && names.contains(wanted):
+  // a button that opens a menu has a role of its own, and can carry its name as its value
+  case "press" where ["AXButton", "AXLink", "AXMenuItem", "AXPopUpButton", "AXMenuButton"].contains(role)
+    && (names + [text(e, kAXValueAttribute)]).contains(wanted):
     return AXUIElementPerformAction(e, kAXPressAction as CFString) == .success
   case "pick" where role == "AXRadioButton" && names.contains(where: { $0.hasPrefix(wanted) }):
     return AXUIElementPerformAction(e, kAXPressAction as CFString) == .success

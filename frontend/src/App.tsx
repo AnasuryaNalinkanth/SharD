@@ -1408,7 +1408,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
               ) : view === 'starred' ? (
                 <p className="text-sm text-fg-2">Right-click a file and choose Add star to find it here quickly.</p>
               ) : view === 'recent' ? null : (
-                !searching && !q && <p className="text-sm text-fg-2">Drag files here or use Upload.</p>
+                !searching && !q && <p className="text-sm text-fg-2">Drag files here or use New.</p>
               )}
             </div>
           ) : view === 'photos' ? (

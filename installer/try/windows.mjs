@@ -139,7 +139,7 @@ try {
   check('a different bot is warned about', true)
   await shot('different-bot')
   await button('Cancel').click()
-  await button('Close').click()
+  await button('Close').last().click() // the first one closes the window
   await button('Change bot or server').click()
   await button('Use My SharD').click()
   await button('Change application').click()

@@ -54,9 +54,9 @@ done
 ui=$(mktemp -d)/ui
 swiftc -O -o "$ui" installer/macos/ui.swift || bad "compiling ui.swift"
 does() { "$ui" "$(window_pid)" "$1" "$2"; }
-press() { check "press $1" until_ok 6 does press "$1"; sleep 1; }
+press() { if until_ok 6 does press "$1"; then ok "press $1"; else bad "press $1"; look; fi; sleep 1; }
 # what was on the screen when something is missing
-look() { echo "in front: $(front)"; "$ui" "$(window_pid)" list | grep -E "AXStaticText|AXButton|AXTextField"; }
+look() { echo "in front: $(front)"; "$ui" "$(window_pid)" list | grep -E "AXStaticText|AXButton|AXPopUpButton|AXMenuButton|AXMenuItem|AXTextField"; }
 sees() {
   if until_ok 6 does sees "$1"; then ok "it says: $1"; else bad "it says: $1"; look; fi
 }
