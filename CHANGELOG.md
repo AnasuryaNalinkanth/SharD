@@ -11,8 +11,6 @@ What changed in each SharD release. The full story, with test results, is in
   asks for it again.
 - **Cancelling a download always counts,** also while your antivirus is checking
   the file or in the instant its warning appears. Before, the cancel could be lost.
-- **Open the Bot page** in setup always opens your own application's page. Pressed
-  right away, it could open Discord's general developer page.
 
 ## 0.14.0 (2026-12-25)
 
