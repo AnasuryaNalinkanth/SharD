@@ -3,8 +3,9 @@
 What changed in each SharD release. The full story, with test results, is in
 [docs/DEVLOG.md](docs/DEVLOG.md); what's next is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
-## Unreleased
+## 0.14.0 (2026-12-25)
 
+### A new look and simpler menus
 - **Monochrome is the look SharD starts with,** and **Whitespace** is its new
   light edition: the same window in white, black and greys.
 - **Default light, Default dark and System default are gone.** If you used
