@@ -262,22 +262,6 @@ jobs:
           npm install --no-save --no-package-lock playwright-core@1.56.1
           node installer/try/android.mjs dist/SharD-Android-debug.apk try-screenshots
 
-      - name: TEMP show screenshots in the log
-        if: always()
-        run: |
-          cat > sheet.mjs <<'X'
-          import { chromium } from 'playwright-core'
-          import { readdirSync, readFileSync } from 'node:fs'
-          const b = await chromium.launch({ channel: 'chrome' })
-          const p = await b.newPage({ viewport: { width: 1500, height: 100 } })
-          const imgs = readdirSync('try-screenshots').map((f) => `<figure style="display:inline-block;margin:3px;font:11px sans-serif">${f}<br><img style="max-width:240px" src="data:image/png;base64,${readFileSync('try-screenshots/' + f).toString('base64')}"></figure>`)
-          await p.setContent(imgs.join(''))
-          const j = await p.screenshot({ fullPage: true, type: 'jpeg', quality: 60 })
-          console.log('SHEET<' + j.toString('base64').replace(/.{1000}/g, '$&\nSHEET<'))
-          await b.close()
-          X
-          node sheet.mjs
-
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -323,23 +307,6 @@ jobs:
 
       - name: Set it up and use it
         run: node installer/try/ios.mjs dist/ios-simulator/SharD.app try-screenshots
-
-      - name: TEMP show screenshots in the log
-        if: always()
-        run: |
-          npm install --no-save --no-package-lock playwright-core@1.56.1
-          cat > sheet.mjs <<'X'
-          import { chromium } from 'playwright-core'
-          import { readdirSync, readFileSync } from 'node:fs'
-          const b = await chromium.launch({ channel: 'chrome' })
-          const p = await b.newPage({ viewport: { width: 1500, height: 100 } })
-          const imgs = readdirSync('try-screenshots').map((f) => `<figure style="display:inline-block;margin:3px;font:11px sans-serif">${f}<br><img style="max-width:240px" src="data:image/png;base64,${readFileSync('try-screenshots/' + f).toString('base64')}"></figure>`)
-          await p.setContent(imgs.join(''))
-          const j = await p.screenshot({ fullPage: true, type: 'jpeg', quality: 60 })
-          console.log('SHEET<' + j.toString('base64').replace(/.{1000}/g, '$&\nSHEET<'))
-          await b.close()
-          X
-          node sheet.mjs
 
       - uses: actions/upload-artifact@v4
         if: always()
