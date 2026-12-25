@@ -136,7 +136,7 @@ if [ ! -x "$ffmpeg" ]; then # only for the test files: the workflow's token has 
   gh release download -R shaka-project/static-ffmpeg-binaries -p "ffmpeg-osx-$([ "$(uname -m)" = arm64 ] && echo arm64 || echo x64)" -O "$ffmpeg"
   chmod +x "$ffmpeg" || exit 1
 fi
-"$ffmpeg" -v error -f lavfi -i testsrc=size=1280x720:rate=30 -f lavfi -i sine=440 -t 8 -c:v libx264 -pix_fmt yuv420p -c:a aac "$media/Clip.mp4"
+"$ffmpeg" -v error -f lavfi -i testsrc=size=1280x720:rate=30 -f lavfi -i sine=440 -t 8 -c:v libx264 -pix_fmt yuv420p -c:a aac -metadata title=SECRETtitle -metadata creation_time=2023-05-06T07:08:09Z "$media/Clip.mp4"
 "$ffmpeg" -v error -f lavfi -i sine=330 -t 20 -c:a libmp3lame -metadata title=Tone -metadata artist=Band -metadata album=Record "$media/Tone.mp3"
 cp installer/macos/icon.png "$media/Picture.png"
 echo "hello from a Mac" > "$media/Notes.txt"
@@ -149,6 +149,11 @@ for f in Clip.mp4 Tone.mp3 Picture.png Notes.txt; do
 done
 until_ok 20 sh -c "[ \$(curl -s -H 'X-SharD-Token: $token' $base/api/files | grep -o '\"sha256\"' | wc -l) -ge 4 ]"
 check "files stored" test $? = 0
+clip=$(curl -s -H "X-SharD-Token: $token" "$base/api/files" | python3 -c 'import json, sys; d = json.load(sys.stdin); print(next(f["id"] for f in (d["files"] if isinstance(d, dict) else d) if f["name"] == "Clip.mp4"))')
+curl -fsS -H "X-SharD-Token: $token" -o "$media/stored.mp4" "$base/api/files/$clip/content" || bad "download Clip.mp4"
+check "the video had metadata" grep -q SECRETtitle "$media/Clip.mp4"
+check "the stored video has none" sh -c '! grep -q SECRETtitle "$1"' sh "$media/stored.mp4"
+"$ffmpeg" -v error -i "$media/stored.mp4" -f null -; check "and still plays" test $? = 0
 curl -fsS -X PUT -H "X-SharD-Token: $token" -H "Content-Type: application/json" -d '{"setup": "local"}' "$base/api/settings/setup" || bad "keep files on this Mac"
 curl -s -H "X-SharD-Token: $token" "$base/api/storage/usage" | head -c 600; echo
 kill %1; wait 2> /dev/null

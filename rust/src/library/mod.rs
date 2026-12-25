@@ -27,6 +27,7 @@ use crate::engine::streaming::{ChunkCache, RangeReader};
 use crate::engine::{FileEngine, RetryPolicy};
 use crate::error::{Error, Result};
 use crate::manifest::{FileFilter, Manifest, ManifestStore, Stored};
+use crate::media::strip;
 use crate::storage::discord::{DiscordStorage, Net};
 use crate::storage::local::LocalStorage;
 use crate::storage::DynStorage;
@@ -39,6 +40,8 @@ use thumbnails::ThumbnailCache;
 
 pub const MAX_VERSIONS: usize = 10;
 pub const RECENT_LIMIT: usize = 100;
+/// In the file index's `meta` table: "1" = leave photo and video metadata in.
+const KEEP_METADATA_KEY: &str = "keep_metadata";
 pub const ACTIVITY_BACKUP_DELAY: f64 = 30.0;
 pub const MAX_NAME_LEN: usize = 200;
 pub const OPEN_EXTERNALLY: [&str; 3] = ["video", "audio", "image"];
@@ -543,31 +546,76 @@ impl Library {
     /// Store a file right now (the API's direct upload; the app uses transfers).
     pub async fn add(&self, source: &Path, name: &str, folder_id: &str) -> Result<FileInfo> {
         self.check_upload_folder(folder_id)?;
-        let (id, _) = self.engine.store_file(source, Some(&clean_filename(name))).await?;
+        let name = clean_filename(name);
+        // cleaned in a copy: `source` may be the person's own file
+        let copy = self.engine.staging_root.join(format!(".clean-{}.part", util::new_id()));
+        let result = self.add_cleaned(source, &copy, &name, folder_id).await;
+        let _ = std::fs::remove_file(&copy);
+        result
+    }
+
+    async fn add_cleaned(&self, source: &Path, copy: &Path, name: &str, folder_id: &str) -> Result<FileInfo> {
+        let mut source = source;
+        let taken = self.taken_at(source, name).await;
+        if self.strips_metadata() && strip::applies(name) {
+            let (from, to, n) = (source.to_path_buf(), copy.to_path_buf(), name.to_string());
+            crate::engine::cpu(move || -> Result<()> {
+                std::fs::copy(&from, &to)?;
+                strip::strip_file(&to, &n)?;
+                Ok(())
+            })
+            .await?;
+            source = copy;
+        }
+        let (id, _) = self.engine.store_file(source, Some(name)).await?;
         if !folder_id.is_empty() {
             self.set_meta(&id, |m| m.folder_id = folder_id.to_string())?;
         }
-        self.finish_add(&id, source).await;
+        self.finish_add(&id, source, taken).await;
         self.get(&id)
     }
 
-    /// After a file is stored: thumbnail and photo date (images), file-list
-    /// backup and version history.
-    pub async fn finish_add(&self, id: &str, source: &Path) {
+    /// Whether photos and videos lose their metadata before they are
+    /// encrypted. On unless turned off in Settings.
+    pub fn strips_metadata(&self) -> bool {
+        self.store().db().and_then(|db| db.meta(KEEP_METADATA_KEY).ok().flatten()).as_deref() != Some("1")
+    }
+
+    pub fn set_strips_metadata(&self, on: bool) -> Result<()> {
+        let db = self.store().db().ok_or_else(|| Error::User("Your file list isn't in the database yet".into()))?;
+        db.transaction(|tx| crate::index_db::meta_set(tx, KEEP_METADATA_KEY, if on { "0" } else { "1" }))
+    }
+
+    /// When a photo or video was taken. Read before its metadata goes; it is
+    /// kept in the file list, which is encrypted before it leaves this PC.
+    pub async fn taken_at(&self, source: &Path, name: &str) -> Option<f64> {
+        let (src, mime) = (source.to_path_buf(), guess_mime(name));
+        let applies = strip::applies(name);
+        crate::engine::cpu(move || {
+            if mime.starts_with("video/") {
+                strip::video_taken_at(&src)
+            } else if applies {
+                thumbnails::taken_at(&src)
+            } else {
+                None
+            }
+        })
+        .await
+    }
+
+    /// After a file is stored: thumbnail (images), the date it was taken,
+    /// file-list backup and version history.
+    pub async fn finish_add(&self, id: &str, source: &Path, taken: Option<f64>) {
         let name = match self.store().load(id) {
             Ok(m) => m.original_filename.clone(),
             Err(_) => return,
         };
         if guess_mime(&name).starts_with("image/") {
             let (thumbs, src, fid) = (self.thumbs.clone(), source.to_path_buf(), id.to_string());
-            let when = crate::engine::cpu(move || {
-                thumbs.make_from_file(&fid, &src);
-                thumbnails::taken_at(&src)
-            })
-            .await;
-            if let Some(t) = when {
-                let _ = self.set_meta(id, |m| m.taken_at = Some(t));
-            }
+            crate::engine::cpu(move || thumbs.make_from_file(&fid, &src)).await;
+        }
+        if taken.is_some() {
+            let _ = self.set_meta(id, |m| m.taken_at = taken);
         }
         if guess_mime(&name).starts_with("audio/") {
             self.read_tags_from_file(id, source).await;

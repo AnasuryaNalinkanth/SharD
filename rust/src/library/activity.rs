@@ -49,6 +49,7 @@ pub const TYPES: &[(&str, &str)] = &[
     ("recovery_key_viewed", "security"),
     ("recovery_key_added", "security"),
     ("library_restored", "security"),
+    ("privacy_settings", "security"),
     ("app_updated", "app"),
 ];
 pub const CATEGORIES: &[&str] = &["account", "files", "sharing", "sync", "security", "app"];

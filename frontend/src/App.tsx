@@ -42,6 +42,7 @@ import { byMonth, photoDate } from './photos'
 import { VersionDialog } from './components/Versions'
 import { SyncView } from './components/Sync'
 import { ShareDialog, SharingView } from './components/Sharing'
+import { PrivacySettings } from './components/PrivacySettings'
 import { StorageSettings } from './components/StorageSettings'
 import { Onboarding, SetupBanner, type SetupState } from './components/Onboarding'
 import { AppearanceSettings, THEMES, isTheme, type Theme } from './components/Appearance'
@@ -1243,6 +1244,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
               <AppearanceSettings theme={theme} onChange={setTheme} />
               <UsagePanel usage={usage} provider={storage?.provider} channelId={storage?.channel_id} serverName={storage?.server_name} />
               <StorageSettings onChanged={(s) => setStorage((old) => ({ ...s, setup: old?.setup }))} onConnect={() => setSetup({ start: 'storage', first: false })} onLibraryChanged={() => void refresh()} />
+              <PrivacySettings notify={notify} />
             </>
           ) : view === 'transfers' ? (
             <TransferList

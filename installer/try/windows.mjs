@@ -118,6 +118,22 @@ try {
   await shot('empty-the-trash')
   await page.getByRole('dialog').getByRole('button').last().click()
   await page.getByText('notes.txt').first().waitFor({ state: 'detached' })
+
+  // a photo loses its metadata before it is encrypted
+  const photo = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/4QBQRXhpZgAATU0AKgAAAAgAAgEyAAIAAAAUAAAAJgE7AAIAAAANAAAAOgAAAAAyMDIzOjA1OjA2IDA3OjA4OjA5AFNFQ1JFVGFydGlzdAAA/9sAQwANCQoLCggNCwoLDg4NDxMgFRMSEhMnHB4XIC4pMTAuKS0sMzpKPjM2RjcsLUBXQUZMTlJTUjI+WmFaUGBKUVJP/9sAQwEODg4TERMmFRUmTzUtNU9PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09P/8AAEQgAMABAAwEiAAIRAQMRAf/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/EAB8BAAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKC//EALURAAIBAgQEAwQHBQQEAAECdwABAgMRBAUhMQYSQVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDThJfEXGBkaJicoKSo1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoKDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uLj5OXm5+jp6vLz9PX29/j5+v/aAAwDAQACEQMRAD8AhooorzD6EKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigD/9k=', 'base64')
+  await page.locator('input[type=file]').first().setInputFiles({ name: 'holiday.jpg', mimeType: 'image/jpeg', buffer: photo })
+  await page.getByRole('button', { name: /^Transfers/ }).first().click()
+  await page.getByText('metadata removed').waitFor()
+  await shot('metadata-removed')
+  const stored = await page.evaluate(async () => {
+    const headers = { 'X-SharD-Token': new URLSearchParams(location.search).get('t') ?? sessionStorage.getItem('shard-token') ?? '' }
+    const list = await (await fetch('/api/files', { headers })).json()
+    const f = (list.files ?? list).find((f) => f.name === 'holiday.jpg')
+    return { taken: f.taken_at, text: await (await fetch(`/api/files/${f.id}/content`, { headers })).text() }
+  })
+  check('the stored photo has no metadata', photo.includes('SECRETartist') && stored.text.length > 100 && !stored.text.includes('SECRETartist'))
+  check('its date is kept for Photos', stored.taken?.startsWith('2023-05-0'))
+
   // everything chosen during setup can be changed in Settings
   await button('Settings').click()
   await button('Use this PC instead').click()
@@ -145,6 +161,10 @@ try {
   check('the application can be changed', true)
   await page.getByRole('heading', { name: 'New uploads are stored on' }).scrollIntoViewIfNeeded()
   await shot('settings')
+  const privacy = page.getByRole('checkbox', { name: /Remove metadata from photos and videos/ })
+  await privacy.scrollIntoViewIfNeeded()
+  check('removing metadata is on', await privacy.isChecked())
+  await shot('settings-privacy')
   check('no browser pop-ups', popups === 0)
   const menu = await page.evaluate(() => document.body.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
   check('no browser right-click menu', menu === false)

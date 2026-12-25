@@ -174,6 +174,8 @@ export interface Job {
   /** bytes that came straight from another PC instead of Discord */
   direct_bytes?: number
   direct_from?: string
+  /** what removing photo and video metadata did; empty for other files */
+  metadata?: '' | 'clean' | 'removed' | 'partly' | 'kept' | 'off'
 }
 
 export interface PeerStatus {
@@ -458,6 +460,8 @@ export const api = {
   syncState: () => request<{ paused: boolean }>('/api/sync/state'),
   syncPauseAll: (paused: boolean) => send<{ paused: boolean }>('PUT', '/api/sync/state', { paused }),
   peer: () => request<PeerStatus>('/api/peer'),
+  privacy: () => request<{ strip_metadata: boolean }>('/api/settings/privacy'),
+  setPrivacy: (strip_metadata: boolean) => send<{ strip_metadata: boolean }>('PUT', '/api/settings/privacy', { strip_metadata }),
   setPeer: (body: { own?: boolean; links?: boolean }) => send<PeerStatus>('PUT', '/api/peer', body),
   syncNow: (id: string) => post<{ uploaded: number; trashed: number; folder: SyncedFolder }>(`/api/sync/${id}/run`),
   /** native folder picker in the app; null when cancelled or in a browser */
