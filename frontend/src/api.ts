@@ -329,6 +329,8 @@ export interface ToolInfo {
   path: string
   own: boolean
   version?: string | null
+  /** it is there but doesn't start on this computer */
+  broken: boolean
 }
 
 export interface ImportTools {
@@ -513,7 +515,8 @@ export const api = {
     post<ImportJob>('/api/import', { url, mode, quality, folder_id, organize }),
   cancelImport: (id: string) => post<ImportJob>(`/api/import/${id}/cancel`),
   clearImports: () => post<void>('/api/import/clear'),
-  fetchTool: (key: 'ytdlp' | 'ffmpeg' | 'deno') => post<ImportTools>(`/api/import/tools/${key}`),
+  /** 'missing' fetches every helper without a copy that starts. */
+  fetchTool: (key: 'ytdlp' | 'ffmpeg' | 'deno' | 'missing') => post<ImportTools>(`/api/import/tools/${key}`),
   removeTool: (key: 'ytdlp' | 'ffmpeg' | 'deno') => send<ImportTools>('DELETE', `/api/import/tools/${key}`),
   /** Byte-range streaming: the player or PDF viewer fetches only the pieces it needs. */
   streamUrl: (id: string) => `/api/files/${id}/stream?t=${encodeURIComponent(token)}`,

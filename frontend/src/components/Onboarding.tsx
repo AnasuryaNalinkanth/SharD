@@ -69,7 +69,6 @@ const Again = ({ label = 'Change', onClick }: { label?: string; onClick: () => v
 
 function ConnectStorage({ saved, onConnected }: { saved: boolean; onConnected: (s: StorageSettings) => void }) {
   const [at, setAt] = useState(1)
-  const [appId, setAppId] = useState('')
   const [token, setToken] = useState('')
   const [bot, setBot] = useState<BotInfo | null>(null)
   const [checking, setChecking] = useState(false)
@@ -80,9 +79,11 @@ function ConnectStorage({ saved, onConnected }: { saved: boolean; onConnected: (
   const before = useRef(new Set<string>())
   const savedBot = useRef<BotInfo | null>(null)
 
-  useEffect(() => {
-    api.me().then((a) => setAppId(a.client_id), () => undefined)
-  }, [])
+  // asked on the click: an answer still on its way would open the wrong page
+  const openBotPage = async () => {
+    const appId = await api.me().then((a) => a.client_id, () => '')
+    api.openLink(/^\d{15,22}$/.test(appId) ? `${PORTAL}/${appId}/bot` : PORTAL)
+  }
 
   // a bot connected earlier: its saved token works without being sent again
   // (an empty token means "the saved one"), so only the server is left to pick
@@ -213,7 +214,7 @@ function ConnectStorage({ saved, onConnected }: { saved: boolean; onConnected: (
             The bot carries your files in and out of that server. It is part of the Discord application you signed in
             with: open its <b>Bot</b> page, press <b>Reset Token</b>, then <b>Copy</b>.
           </p>
-          <button className={secondary} onClick={() => api.openLink(/^\d{15,22}$/.test(appId) ? `${PORTAL}/${appId}/bot` : PORTAL)}>
+          <button className={secondary} onClick={() => void openBotPage()}>
             Open the Bot page <ExternalLink size={14} aria-hidden />
           </button>
           <form

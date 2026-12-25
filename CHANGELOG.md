@@ -12,6 +12,21 @@ What changed in each SharD release. The full story, with test results, is in
 - **Cancelling a download always counts,** also while your antivirus is checking
   the file or in the instant its warning appears. Before, the cancel could be lost.
 
+### YouTube import on Macs
+- **FFmpeg on a Mac now comes from Jellyfin's builds, made for macOS 12 and
+  later.** The ones SharD used before had moved on to newer versions of macOS
+  than SharD supports (13.3).
+- **SharD starts each helper before installing it** and keeps the copy you had if
+  the new one doesn't start. A copy that doesn't start is shown as such, with a
+  button to get it again, instead of a tick.
+- **"Get what's missing"** fetches yt-dlp, FFmpeg and Deno in one go,
+  and Import says so when Deno is missing: YouTube usually needs it.
+- A video with a long title was downloaded and then dropped without a word. Now
+  it is stored.
+- yt-dlp's messages are in SharD's log, to find out why an import failed.
+- **Open the Bot page** during setup always opens your own application, also
+  when you are quick.
+
 ## 0.14.0 (2026-12-25)
 
 ### A new look and simpler menus
