@@ -43,6 +43,30 @@ function linkPdf() {
   return Buffer.from(pdf, 'latin1')
 }
 
+// YouTube helpers download, verify and start
+const data = `${process.env.LOCALAPPDATA}\\SharD`
+let got = true
+try {
+  execFileSync(exe, ['--get-media-tools'], { stdio: 'ignore' })
+} catch {
+  got = false
+}
+const toolLog = existsSync(`${data}\\logs\\shard.log`) ? readFileSync(`${data}\\logs\\shard.log`, 'utf8') : ''
+// these runners share internet addresses, so GitHub sometimes answers 403 (its hourly limit)
+if (!got && toolLog.includes('GitHub answered 403')) console.log("skip  getting the media tools: GitHub's hourly limit for this runner's address")
+else {
+  check('getting the media tools', got)
+  for (const [tool, arg] of [['yt-dlp', '--version'], ['ffmpeg', '-version'], ['ffprobe', '-version'], ['deno', '--version']]) {
+    let line = ''
+    try {
+      line = execFileSync(`${data}\\tools\\${tool}.exe`, [arg]).toString().split('\n')[0].slice(0, 60)
+    } catch (e) {
+      console.log(String(e.message).slice(0, 200))
+    }
+    check(`${tool} starts: ${line}`, line !== '')
+  }
+}
+
 const fake = spawn(process.execPath, ['installer/try/fake-discord.cjs', '9911'], { stdio: 'inherit' })
 // an administrator's WebView2 (these runners) takes this from the registry, not from the environment
 execFileSync('reg', ['add', 'HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments', '/v', 'SharD.exe', '/d', '--remote-debugging-port=9222', '/f'], { stdio: 'ignore' })
@@ -114,7 +138,8 @@ try {
   await shot('make-a-server')
   await button('I have a server').click()
   await button('Open the Bot page').click()
-  check('the Bot page of the same application opens', (await opened()).url.endsWith('/applications/123456789012345678/bot'))
+  const botPage = (await opened()).url
+  check(`the Bot page of the same application opens (${botPage})`, botPage.endsWith('/applications/123456789012345678/bot'))
   await shot('bot-token')
   await page.getByLabel('Bot token').fill('WRONG.token-xxxxxxxxxxxxxxxx')
   await button('Check').click()
