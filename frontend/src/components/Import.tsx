@@ -195,7 +195,7 @@ export function ImportView({ folders, notify, onStored }: { folders: FolderInfo[
 
   const seg = (on: boolean) => `flex items-center gap-2 rounded-md px-3 py-1.5 text-sm ${on ? 'bg-surface font-medium text-fg shadow-sm' : 'text-fg-2 hover:text-fg'}`
   return (
-    <div className="mx-auto grid max-w-5xl gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+    <div className="mx-auto grid max-w-5xl grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
       <div className="space-y-6">
         <section className="rounded-xl border border-line bg-surface p-5">
           <h2 className="flex items-center gap-2 font-semibold">

@@ -260,6 +260,7 @@ try {
     await button('Import').click()
     await page.getByText('Needs one of your computers to be on').waitFor({ timeout: 60_000 })
     await shot('youtube-import')
+    check('the import page fits the screen', await page.evaluate(() => [...document.querySelectorAll('main, main *')].every((e) => e.getBoundingClientRect().right <= innerWidth + 1)))
     await button('Cancel import').click()
     await page.getByText('Cancelled').waitFor()
     check('a YouTube import asks for a computer, and can be cancelled', true)

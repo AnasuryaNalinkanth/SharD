@@ -195,7 +195,14 @@ final class Main: UIViewController {
         let file = URL(fileURLWithPath: path).resolvingSymlinksInPath()
         let folder = Main.data.appendingPathComponent("open", isDirectory: true).resolvingSymlinksInPath()
         guard file.path.hasPrefix(folder.path + "/"), FileManager.default.fileExists(atPath: file.path) else { return false }
-        let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+        // the copy is called "<8 characters of its id> <name>"; other apps get the plain name
+        let files = FileManager.default
+        let named = files.temporaryDirectory.appendingPathComponent("share", isDirectory: true)
+        try? files.removeItem(at: named)
+        try? files.createDirectory(at: named, withIntermediateDirectories: true)
+        let plain = named.appendingPathComponent(String(file.lastPathComponent.dropFirst(9)))
+        let linked = (try? files.linkItem(at: file, to: plain)) != nil
+        let sheet = UIActivityViewController(activityItems: [linked ? plain : file], applicationActivities: nil)
         if let popover = sheet.popoverPresentationController { // iPad
             popover.sourceView = view
             popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 0, height: 0)

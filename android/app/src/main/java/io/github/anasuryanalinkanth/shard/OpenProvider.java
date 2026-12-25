@@ -70,7 +70,8 @@ public final class OpenProvider extends ContentProvider {
         MatrixCursor rows = new MatrixCursor(new String[] {OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE});
         try {
             File file = file(uri);
-            rows.addRow(new Object[] {file.getName(), file.length()});
+            // the copy is called "<8 characters of its id> <name>"
+            rows.addRow(new Object[] {file.getName().replaceFirst("^[0-9a-f]{8} ", ""), file.length()});
         } catch (FileNotFoundException e) {
             // no such file: no rows
         }
