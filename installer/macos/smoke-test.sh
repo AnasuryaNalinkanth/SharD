@@ -39,16 +39,29 @@ check "both chips" test "$(lipo -archs "$bin" | wc -w | tr -d ' ')" = 2
 
 # YouTube tools: this chip's builds download, verify and start
 "$bin" --get-media-tools; got=$?
+grab() { gh release download -R "$1" -p "$2" -O "$3"; }
+arch=$([ "$(uname -m)" = arm64 ] && echo arm || echo intel)
 for t in "yt-dlp --version" "ffmpeg -version" "ffprobe -version" "deno --version"; do
   # these runners share internet addresses, so GitHub sometimes answers 403 (its hourly limit)
   if [ ! -e "$data/tools/${t%% *}" ] && grep -q "GitHub answered 403" "$data/logs/shard.log"; then
-    echo "skip  $t: GitHub's hourly limit for this runner's address"
-  else
+    echo "skip  SharD's own download of ${t%% *}: GitHub's hourly limit for this runner's address"
+    mkdir -p "$data/tools"
+    # the same files with the workflow's token, so the rest is still tried
+    case ${t%% *} in
+      yt-dlp) grab yt-dlp/yt-dlp yt-dlp_macos "$data/tools/yt-dlp" ;;
+      ffmpeg) grab jellyfin/jellyfin-ffmpeg "*_portable_$([ $arch = arm ] && echo macarm64 || echo mac64)-gpl.tar.xz" "$TMPDIR/ff.tar.xz" && tar -xf "$TMPDIR/ff.tar.xz" -C "$data/tools" ffmpeg ffprobe ;;
+      deno) grab denoland/deno "deno-$([ $arch = arm ] && echo aarch64 || echo x86_64)-apple-darwin.zip" "$TMPDIR/deno.zip" && unzip -oq "$TMPDIR/deno.zip" -d "$data/tools" ;;
+    esac
+    chmod +x "$data/tools/"*
+  fi
+  if [ -e "$data/tools/${t%% *}" ]; then
     check "$t" sh -c '"$1" "$2" > /dev/null' sh "$data/tools/${t%% *}" "${t##* }"
     # GitHub has no Macs as old as SharD supports, so ask the program itself
     oldest=$(vtool -arch "$(uname -m)" -show-build "$data/tools/${t%% *}" | awk '$1 == "minos" || $1 == "version" {print $2; exit}')
     supported=$(plutil -extract LSMinimumSystemVersion raw /Applications/SharD.app/Contents/Info.plist)
     check "${t%% *} is made for macOS $oldest, SharD for $supported" test "$(printf '%s\n' "$oldest" "$supported" | sort -V | tail -1)" = "$supported"
+  else
+    bad "$t is missing"
   fi
 done
 [ $got = 0 ] || grep -q "GitHub answered 403" "$data/logs/shard.log" || bad "getting the media tools"

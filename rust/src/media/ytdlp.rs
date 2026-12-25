@@ -535,6 +535,10 @@ impl Tools {
         let fail = |m: &str| Error::User(format!("{}: {m}", t.label));
         let url = format!("{}/repos/{}/releases/latest", self.api, t.repo);
         let r = self.http.get(&url).header("Accept", "application/vnd.github+json").timeout(Duration::from_secs(30)).send().await.map_err(|_| fail("couldn't reach GitHub"))?;
+        if matches!(r.status().as_u16(), 403 | 429) {
+            // 60 questions an hour for everyone behind one address (a VPN, a shared network)
+            return Err(fail(&format!("too many people on your internet address asked GitHub for downloads (GitHub answered {}). Try again in an hour, or without a VPN", r.status().as_u16())));
+        }
         if r.status().as_u16() != 200 {
             return Err(fail(&format!("GitHub answered {}", r.status().as_u16())));
         }
