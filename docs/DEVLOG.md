@@ -1868,7 +1868,7 @@ idle memory.
 - No antivirus sees inside a .zip with a password.
 - If the antivirus deletes a file by itself, SharD can't overrule it.
 
-## The bot token is protected on disk (2026-12-25)
+## 0.14.1: the bot token is protected on disk (2026-12-25)
 
 - `rust/src/vault.rs`: DPAPI on Windows, the login Keychain on a Mac, plain text
   as before where there is neither. `config.json` holds
