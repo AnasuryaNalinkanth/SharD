@@ -36,12 +36,14 @@ pub struct ToolSpec {
     pub key: &'static str,
     pub label: &'static str,
     pub repo: &'static str,
+    /// the release file's name; one `*` stands for a version number
     pub asset: &'static str,
     pub exe: &'static str,
-    /// files to take out of a .zip asset (path suffixes); empty = the asset is the exe
-    pub from_zip: &'static [&'static str],
-    /// more programs that are their own release assets: (asset, file name)
-    pub also: &'static [(&'static str, &'static str)],
+    /// what makes it print its version and end
+    pub version_arg: &'static str,
+    /// files to take out of a .zip asset (path suffixes), or out of a .tar.xz
+    /// (whole names, macOS only); empty = the asset is the exe
+    pub from_archive: &'static [&'static str],
     pub max_bytes: u64,
 }
 
@@ -49,15 +51,15 @@ pub struct ToolSpec {
 mod specs {
     use super::ToolSpec;
     pub const YTDLP: ToolSpec =
-        ToolSpec { key: "ytdlp", label: "yt-dlp", repo: "yt-dlp/yt-dlp", asset: "yt-dlp.exe", exe: "yt-dlp.exe", from_zip: &[], also: &[], max_bytes: 80 << 20 };
+        ToolSpec { key: "ytdlp", label: "yt-dlp", repo: "yt-dlp/yt-dlp", asset: "yt-dlp.exe", exe: "yt-dlp.exe", version_arg: "--version", from_archive: &[], max_bytes: 80 << 20 };
     pub const FFMPEG: ToolSpec = ToolSpec {
         key: "ffmpeg",
         label: "FFmpeg",
         repo: "yt-dlp/FFmpeg-Builds",
         asset: "ffmpeg-master-latest-win64-gpl.zip",
         exe: "ffmpeg.exe",
-        from_zip: &["/bin/ffmpeg.exe", "/bin/ffprobe.exe"],
-        also: &[],
+        version_arg: "-version",
+        from_archive: &["/bin/ffmpeg.exe", "/bin/ffprobe.exe"],
         max_bytes: 400 << 20,
     };
     pub const DENO: ToolSpec = ToolSpec {
@@ -66,8 +68,8 @@ mod specs {
         repo: "denoland/deno",
         asset: "deno-x86_64-pc-windows-msvc.zip",
         exe: "deno.exe",
-        from_zip: &["deno.exe"],
-        also: &[],
+        version_arg: "--version",
+        from_archive: &["deno.exe"],
         max_bytes: 200 << 20,
     };
     pub const NODE_EXE: &str = "node.exe";
@@ -79,17 +81,18 @@ mod specs {
     use super::ToolSpec;
     const ARM: bool = cfg!(target_arch = "aarch64");
     pub const YTDLP: ToolSpec =
-        ToolSpec { key: "ytdlp", label: "yt-dlp", repo: "yt-dlp/yt-dlp", asset: "yt-dlp_macos", exe: "yt-dlp", from_zip: &[], also: &[], max_bytes: 120 << 20 };
-    /// yt-dlp's own FFmpeg builds have no Mac version; these static builds are
-    /// made in the open by the Shaka project's GitHub workflow
+        ToolSpec { key: "ytdlp", label: "yt-dlp", repo: "yt-dlp/yt-dlp", asset: "yt-dlp_macos", exe: "yt-dlp", version_arg: "--version", from_archive: &[], max_bytes: 120 << 20 };
+    /// yt-dlp's own FFmpeg builds have no Mac version. Jellyfin's are made for
+    /// macOS 12 and later; many others follow GitHub's build machines and stop
+    /// starting on older Macs (installer/macos/smoke-test.sh checks this).
     pub const FFMPEG: ToolSpec = ToolSpec {
         key: "ffmpeg",
         label: "FFmpeg",
-        repo: "shaka-project/static-ffmpeg-binaries",
-        asset: if ARM { "ffmpeg-osx-arm64" } else { "ffmpeg-osx-x64" },
+        repo: "jellyfin/jellyfin-ffmpeg",
+        asset: if ARM { "jellyfin-ffmpeg_*_portable_macarm64-gpl.tar.xz" } else { "jellyfin-ffmpeg_*_portable_mac64-gpl.tar.xz" },
         exe: "ffmpeg",
-        from_zip: &[],
-        also: if ARM { &[("ffprobe-osx-arm64", "ffprobe")] } else { &[("ffprobe-osx-x64", "ffprobe")] },
+        version_arg: "-version",
+        from_archive: &["ffmpeg", "ffprobe"],
         max_bytes: 200 << 20,
     };
     pub const DENO: ToolSpec = ToolSpec {
@@ -98,8 +101,8 @@ mod specs {
         repo: "denoland/deno",
         asset: if ARM { "deno-aarch64-apple-darwin.zip" } else { "deno-x86_64-apple-darwin.zip" },
         exe: "deno",
-        from_zip: &["deno"],
-        also: &[],
+        version_arg: "--version",
+        from_archive: &["deno"],
         max_bytes: 200 << 20,
     };
     pub const NODE_EXE: &str = "node";
@@ -109,6 +112,13 @@ pub const TOOLS: [&ToolSpec; 3] = [&YTDLP, &FFMPEG, &DENO];
 
 pub fn spec(key: &str) -> Option<&'static ToolSpec> {
     TOOLS.into_iter().find(|t| t.key == key)
+}
+
+fn asset_matches(pattern: &str, name: &str) -> bool {
+    match pattern.split_once('*') {
+        Some((a, b)) => name.len() > a.len() + b.len() && name.starts_with(a) && name.ends_with(b),
+        None => name == pattern,
+    }
 }
 
 fn is_video_id(s: &str) -> bool {
@@ -299,7 +309,8 @@ pub struct Tools {
     /// tests point SharD at a stand-in yt-dlp
     pub ytdlp_override: Mutex<Option<PathBuf>>,
     pub search_path: bool,
-    versions: Mutex<HashMap<PathBuf, (i128, String)>>,
+    /// did it start: by path and change time, its version or what went wrong
+    checks: Mutex<HashMap<PathBuf, (i128, std::result::Result<String, String>)>>,
 }
 
 /// PATH for yt-dlp without folders that are links (junctions, symlinks) or
@@ -356,23 +367,33 @@ impl Tools {
             fetching: Mutex::new(None),
             ytdlp_override: Mutex::new(None),
             search_path: true,
-            versions: Mutex::new(HashMap::new()),
+            checks: Mutex::new(HashMap::new()),
         }
     }
 
     /// SharD's own copy first, then one the person installed (PATH).
-    pub fn find(&self, t: &ToolSpec) -> Option<PathBuf> {
+    fn candidates(&self, t: &ToolSpec) -> Vec<PathBuf> {
         if t.key == "ytdlp" {
             if let Some(p) = self.ytdlp_override.lock().unwrap().clone() {
-                return p.is_file().then_some(p);
+                return if p.is_file() { vec![p] } else { Vec::new() };
             }
         }
-        let own = self.dir.join(t.exe);
-        if own.is_file() {
-            return Some(own);
-        }
-        if self.search_path {
-            return on_path(t.exe);
+        let own = Some(self.dir.join(t.exe)).filter(|p| p.is_file());
+        own.into_iter().chain(if self.search_path { on_path(t.exe) } else { None }).collect()
+    }
+
+    /// The copy SharD would use, whether or not it starts.
+    pub fn find(&self, t: &ToolSpec) -> Option<PathBuf> {
+        self.candidates(t).into_iter().next()
+    }
+
+    /// The first copy that starts on this computer, with its version. A copy
+    /// can be there and not start, such as one built for a newer macOS.
+    pub async fn usable(&self, t: &ToolSpec) -> Option<(PathBuf, String)> {
+        for p in self.candidates(t) {
+            if let Ok(v) = self.check(t, &p).await {
+                return Some((p, v));
+            }
         }
         None
     }
@@ -382,8 +403,8 @@ impl Tools {
     }
 
     /// The `--js-runtimes` value for yt-dlp: Deno, else Node.js on PATH.
-    pub fn js_runtime(&self) -> Option<String> {
-        if let Some(d) = self.find(&DENO) {
+    pub async fn js_runtime(&self) -> Option<String> {
+        if let Some((d, _)) = self.usable(&DENO).await {
             return Some(format!("deno:{}", d.to_string_lossy()));
         }
         if self.search_path {
@@ -394,37 +415,50 @@ impl Tools {
         None
     }
 
-    pub async fn version(&self, exe: &Path) -> Option<String> {
+    /// Start a tool to see that it runs here: the first line it prints about
+    /// its version, or why it didn't start. Remembered until the file changes.
+    async fn check(&self, t: &ToolSpec, exe: &Path) -> std::result::Result<String, String> {
         let stamp = std::fs::metadata(exe).ok().map(|m| util::mtime_ns(&m)).unwrap_or(0);
-        if let Some((s, v)) = self.versions.lock().unwrap().get(exe) {
+        if let Some((s, r)) = self.checks.lock().unwrap().get(exe) {
             if *s == stamp {
-                return Some(v.clone());
+                return r.clone();
             }
         }
         let mut cmd = tokio::process::Command::new(exe);
-        cmd.arg("--version").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).kill_on_drop(true);
+        cmd.arg(t.version_arg).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).kill_on_drop(true);
         no_window(&mut cmd);
-        let out = tokio::time::timeout(Duration::from_secs(60), cmd.output()).await.ok()?.ok()?;
-        let v: String = String::from_utf8_lossy(&out.stdout).lines().next().unwrap_or("").trim().chars().take(40).collect();
-        if v.is_empty() {
-            return None;
+        let first = |b: &[u8]| -> String { String::from_utf8_lossy(b).lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").chars().take(200).collect() };
+        let r = match tokio::time::timeout(Duration::from_secs(90), cmd.output()).await {
+            // a busy computer, or a virus scan of a new file: ask again next time
+            Err(_) => return Err("it took too long to start".into()),
+            Ok(Err(e)) => Err(e.to_string()),
+            Ok(Ok(o)) if o.status.success() && !first(&o.stdout).is_empty() => Ok(first(&o.stdout).chars().take(40).collect()),
+            Ok(Ok(o)) => Err(Some(first(&o.stderr)).filter(|e| !e.is_empty()).unwrap_or_else(|| o.status.to_string())),
+        };
+        if let Err(e) = &r {
+            crate::log_warn!("{} at {} doesn't start: {e}", t.label, exe.display());
         }
-        self.versions.lock().unwrap().insert(exe.to_path_buf(), (stamp, v.clone()));
-        Some(v)
+        self.checks.lock().unwrap().insert(exe.to_path_buf(), (stamp, r.clone()));
+        r
+    }
+
+    /// What the Import page shows about a tool; `broken` when no copy starts.
+    async fn describe(&self, t: &ToolSpec) -> Value {
+        let own = |p: &Path| p.starts_with(&self.dir);
+        if let Some((p, v)) = self.usable(t).await {
+            let version = (t.key == "ytdlp").then_some(v);
+            return json!({"path": p.to_string_lossy(), "version": version, "own": own(&p), "broken": false});
+        }
+        self.find(t).map_or(Value::Null, |p| json!({"path": p.to_string_lossy(), "version": null, "own": own(&p), "broken": true}))
     }
 
     pub async fn status(&self) -> Value {
-        let y = self.find(&YTDLP);
-        let version = match &y {
-            Some(p) => self.version(p).await,
-            None => None,
-        };
-        let own = |t: &ToolSpec| self.find(t).is_some_and(|p| p.starts_with(&self.dir));
+        let (ytdlp, ffmpeg, deno, js) = tokio::join!(self.describe(&YTDLP), self.describe(&FFMPEG), self.describe(&DENO), self.js_runtime());
         json!({
-            "ytdlp": y.as_ref().map(|p| json!({"path": p.to_string_lossy(), "version": version, "own": own(&YTDLP)})),
-            "ffmpeg": self.find(&FFMPEG).map(|p| json!({"path": p.to_string_lossy(), "own": own(&FFMPEG)})),
-            "deno": self.find(&DENO).map(|p| json!({"path": p.to_string_lossy(), "own": own(&DENO)})),
-            "node": self.find(&DENO).is_none() && self.js_runtime().is_some(),
+            "ytdlp": ytdlp,
+            "ffmpeg": ffmpeg,
+            "deno": deno,
+            "node": js.is_some_and(|j| j.starts_with("node:")),
             "fetching": self.fetching.lock().unwrap().clone(),
             "dir": self.dir.to_string_lossy(),
         })
@@ -434,33 +468,46 @@ impl Tools {
         reqwest::Url::parse(url).is_ok_and(|u| (u.scheme() == "https" || !self.require_https) && u.host_str().is_some_and(|h| self.download_hosts.iter().any(|x| x == h)))
     }
 
-    /// Start fetching `t` in the background (one fetch at a time).
-    pub fn start_fetch(self: &Arc<Self>, t: &'static ToolSpec) -> Result<()> {
+    /// Start fetching these in the background, one after another. The first
+    /// that fails stops the rest and is shown.
+    pub fn start_fetch(self: &Arc<Self>, tools: Vec<&'static ToolSpec>) -> Result<()> {
+        let Some(first) = tools.first() else { return Ok(()) };
         {
             let mut f = self.fetching.lock().unwrap();
             if f.as_ref().is_some_and(|x| x.error.is_none()) {
                 return Err(Error::User("Another download is already running".into()));
             }
-            *f = Some(Fetching { tool: t.key.into(), ..Default::default() });
+            *f = Some(Fetching { tool: first.key.into(), ..Default::default() });
         }
         let me = self.clone();
         tokio::spawn(async move {
-            let r = me.fetch(t).await;
-            let mut f = me.fetching.lock().unwrap();
-            match r {
-                Ok(()) => {
-                    crate::log_info!("Fetched {} into {}", t.label, me.dir.display());
-                    *f = None;
-                }
-                Err(e) => {
-                    crate::log_warn!("Fetching {} failed: {e}", t.label);
-                    if let Some(x) = f.as_mut() {
-                        x.error = Some(e.to_string());
+            for t in tools {
+                *me.fetching.lock().unwrap() = Some(Fetching { tool: t.key.into(), ..Default::default() });
+                match me.fetch(t).await {
+                    Ok(()) => crate::log_info!("Fetched {} into {}", t.label, me.dir.display()),
+                    Err(e) => {
+                        crate::log_warn!("Fetching {} failed: {e}", t.label);
+                        if let Some(x) = me.fetching.lock().unwrap().as_mut() {
+                            x.error = Some(e.to_string());
+                        }
+                        return;
                     }
                 }
             }
+            *me.fetching.lock().unwrap() = None;
         });
         Ok(())
+    }
+
+    /// The tools with no copy that starts here.
+    pub async fn missing(&self) -> Vec<&'static ToolSpec> {
+        let mut out = Vec::new();
+        for t in TOOLS {
+            if self.usable(t).await.is_none() {
+                out.push(t);
+            }
+        }
+        out
     }
 
     /// Fetch every tool not already on this PC, one after another (the setup
@@ -470,8 +517,8 @@ impl Tools {
     /// `only` limits it to these tool keys (ytdlp, ffmpeg, deno); None = all.
     pub async fn fetch_missing(&self, only: Option<&[&str]>) -> Result<()> {
         let mut first = None;
-        for t in TOOLS {
-            if only.is_none_or(|k| k.contains(&t.key)) && self.find(t).is_none() {
+        for t in self.missing().await {
+            if only.is_none_or(|k| k.contains(&t.key)) {
                 match self.fetch(t).await {
                     Ok(()) => crate::log_info!("Fetched {} into {}", t.label, self.dir.display()),
                     Err(e) => {
@@ -493,33 +540,51 @@ impl Tools {
         }
         let rel: Value = r.json().await.map_err(|_| fail("GitHub's answer was unreadable"))?;
         std::fs::create_dir_all(&self.dir)?;
-        let part = self.dir.join(format!(".{}.part", t.asset));
-        let res = async {
-            // helpers first: the tool counts as found once its main program is there
-            for (asset, exe) in t.also {
-                self.fetch_asset(t, &rel, asset, &part).await?;
-                make_executable(&part)?;
-                util::replace(&part, &self.dir.join(exe))?;
-            }
-            self.fetch_asset(t, &rel, t.asset, &part).await?;
-            if t.from_zip.is_empty() {
-                make_executable(&part)?;
-                util::replace(&part, &self.dir.join(t.exe))?;
-                Ok(())
-            } else {
-                let (dir, part2, wanted) = (self.dir.clone(), part.clone(), t.from_zip);
-                crate::engine::cpu(move || unzip(&part2, &dir, wanted)).await
-            }
-        }
-        .await;
-        let _ = std::fs::remove_file(&part);
+        // unpacked and started beside the current copy, which stays if this fails
+        let new = self.dir.join(format!(".new-{}", t.key));
+        let _ = std::fs::remove_dir_all(&new);
+        std::fs::create_dir_all(&new)?;
+        let res = self.fetch_into(t, &rel, &new).await;
+        let _ = std::fs::remove_dir_all(&new);
         res
     }
 
-    /// Download one file of a release to `part`, checked against GitHub's SHA-256.
-    async fn fetch_asset(&self, t: &ToolSpec, rel: &Value, name: &str, part: &Path) -> Result<()> {
+    async fn fetch_into(&self, t: &ToolSpec, rel: &Value, new: &Path) -> Result<()> {
+        let part = new.join("download.part");
+        self.fetch_asset(t, rel, &part).await?;
+        let mut names = vec![t.exe];
+        if t.from_archive.is_empty() {
+            util::replace(&part, &new.join(t.exe))?;
+        } else {
+            names = t.from_archive.iter().filter_map(|z| z.rsplit('/').next()).collect();
+            if t.asset.ends_with(".tar.xz") {
+                untar(&part, new, t.from_archive).await?;
+            } else {
+                let (dir, wanted) = (new.to_path_buf(), t.from_archive);
+                crate::engine::cpu(move || unzip(&part, &dir, wanted)).await?;
+            }
+        }
+        for n in &names {
+            make_executable(&new.join(n))?;
+        }
+        let exe = new.join(t.exe);
+        let started = self.check(t, &exe).await;
+        self.checks.lock().unwrap().remove(&exe);
+        if let Err(why) = started {
+            return Err(Error::User(format!("{}: the download doesn't start on this {}, so it wasn't installed ({why})", t.label, util::PC)));
+        }
+        // helpers first: the tool counts as found once its main program is there
+        names.sort_by_key(|n| *n == t.exe);
+        for n in names {
+            util::replace(&new.join(n), &self.dir.join(n))?;
+        }
+        Ok(())
+    }
+
+    /// Download the tool's file of a release to `part`, checked against GitHub's SHA-256.
+    async fn fetch_asset(&self, t: &ToolSpec, rel: &Value, part: &Path) -> Result<()> {
         let fail = |m: &str| Error::User(format!("{}: {m}", t.label));
-        let asset = rel["assets"].as_array().and_then(|a| a.iter().find(|x| x["name"].as_str() == Some(name))).cloned().ok_or_else(|| {
+        let asset = rel["assets"].as_array().and_then(|a| a.iter().find(|x| x["name"].as_str().is_some_and(|n| asset_matches(t.asset, n)))).cloned().ok_or_else(|| {
             fail(if cfg!(target_os = "macos") { "the release has no Mac download" } else { "the release has no Windows download" })
         })?;
         let sha = asset["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).filter(|h| util::is_hex(h, 64)).ok_or_else(|| fail("GitHub published no checksum, so it wasn't installed"))?.to_string();
@@ -567,8 +632,7 @@ impl Tools {
     /// Remove SharD's own copy (one on PATH stays).
     pub fn remove(&self, t: &ToolSpec) -> Result<()> {
         let mut names = vec![t.exe.to_string()];
-        names.extend(t.also.iter().map(|(_, exe)| exe.to_string()));
-        names.extend(t.from_zip.iter().filter_map(|z| z.rsplit('/').next()).map(|s| s.to_string()));
+        names.extend(t.from_archive.iter().filter_map(|z| z.rsplit('/').next()).map(|s| s.to_string()));
         for n in names {
             let p = self.dir.join(n);
             if p.is_file() {
@@ -598,11 +662,21 @@ fn unzip(zip: &Path, dir: &Path, wanted: &[&str]) -> Result<()> {
             std::io::copy(&mut (&mut e).take(500 << 20), &mut out)?;
             out.sync_all()?;
         }
-        make_executable(&tmp)?;
         util::replace(&tmp, &dir.join(base))?;
         found += 1;
     }
     if found < wanted.len() {
+        return Err(Error::User("The download didn't contain the expected program".into()));
+    }
+    Ok(())
+}
+
+/// Take exactly the named files out of a .tar.xz with macOS's own tar, which
+/// reads xz (SharD has no xz reader; only the Mac's FFmpeg needs one).
+async fn untar(archive: &Path, dir: &Path, wanted: &[&str]) -> Result<()> {
+    let out = tokio::process::Command::new("/usr/bin/tar").arg("-xf").arg(archive).arg("-C").arg(dir).arg("--").args(wanted).stdin(std::process::Stdio::null()).kill_on_drop(true).output().await?;
+    let there = |n: &&str| std::fs::symlink_metadata(dir.join(n)).is_ok_and(|m| m.is_file());
+    if !out.status.success() || !wanted.iter().all(there) {
         return Err(Error::User("The download didn't contain the expected program".into()));
     }
     Ok(())
@@ -884,12 +958,16 @@ impl Importer {
     }
 
     async fn run(&self, lib: &Arc<Library>, job: &Import) -> Result<()> {
-        let exe = self.tools.find(&YTDLP).ok_or_else(|| Error::User(format!("yt-dlp is no longer on this {}", util::PC)))?;
-        let ffmpeg = self.tools.ffmpeg_dir();
+        let Some((exe, version)) = self.tools.usable(&YTDLP).await else {
+            return Err(Error::User(match self.tools.find(&YTDLP) {
+                Some(_) => format!("yt-dlp doesn't start on this {}. Choose Get yt-dlp again on the right.", util::PC),
+                None => format!("yt-dlp is no longer on this {}", util::PC),
+            }));
+        };
+        let ffmpeg = self.tools.usable(&FFMPEG).await.and_then(|(p, _)| p.parent().map(Path::to_path_buf));
         let want = Want { mode: job.mode.clone(), quality: job.quality.clone() };
         want.check(ffmpeg.is_some())?;
-        let version = self.tools.version(&exe).await.unwrap_or_default();
-        let js = if knows_js_runtimes(&version) { self.tools.js_runtime() } else { None };
+        let js = if knows_js_runtimes(&version) { self.tools.js_runtime().await } else { None };
         let work = lib.engine.staging_root.join(format!(".yt-{}", &job.id[..12]));
         let _ = std::fs::remove_dir_all(&work);
         std::fs::create_dir_all(&work)?;
@@ -986,7 +1064,7 @@ impl Importer {
         if files.is_empty() {
             if !status.success() {
                 let msg = seen.errors.last().cloned().unwrap_or_else(|| format!("yt-dlp stopped ({status})"));
-                return Err(Error::User(friendly(&msg)));
+                return Err(Error::User(friendly(&msg, js.is_some())));
             }
             if list.is_some() {
                 return Err(Error::User("Nothing in that list could be downloaded".into()));
@@ -994,6 +1072,9 @@ impl Importer {
             // an older yt-dlp that printed no file: take what it left
             let (media, _) = pick_outputs(&work).ok_or_else(|| Error::User("yt-dlp finished but left no file (it may be over the size limit)".into()))?;
             self.store_item(lib, job, &json!({"filepath": media.to_string_lossy()}), &work, &mut place, &mut files).await?;
+            if files.is_empty() {
+                return Err(Error::User("yt-dlp finished, but SharD couldn't take over the file".into()));
+            }
         }
         let mut playlist_note = String::new();
         if job.kind == "playlist" && job.mode == "audio" && !files.is_empty() {
@@ -1061,7 +1142,8 @@ impl Importer {
 
     /// Hand one finished file to Transfers, with its cover and tags.
     async fn store_item(&self, lib: &Arc<Library>, job: &Import, info: &Value, work: &Path, place: &mut Option<Place>, files: &mut Vec<String>) -> Result<()> {
-        let path = PathBuf::from(text(info, "filepath"));
+        // whole, however long: `text` shortens what it returns
+        let path = PathBuf::from(util::as_str(info.get("filepath")));
         let inside = match (std::fs::canonicalize(&path), std::fs::canonicalize(work)) {
             (Ok(p), Ok(w)) => p.starts_with(&w) && p.is_file(),
             _ => false,
@@ -1132,6 +1214,9 @@ impl Importer {
         let list = job.kind != "video";
         let l = l.trim();
         if is_err {
+            if !l.is_empty() {
+                crate::log_info!("yt-dlp: {}", l.chars().take(400).collect::<String>());
+            }
             if l.starts_with("ERROR:") {
                 s.errors.push(l.trim_start_matches("ERROR:").trim().chars().take(400).collect());
             }
@@ -1203,12 +1288,15 @@ fn plural(n: usize, what: &str) -> String {
 }
 
 /// yt-dlp's errors, shorter.
-fn friendly(msg: &str) -> String {
+fn friendly(msg: &str, has_js: bool) -> String {
     let m = msg.to_lowercase();
     if m.contains("sign in to confirm") {
         "YouTube asked to confirm you're not a bot. Try again later, or update yt-dlp.".into()
     } else if m.contains("private video") || m.contains("video unavailable") {
         "That video is private or unavailable".into()
+    } else if !has_js && (m.contains("requested format is not available") || m.contains("403") || m.contains("only images are available")) {
+        // without one yt-dlp can't work out most of YouTube's addresses
+        "yt-dlp needs Deno to read YouTube. Choose Get Deno, then try again.".into()
     } else if m.contains("requested format is not available") {
         "That quality isn't available for this video. Try a lower one.".into()
     } else if m.contains("larger than max-filesize") || m.contains("file is larger than") {
@@ -1301,6 +1389,37 @@ mod tests {
         assert!(Want { mode: "audio".into(), quality: "mp3".into() }.check(true).is_ok());
         assert!(v("999").check(true).is_err());
         assert!(knows_js_runtimes("2025.11.12") && knows_js_runtimes("2026.01.02") && !knows_js_runtimes("2024.12.23") && !knows_js_runtimes("x"));
+    }
+
+    #[test]
+    fn release_files() {
+        let p = "jellyfin-ffmpeg_*_portable_macarm64-gpl.tar.xz";
+        assert!(asset_matches(p, "jellyfin-ffmpeg_8.1.3-2_portable_macarm64-gpl.tar.xz"));
+        assert!(!asset_matches(p, "jellyfin-ffmpeg_8.1.3-2_portable_mac64-gpl.tar.xz"));
+        assert!(!asset_matches(p, "jellyfin-ffmpeg_8.1.3-2_portable_macarm64-gpl.tar.xz.sha256sum"));
+        assert!(asset_matches("yt-dlp.exe", "yt-dlp.exe") && !asset_matches("yt-dlp.exe", "yt-dlp.exe.sig"));
+        assert!(friendly("Requested format is not available", false).contains("Deno"));
+        assert!(!friendly("Requested format is not available", true).contains("Deno"));
+    }
+
+    /// A copy that is there but doesn't start isn't used.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_copy_that_does_not_start() {
+        let d = tempfile::tempdir().unwrap();
+        let mut tools = Tools::new(d.path());
+        tools.search_path = false;
+        let exe = d.path().join(FFMPEG.exe);
+        std::fs::write(&exe, "#!/bin/sh\necho 'dyld: Symbol not found' >&2\nexit 134\n").unwrap();
+        make_executable(&exe).unwrap();
+        assert!(tools.find(&FFMPEG).is_some() && tools.usable(&FFMPEG).await.is_none());
+        assert_eq!(tools.describe(&FFMPEG).await["broken"], true);
+        assert!(tools.missing().await.iter().any(|t| t.key == "ffmpeg"));
+        std::fs::remove_file(&exe).unwrap();
+        std::fs::write(&exe, "#!/bin/sh\n[ \"$1\" = -version ] && echo ffmpeg version 8\n").unwrap();
+        make_executable(&exe).unwrap();
+        assert_eq!(tools.usable(&FFMPEG).await.unwrap().1, "ffmpeg version 8");
+        assert_eq!(tools.describe(&FFMPEG).await["broken"], false);
     }
 
     #[test]

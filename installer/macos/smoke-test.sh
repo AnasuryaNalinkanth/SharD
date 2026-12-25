@@ -45,6 +45,10 @@ for t in "yt-dlp --version" "ffmpeg -version" "ffprobe -version" "deno --version
     echo "skip  $t: GitHub's hourly limit for this runner's address"
   else
     check "$t" sh -c '"$1" "$2" > /dev/null' sh "$data/tools/${t%% *}" "${t##* }"
+    # GitHub has no Macs as old as SharD supports, so ask the program itself
+    oldest=$(vtool -arch "$(uname -m)" -show-build "$data/tools/${t%% *}" | awk '$1 == "minos" || $1 == "version" {print $2; exit}')
+    supported=$(plutil -extract LSMinimumSystemVersion raw /Applications/SharD.app/Contents/Info.plist)
+    check "${t%% *} is made for macOS $oldest, SharD for $supported" test "$(printf '%s\n' "$oldest" "$supported" | sort -V | tail -1)" = "$supported"
   fi
 done
 [ $got = 0 ] || grep -q "GitHub answered 403" "$data/logs/shard.log" || bad "getting the media tools"
@@ -138,8 +142,8 @@ media=$(mktemp -d)
 ffmpeg="$data/tools/ffmpeg"
 if [ ! -x "$ffmpeg" ]; then # only for the test files: the workflow's token has a limit of its own
   ffmpeg="$media/ffmpeg"
-  gh release download -R shaka-project/static-ffmpeg-binaries -p "ffmpeg-osx-$([ "$(uname -m)" = arm64 ] && echo arm64 || echo x64)" -O "$ffmpeg"
-  chmod +x "$ffmpeg" || exit 1
+  gh release download -R jellyfin/jellyfin-ffmpeg -p "*_portable_$([ "$(uname -m)" = arm64 ] && echo macarm64 || echo mac64)-gpl.tar.xz" -O "$media/ffmpeg.tar.xz"
+  tar -xf "$media/ffmpeg.tar.xz" -C "$media" ffmpeg || exit 1
 fi
 "$ffmpeg" -v error -f lavfi -i testsrc=size=1280x720:rate=30 -f lavfi -i sine=440 -t 8 -c:v libx264 -pix_fmt yuv420p -c:a aac -metadata title=SECRETtitle -metadata creation_time=2023-05-06T07:08:09Z "$media/Clip.mp4"
 "$ffmpeg" -v error -f lavfi -i sine=330 -t 20 -c:a libmp3lame -metadata title=Tone -metadata artist=Band -metadata album=Record "$media/Tone.mp3"
@@ -159,6 +163,35 @@ curl -fsS -H "X-SharD-Token: $token" -o "$media/stored.mp4" "$base/api/files/$cl
 check "the video had metadata" grep -q SECRETtitle "$media/Clip.mp4"
 check "the stored video has none" sh -c '! grep -q SECRETtitle "$1"' sh "$media/stored.mp4"
 "$ffmpeg" -v error -i "$media/stored.mp4" -f null -; check "and still plays" test $? = 0
+# Imports, with the real yt-dlp, FFmpeg and Deno. YouTube turns GitHub's
+# computers away, so a wrapper swaps the YouTube link for a page served here.
+if [ -x "$data/tools/yt-dlp" ] && [ -x "$data/tools/ffmpeg" ]; then
+  title="A long title $(printf 'word %.0s' $(seq 25))end"
+  mkdir "$media/site"
+  cp "$media/Clip.mp4" "$media/Picture.png" "$media/site"
+  echo "<html><head><title>$title</title><meta property=\"og:title\" content=\"$title\"><meta property=\"og:video\" content=\"http://127.0.0.1:9922/Clip.mp4\"><meta property=\"og:image\" content=\"http://127.0.0.1:9922/Picture.png\"></head></html>" > "$media/site/watch.html"
+  python3 -m http.server 9922 --bind 127.0.0.1 --directory "$media/site" 2> /dev/null &
+  site=$!
+  mv "$data/tools/yt-dlp" "$data/tools/yt-dlp-real"
+  cat > "$data/tools/yt-dlp" << 'WRAPPER'
+#!/bin/bash
+real="$(dirname "$0")/yt-dlp-real"
+[ "$1" = --version ] && exec "$real" --version
+exec "$real" "${@:1:$#-1}" http://127.0.0.1:9922/watch.html
+WRAPPER
+  chmod +x "$data/tools/yt-dlp"
+  api() { curl -s -H "X-SharD-Token: $token" -H "Content-Type: application/json" "$@"; }
+  for want in video:720:mp4 audio:mp3:mp3 audio:opus:opus audio:m4a:m4a; do
+    IFS=: read -r mode quality ext <<< "$want"
+    api -d "{\"url\": \"https://youtu.be/dQw4w9WgXcQ\", \"mode\": \"$mode\", \"quality\": \"$quality\"}" "$base/api/import"; echo
+    until_ok 60 sh -c "curl -s -H 'X-SharD-Token: $token' '$base/api/import' | python3 -c 'import json, sys; sys.exit(json.load(sys.stdin)[\"jobs\"][0][\"state\"] not in (\"done\", \"failed\"))'"
+    until_ok 20 sh -c "curl -s -H 'X-SharD-Token: $token' '$base/api/files' | grep -q 'word end.$ext'"
+    check "import $mode $quality" test $? = 0
+  done
+  api "$base/api/import"; echo
+  kill $site
+  mv "$data/tools/yt-dlp-real" "$data/tools/yt-dlp"
+fi
 curl -fsS -X PUT -H "X-SharD-Token: $token" -H "Content-Type: application/json" -d '{"setup": "local"}' "$base/api/settings/setup" || bad "keep files on this Mac"
 curl -s -H "X-SharD-Token: $token" "$base/api/storage/usage" | head -c 600; echo
 kill %1; wait 2> /dev/null

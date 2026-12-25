@@ -20,6 +20,19 @@ What changed in each SharD release. The full story, with test results, is in
 - Right-click menus are split into parts, and the menu bar in Classic, Luna and
   Aero has a Go menu for the pages.
 
+### YouTube import on Macs
+- **FFmpeg on a Mac now comes from Jellyfin's builds, made for macOS 12 and
+  later.** The ones SharD used before had moved on to newer versions of macOS
+  than SharD supports (13.3).
+- **SharD starts each helper before installing it** and keeps the copy you had if
+  the new one doesn't start. A copy that doesn't start is shown as such, with a
+  button to get it again, instead of a tick.
+- **"Get everything that's missing"** fetches yt-dlp, FFmpeg and Deno in one go,
+  and Import says so when Deno is missing: YouTube usually needs it.
+- A video with a long title was downloaded and then dropped without a word. Now
+  it is stored.
+- yt-dlp's messages are in SharD's log, to find out why an import failed.
+
 ### Security
 - **A share link can't be changed by the people who have it.** Anyone holding a
   link could replace its file list for everybody else. The link's key now
