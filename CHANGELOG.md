@@ -11,6 +11,8 @@ What changed in each SharD release. The full story, with test results, is in
   asks for it again.
 - **Cancelling a download always counts,** also while your antivirus is checking
   the file or in the instant its warning appears. Before, the cancel could be lost.
+- **An upload started right after SharD opens stays in Transfers.** It could
+  disappear from the list, though the file was stored.
 
 ### YouTube import on Macs
 - **FFmpeg on a Mac now comes from Jellyfin's builds, made for macOS 12 and

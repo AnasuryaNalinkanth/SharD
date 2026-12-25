@@ -268,10 +268,15 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
 
   // Uploads and saves run as backend jobs that survive a restart; poll them
   // while any is active, and react when one finishes.
+  const tracked = useRef(0)
   const loadJobs = useCallback(async () => {
     let list: Job[]
     try {
-      list = await api.transfers()
+      let seen: number
+      do {
+        seen = tracked.current
+        list = await api.transfers()
+      } while (seen !== tracked.current) // a job began meanwhile: this list may lack it
     } catch {
       return
     }
@@ -301,6 +306,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
   }, [refresh, notify])
 
   const trackJob = useCallback((job: Job) => {
+    tracked.current++
     jobStates.current.set(job.id, job.state)
     setJobs((js) => [job, ...js.filter((j) => j.id !== job.id)])
   }, [])

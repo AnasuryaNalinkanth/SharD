@@ -332,6 +332,7 @@ try {
   check('no browser right-click menu', menu === false)
 } catch (e) {
   check(e.message, false)
+  console.log(await page?.locator('body').innerText().catch(() => ''))
   await page?.screenshot({ path: `${shots}/failed.jpg`, type: 'jpeg', quality: 80 }).catch(() => {})
 }
 const powershell = (command) => {
