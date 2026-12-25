@@ -114,7 +114,8 @@ try {
   await shot('make-a-server')
   await button('I have a server').click()
   await button('Open the Bot page').click()
-  check('the Bot page of the same application opens', (await opened()).url.endsWith('/applications/123456789012345678/bot'))
+  const botPage = (await opened()).url
+  check(`the Bot page of the same application opens (${botPage})`, botPage.endsWith('/applications/123456789012345678/bot'))
   await shot('bot-token')
   await page.getByLabel('Bot token').fill('WRONG.token-xxxxxxxxxxxxxxxx')
   await button('Check').click()
