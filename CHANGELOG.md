@@ -35,8 +35,9 @@ What changed in each SharD release. The full story, with test results, is in
 - An app file (.apk, .ipa) from someone else gets a stronger warning before you
   download it, and SharD never opens or installs one itself.
 
-### Looks and menus
+## 0.14.0 (2026-12-25)
 
+### A new look and simpler menus
 - **Monochrome is the look SharD starts with,** and **Whitespace** is its new
   light edition: the same window in white, black and greys.
 - **Default light, Default dark and System default are gone.** If you used

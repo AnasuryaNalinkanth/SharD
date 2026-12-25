@@ -1781,7 +1781,7 @@ libraries, only the platform's own classes.
 - `installer/try/ios.mjs` drives the app in the simulator through a hook that is
   only compiled into the simulator build (`-D TRY`).
 
-## Monochrome by default, and Whitespace (2026-12-25, not released)
+## 0.14.0: Monochrome by default, and Whitespace (2026-12-25)
 
 ### Built
 - Monochrome is the starting look. Whitespace is its light edition: the same
@@ -1804,7 +1804,7 @@ libraries, only the platform's own classes.
   window. The Mac smoke test goes through the app by button name and switches
   to Whitespace and Classic.
 
-## Unreleased: metadata removal (2026-12-25)
+## 0.14.0: metadata removal (2026-12-25)
 
 Request: remove metadata from photos and videos before encrypting them.
 
@@ -1881,7 +1881,7 @@ read). Without that, senders would have needed SharD.
   link through the API, to have files from someone else for the warnings.
 - Not tested: real Discord.
 
-## Files from other people (2026-12-25)
+## 0.14.0: files from other people (2026-12-25)
 
 ### Decisions (surya)
 SharD warns, the person decides: nothing is blocked. It must not cost speed or
