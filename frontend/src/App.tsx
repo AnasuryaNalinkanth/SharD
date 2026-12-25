@@ -250,7 +250,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
       (s) => {
         setStorage(s)
         // signed in, but nobody chose where files go: finish setting up first
-        if (s.provider === 'local' && !s.has_token && s.setup === '') setSetup({ start: 'storage', first: true })
+        if (s.provider === 'local' && !s.has_token && !s.token_lost && s.setup === '') setSetup({ start: 'storage', first: true })
       },
       () => undefined,
     )
@@ -261,17 +261,22 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     setStorage((s) => s && { ...s, setup: value })
     void api.setSetup(value).catch(() => undefined)
   }
-  const reminder = storage?.setup === 'key' ? 'key' : storage?.setup === 'later' && storage.provider === 'local' ? 'later' : null
+  const reminder = storage?.token_lost && storage.provider === 'discord' ? 'token' : storage?.setup === 'key' ? 'key' : storage?.setup === 'later' && storage.provider === 'local' ? 'later' : null
 
   const patch = (key: string, p: Partial<LocalUpload>) =>
     setTransfers((ts) => ts.map((t) => (t.key === key ? { ...t, ...p } : t)))
 
   // Uploads and saves run as backend jobs that survive a restart; poll them
   // while any is active, and react when one finishes.
+  const tracked = useRef(0)
   const loadJobs = useCallback(async () => {
     let list: Job[]
     try {
-      list = await api.transfers()
+      let seen: number
+      do {
+        seen = tracked.current
+        list = await api.transfers()
+      } while (seen !== tracked.current) // a job began meanwhile: this list may lack it
     } catch {
       return
     }
@@ -301,6 +306,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
   }, [refresh, notify])
 
   const trackJob = useCallback((job: Job) => {
+    tracked.current++
     jobStates.current.set(job.id, job.state)
     setJobs((js) => [job, ...js.filter((j) => j.id !== job.id)])
   }, [])
@@ -1004,7 +1010,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
           <div className="space-y-1 text-xs text-fg-2 max-md:hidden">
             <UsageMeter usage={usage} provider={storage?.provider} onOpen={() => setView('settings')} />
             <div>
-              {storage?.provider === 'discord'
+              {storage?.provider === 'discord' && !storage.token_lost
                 ? `New uploads go to Discord (${storage.server_name || 'your server'})`
                 : `New uploads stay on this ${PC}. `}
               {storage?.provider === 'local' && (
@@ -1049,7 +1055,10 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
           <SetupBanner
             setup={reminder}
             onOpen={() => setSetup({ start: reminder === 'key' ? 'key' : 'storage', first: false })}
-            onStop={() => saveSetup(reminder === 'key' ? 'done' : 'local')}
+            onStop={() => {
+              if (reminder === 'token') void api.useLocal().then((s) => setStorage((old) => ({ ...s, setup: old?.setup })), (e) => notify((e as Error).message, true))
+              else saveSetup(reminder === 'key' ? 'done' : 'local')
+            }}
           />
         )}
         {botCheck && <BotBanner check={botCheck} onDismiss={() => setBotCheck(null)} />}
@@ -1666,7 +1675,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
   const status = [
     count === null ? title : `${count} object(s)`,
     usage ? `${formatBytes(usage.total)} used` : '',
-    storage?.provider === 'discord' ? `Discord: ${storage.server_name || 'your server'}` : `This ${PC}`,
+    storage?.provider === 'discord' && !storage.token_lost ? `Discord: ${storage.server_name || 'your server'}` : `This ${PC}`,
   ]
   return (
     <ThemeContext.Provider value={theme}>

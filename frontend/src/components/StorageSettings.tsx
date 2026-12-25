@@ -73,7 +73,7 @@ export function StorageSettings({
         <h2 className="mb-1 text-sm font-medium text-fg-2">New uploads are stored on</h2>
         {current === null ? (
           <p className="text-sm text-fg-2">Loading…</p>
-        ) : current.provider === 'discord' ? (
+        ) : current.provider === 'discord' && !current.token_lost ? (
           <div className="flex items-center justify-between gap-4">
             <p className="flex items-center gap-2">
               <CircleCheck size={18} className="text-success" aria-hidden />

@@ -143,6 +143,17 @@ press Save
 sees "You stay signed in"
 shot 0-10-settings
 keys q; check "it quits" until_ok 15 gone
+# the bot token is in the Keychain, and a new start reads it without asking
+check "no bot token in SharD's files" sh -c '! grep -rqF token-for-the-walkthrough "$1"' sh "$data/users"
+check "it is in the Keychain" grep -q '"keychain:' "$data"/users/*/config.json
+kept=$(mktemp -d)
+SHARD_DISCORD_API=$discord/api/v10 "$bin" --headless > "$kept/url" 2> "$kept/log" &
+again=$!
+until_ok 20 grep -q Open: "$kept/url"
+url=$(sed -n 's/^Open: //p' "$kept/url")
+storage=$(curl -s -H "X-SharD-Token: ${url##*t=}" "${url%%/\?*}/api/settings/storage")
+check "a new start still has the bot" sh -c 'echo "$1" | grep -q "\"has_token\":true"' sh "$storage"
+kill $again; wait $again 2> /dev/null
 kill $fake; pkill -x Safari
 rm -rf "$data/app.json" "$data/session.json" "$data/users"
 

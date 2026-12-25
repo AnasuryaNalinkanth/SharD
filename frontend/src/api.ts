@@ -111,6 +111,8 @@ export interface SearchParams {
 export interface StorageSettings {
   provider: 'local' | 'discord'
   has_token: boolean
+  /** a token was saved, but this computer won't give it back: ask for it again */
+  token_lost?: boolean
   server_id: string
   server_name: string
   channel_id: string

@@ -1867,3 +1867,21 @@ idle memory.
   when they first open.
 - No antivirus sees inside a .zip with a password.
 - If the antivirus deletes a file by itself, SharD can't overrule it.
+
+## The bot token is protected on disk (2026-12-25)
+
+- `rust/src/vault.rs`: DPAPI on Windows, the login Keychain on a Mac, plain text
+  as before where there is neither. `config.json` holds
+  `discord_bot_token_sealed` ("dpapi:..." or "keychain:<item>") and an empty
+  `discord_bot_token`.
+- `UserConfig::open` moves an old plain token when a library opens. A sealed
+  token is read back before the plain one is dropped; if anything fails, the
+  file stays as it was and the next start tries again.
+- The Mac goes through `/usr/bin/security`: the Keychain ties an item to the
+  signature of the program that made it, and SharD has no Developer ID, so the
+  Keychain API would ask for the person's password after every update.
+- A token the computer won't give back (`token_lost`) is kept, and a bar asks
+  for it again. Going back to 0.14.0 or older also means entering it again.
+- Limit: malware running as the person can ask Windows or the Keychain too.
+- The encryption key is still a plain file. Locking it the same way could cost
+  someone their files after a Windows password reset, without the recovery key.

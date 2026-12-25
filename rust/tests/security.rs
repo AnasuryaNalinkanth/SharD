@@ -180,8 +180,49 @@ async fn a_flagged_file_from_a_link_waits_for_the_person_to_choose() {
     let jid = job["id"].as_str().unwrap().to_string();
     assert_eq!(finished(&friend, &jid).await.state, "held");
     friend.transfers.cancel(&jid).await.unwrap();
-    assert_eq!(friend.transfers.job(&jid).unwrap().state, "cancelled");
+    cancelled(&friend, &jid).await;
     assert!(!zip.exists() && std::fs::read_dir(&friend.transfers.root).unwrap().next().is_none());
+
+    // choosing Delete in the instant the warning appears counts too
+    for _ in 0..200 {
+        let job = friend.transfers.download(theirs, &d.path().join("again.exe")).unwrap();
+        let jid = job["id"].as_str().unwrap().to_string();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while friend.transfers.job(&jid).unwrap().state != "held" {
+            assert!(std::time::Instant::now() < end, "never held");
+            tokio::task::yield_now().await;
+        }
+        friend.transfers.cancel(&jid).await.unwrap();
+        cancelled(&friend, &jid).await;
+    }
+
+    // and so does cancelling while the antivirus is still looking
+    static SCANNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    friend.transfers.scanner.lock().unwrap().clone_from(&((|_, _| {
+        SCANNING.store(true, std::sync::atomic::Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        Verdict::Fine
+    }) as shard::guard::Scanner));
+    let dest = d.path().join("unwanted.exe");
+    let job = friend.transfers.download(theirs, &dest).unwrap();
+    let jid = job["id"].as_str().unwrap().to_string();
+    while !SCANNING.load(std::sync::atomic::Ordering::SeqCst) {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    friend.transfers.cancel(&jid).await.unwrap();
+    cancelled(&friend, &jid).await;
+    assert!(!dest.exists());
+}
+
+/// A running transfer stops a moment after it is told to.
+async fn cancelled(lib: &Library, id: &str) {
+    for _ in 0..500 {
+        if lib.transfers.job(id).unwrap().state == "cancelled" {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("transfer {id} was not cancelled: {:?}", lib.transfers.job(id));
 }
 
 #[test]

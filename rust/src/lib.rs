@@ -20,5 +20,6 @@ pub mod sharing;
 pub mod storage;
 pub mod updates;
 pub mod util;
+pub mod vault;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

@@ -16,7 +16,7 @@ folder is `~/Library/Application Support/SharD`; the rest is the same:
 | `users\<discord id>\folders.json.pre-sqlite-0.11.0` (and `albums`, `playlists`, `recents`, `catalog_refs`, `catalog_refs.dirty`) | The old JSON copies of those tables (0.10.0 and older), kept untouched after 0.11.0 moved them into `index.db` |
 | `users\<discord id>\keys\` | Encryption master keys. **Losing these loses your files** unless you saved the recovery key |
 | `users\<discord id>\storage\`, `thumbnails\` | Local pieces and thumbnails |
-| `users\<discord id>\config.json` | Storage choice and your storage bot's token |
+| `users\<discord id>\config.json` | Storage choice, and your storage bot's token locked to your Windows account (on a Mac it is in the login Keychain, as "SharD bot token"). On another computer, or after an administrator reset your Windows password, SharD asks for the token again: copy or reset it on your bot's page at discord.com/developers. No files are lost |
 | `users\<discord id>\transfers\` | Unfinished uploads and saves (they continue on next launch). Cancel them in Transfers rather than deleting this folder, so stored pieces are cleaned up |
 | `logs\shard.log` | Log |
 
