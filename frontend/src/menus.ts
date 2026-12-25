@@ -1,4 +1,4 @@
-import { CircleCheck, Download, Eye, FileArchive, History, Link2, FolderInput, FolderOpen, PencilLine, RotateCcw, ShieldCheck, Star, StarOff, Trash2, X } from 'lucide-react'
+import { CircleCheck, Download, Eye, FileArchive, History, Link2, FolderInput, FolderOpen, Inbox, PencilLine, RotateCcw, ShieldCheck, Star, StarOff, Trash2, X } from 'lucide-react'
 import type { FileInfo, FolderInfo } from './api'
 import { isPhone } from './platform'
 
@@ -15,6 +15,7 @@ export type MenuAction =
   | 'star'
   | 'versions'
   | 'select'
+  | 'receive'
 
 export interface MenuItem<A extends string = MenuAction> {
   action: A
@@ -55,6 +56,7 @@ export const FOLDER_MENU: MenuItems = [
   ...SELECT,
   { action: 'save', label: 'Download as .zip', Icon: FileArchive },
   { action: 'share', label: 'Share link', Icon: Link2 },
+  { action: 'receive', label: 'Receive files here', Icon: Inbox },
   '-',
   { action: 'rename', label: 'Rename', Icon: PencilLine },
   { action: 'move', label: 'Move to…', Icon: FolderInput },

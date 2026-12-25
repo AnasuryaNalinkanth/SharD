@@ -1,3 +1,5 @@
+import { ask } from './Ask'
+import { downloadWarning } from '../risk'
 import { isPhone, isMac, MENU_CLICK, OS, isAndroid, isIOS } from '../platform'
 import { ChevronLeft, ChevronRight, Download, ExternalLink, LoaderCircle, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
@@ -63,6 +65,8 @@ export function Viewer({ file, files, onNavigate, onSave, onClose, onThumbnail }
 
   const playable = playableKind(file)
   const openElsewhere = async () => {
+    const warning = downloadWarning([file], true)
+    if (warning && !(await ask(warning, 'Open anyway', true))) return
     setOpening(COPYING)
     try {
       await api.openInApp(file.id)

@@ -1,6 +1,8 @@
 import { place } from '../platform'
 import { ArrowDown, ArrowUp, CircleAlert, CircleCheck, CircleSlash, LoaderCircle, RotateCw, X } from 'lucide-react'
 import { formatBytes, type Job } from '../api'
+import { ask } from './Ask'
+import { btn } from './LinkBits'
 
 /** A file still being handed from the window to SharD (before it becomes a Job). */
 export interface LocalUpload {
@@ -13,7 +15,7 @@ export interface LocalUpload {
   cancel: () => void
 }
 
-type RowState = 'queued' | 'receiving' | 'running' | 'retrying' | 'done' | 'failed' | 'cancelled'
+type RowState = 'queued' | 'receiving' | 'running' | 'retrying' | 'held' | 'done' | 'failed' | 'cancelled'
 
 interface Row {
   key: string
@@ -27,6 +29,7 @@ interface Row {
   eta?: number | null
   onCancel?: () => void
   onRetry?: () => void
+  onKeep?: () => void
 }
 
 /** "45 s left", "12 min left", "1 h 20 min left" */
@@ -57,6 +60,8 @@ function jobLabel(j: Job): string {
     }
     case 'done':
       return j.kind === 'upload' ? 'Uploaded and checked' : `Saved to ${place(j.dest) ?? 'disk'}${direct(j)}`
+    case 'held':
+      return `${j.error ?? 'Your antivirus says this is harmful.'} It isn't in your folder yet.`
     case 'failed':
       return j.error ?? 'Failed'
     case 'cancelled':
@@ -100,6 +105,13 @@ export function TransferList({
       eta: j.eta,
       onCancel: ACTIVE.includes(j.state) && !j.cancelling ? () => onCancelJob(j.id) : undefined,
       onRetry: j.state === 'failed' ? () => onRetryJob(j.id) : undefined,
+      onKeep:
+        j.state === 'held'
+          ? async () => {
+              const text = `Keep ${j.name}? Your antivirus says it is harmful. Opening it could damage this device, lock your files or steal your passwords.`
+              if (await ask(text, 'Keep anyway', true)) onRetryJob(j.id)
+            }
+          : undefined,
     })),
   ]
   // a failed job is discarded with X (that deletes the pieces it stored)
@@ -128,8 +140,8 @@ export function TransferList({
             <li key={r.key} className="flex items-center gap-3 px-1 py-3">
               <span className="shrink-0">
                 {r.state === 'done' && <CircleCheck size={18} className="text-success" aria-hidden />}
-                {(r.state === 'failed' || r.state === 'retrying') && (
-                  <CircleAlert size={18} className={r.state === 'failed' ? 'text-danger' : 'text-warning'} aria-hidden />
+                {(r.state === 'failed' || r.state === 'held' || r.state === 'retrying') && (
+                  <CircleAlert size={18} className={r.state !== 'retrying' ? 'text-danger' : 'text-warning'} aria-hidden />
                 )}
                 {r.state === 'cancelled' && <CircleSlash size={18} className="text-fg-2" aria-hidden />}
                 {(r.state === 'receiving' || r.state === 'running') &&
@@ -150,7 +162,7 @@ export function TransferList({
                     </span>
                   ) : null}
                 </div>
-                <div className={`truncate text-xs ${r.state === 'failed' ? 'text-danger' : 'text-fg-2'}`} title={r.label}>
+                <div className={`text-xs ${r.state === 'held' ? 'text-danger' : r.state === 'failed' ? 'truncate text-danger' : 'truncate text-fg-2'}`} title={r.label}>
                   {r.label}
                   {showBar && ` · ${pct}%`}
                 </div>
@@ -165,6 +177,16 @@ export function TransferList({
                   </div>
                 )}
               </div>
+              {r.onKeep && (
+                <>
+                  <button onClick={() => onCancelJob(r.key)} aria-label={`Delete ${r.name}`} className={btn}>
+                    Delete
+                  </button>
+                  <button onClick={r.onKeep} aria-label={`Keep ${r.name} anyway`} className={`${btn} text-danger`}>
+                    Keep anyway
+                  </button>
+                </>
+              )}
               {r.onRetry && (
                 <button onClick={r.onRetry} aria-label={`Retry ${r.name}`} title="Retry (continues where it stopped)" className="rounded-md p-1 text-fg-2 hover:bg-surface-2 hover:text-fg">
                   <RotateCw size={16} />

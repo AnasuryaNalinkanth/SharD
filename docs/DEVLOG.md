@@ -1765,6 +1765,22 @@ libraries, only the platform's own classes.
 - **Left out:** folder sync (scoped storage) and YouTube import (Android refuses
   to run downloaded programs).
 
+## SharD for iPhone and iPad (2026-12-25, not released)
+
+- `rust/ios` is a static library with four C functions; `ios/SharD.swift` is the
+  whole shell. `build-ios.sh` compiles it with `swiftc`, so there is no Xcode
+  project to keep.
+- **Free route (surya's decision):** no paid Apple account. The .ipa is unsigned
+  and each person signs it with their own free Apple ID, for 7 days at a time.
+- **Sign-in:** Discord opens in a browser on top of SharD
+  (`SFSafariViewController`). In Safari itself, iOS would put SharD and the
+  server that waits for Discord's answer to sleep.
+- **Sleep:** iOS closes the listening socket of a sleeping app.
+  `Server::listen_again` opens it again when SharD is back in front.
+- **Touch and hold:** WebKit on iOS sends no `contextmenu`; `phone.ts` makes one.
+- `installer/try/ios.mjs` drives the app in the simulator through a hook that is
+  only compiled into the simulator build (`-D TRY`).
+
 ## Monochrome by default, and Whitespace (2026-12-25, not released)
 
 ### Built
@@ -1787,3 +1803,55 @@ libraries, only the platform's own classes.
 - `windows-try` checks the starting look and the move of old looks in the real
   window. The Mac smoke test goes through the app by button name and switches
   to Whitespace and Classic.
+
+## QuickSharDs: files sent to you (2026-12-25)
+
+Design, link and message formats, and limits: [QUICKSHARDS.md](QUICKSHARDS.md).
+
+### Built
+- `sharing/receive.rs`: makes the channel, webhook and key of a link, looks for
+  files once a minute (only while a link is open), and stores them through the
+  normal upload queue. Schema 3 (`receive_links`, `receive_items`), created
+  automatically; links are also in the #shard-index backup.
+- `web/send/`: the page senders open. No build step and no dependencies.
+  `.github/workflows/pages.yml` publishes it with GitHub Pages.
+- `components/QuickShards.tsx`: the section in Sharing and the new-link box.
+
+### Checked first
+Discord answers webhook calls from any web page (tried from a page on another
+site: the POST got through and its answer, rate-limit headers included, could be
+read). Without that, senders would have needed SharD.
+
+### Tests
+- `rust/tests/receive.rs` runs the page's own `send.js` in Node against the fake
+  Discord: contents, names and senders never reach Discord readable; password,
+  limit and last day; damaged, swapped, missing and lying files refused without
+  holding up good ones; Discord failing half way; a new PC.
+- The Windows and Mac try-outs make a link in the packaged app and send files
+  from the real page, in Edge and in WebKit (Safari's engine).
+- Not tested: real Discord.
+
+## Files from other people (2026-12-25)
+
+### Decisions (surya)
+SharD warns, the person decides: nothing is blocked. It must not cost speed or
+idle memory.
+
+### Built
+- `files.from_others` (schema 4, `Manifest.from_others`, in the backup too): set
+  when a file arrives through a share link or QuickSharDs.
+- `frontend/src/risk.ts`: `riskOf(name)` gives the kind of a file that can run
+  something, and `downloadWarning(files)` the question asked before a download.
+  Shared by every app that uses this interface.
+- `rust/src/guard.rs`: `scan` asks the installed antivirus through AMSI, `mark`
+  writes Zone.Identifier (Windows) or com.apple.quarantine (Mac). amsi.dll is
+  loaded for one scan and freed again. Only downloads of `from_others` files get
+  here, so the person's own files cost nothing.
+- A flagged download becomes `held` in Transfers: Delete or Keep anyway.
+
+### Limits
+- Files over 256 MB are marked but not scanned.
+- macOS has no way for an app to ask for a scan; XProtect checks marked apps
+  when they first open.
+- No antivirus sees inside a .zip with a password.
+- If the antivirus deletes a file by itself, SharD can't overrule it.

@@ -115,6 +115,14 @@ updating keeps everything. The full build specification is
   (opening it again takes a second or two), SharD drops to low priority and
   Windows efficiency mode while nothing is transferring, and memory used by a
   transfer is handed back when it ends.
+- **QuickSharDs (files sent to you):** **Sharing**, **Receive files** (or
+  right-click a folder, **Receive files here**) makes a link you can send to
+  anyone. They open it in a browser, on a phone too, and drop their files in;
+  they don't need SharD and can't see anything you have. Files are encrypted
+  in their browser, wait in a private channel of your own server, and land in
+  the folder you chose while SharD is running. A link lasts 1 to 30 days, can
+  have a password and a size limit, and can be turned off at any time. See
+  `docs/QUICKSHARDS.md`.
 - **Share links:** right-click a file, **Share link**. Anyone with SharD can
   open it under **Sharing**, preview it and add it to their own SharD. Links
   can be revoked any time and end automatically after the days you pick
@@ -169,13 +177,15 @@ user adds to their own server.
 | Durable transfers, folder sync, key change | `rust/src/library/transfers.rs`, `sync.rs`, `rekey.rs` |
 | File-list backup and activity log | `rust/src/library/backup.rs`, `activity.rs` |
 | Share links and link keys | `rust/src/sharing/` |
+| QuickSharDs: receiving, and the page senders open | `rust/src/sharing/receive.rs`, `web/send/` |
 | Direct PC-to-PC transfers | `rust/src/peer/` |
 | Music tags, playlists, YouTube import (yt-dlp) | `rust/src/media/` |
 | Sign in with Discord, local HTTP API | `rust/src/app/` |
 | Updates | `rust/src/updates.rs` |
 | Setup wizard (Inno Setup) | `installer/SharD.iss`, `build.ps1` |
 | Mac app and disk image | `installer/macos/`, `build-macos.sh` |
-| Android app | `android/`, `rust/android/`, `frontend/src/android.ts`, `build-android.sh` |
+| Android app | `android/`, `rust/android/`, `frontend/src/phone.ts`, `build-android.sh` |
+| iPhone and iPad app | `ios/`, `rust/ios/`, `frontend/src/phone.ts`, `build-ios.sh` |
 | Tray, window, single instance, start at sign-in | `rust/src/desktop/`, `rust/src/main.rs` |
 | UI (React, TypeScript, Vite, Tailwind) | `frontend/src` |
 
@@ -270,6 +280,34 @@ Good to know:
   deletes them, including files kept only on this phone.
 - An update is downloaded by your browser, and Android asks before installing it.
 
+## Install on an iPhone or iPad
+
+Needs iOS 16.4 or newer, a computer for the first time, and any free Apple ID.
+SharD isn't in the App Store, because that costs $99 a year. Apple lets everyone
+install apps with a free Apple ID instead, under its own rules: **the app stops
+opening after 7 days unless it is renewed** (your files stay), and one Apple ID
+can have three such apps at a time.
+
+1. Download `SharD-iOS.ipa` from the
+   [latest release](https://github.com/AnasuryaNalinkanth/SharD/releases/latest).
+2. Install it with a tool that signs it with your Apple ID, such as
+   [SideStore](https://sidestore.io) (set up once with a computer, then it renews
+   on the phone) or [Sideloadly](https://sideloadly.io) (from a PC or Mac over
+   USB, each time). These aren't made by SharD.
+3. Allow it on the phone: **Settings > General > VPN & Device Management** > your
+   Apple ID > **Trust**, and turn on **Settings > Privacy & Security > Developer
+   Mode**.
+
+Good to know:
+
+- **Don't delete SharD when it stops opening; renew it.** Deleting it deletes its
+  files and keys. Save your recovery key.
+- **Touch and hold** a file for its menu, and swipe from the left edge to go back.
+  Downloads are in the Files app under **On My iPhone > SharD**.
+- Music goes on with the screen off. Transfers don't: iOS gives an app about half
+  a minute after you leave it, so keep SharD open while it uploads or downloads.
+- Folder sync and YouTube import are not in the iPhone app; iOS doesn't allow them.
+
 ## First start
 
 The first screen is **Sign in with Discord**. One-time setup is in
@@ -323,9 +361,20 @@ releases must always be signed with SharD's own: the repository secrets
 `ANDROID_KEYSTORE_PASSWORD`. **Keep a copy of both; a lost key means everyone has
 to reinstall.** Without them the workflow signs with a throwaway key.
 
+For iPhone and iPad, on a Mac with Rust, Node.js and Xcode:
+
+```bash
+./build-ios.sh                # --simulator for Apple's simulator on this Mac
+```
+
+This writes `dist/SharD-iOS.ipa`, unsigned: the tool that installs it signs it.
+The app is one Swift file on Apple's own frameworks, compiled without an Xcode
+project; `installer/try/ios.mjs` uses it in the simulator in the Release build
+workflow.
+
 To release: raise `version` in `rust/Cargo.toml`, build, and publish a
 GitHub release tagged `v<version>` with `SharD-Setup.exe`, `SharD.exe`,
-`SharD-macOS.dmg`, `SharD-macOS.zip` and `SharD-Android.apk` from the Release build workflow attached
+`SharD-macOS.dmg`, `SharD-macOS.zip`, `SharD-Android.apk` and `SharD-iOS.ipa` from the Release build workflow attached
 (installed copies update by running it silently). For 0.8.0 only, also
 attach `dist\SharD.exe` so 0.7.0 copies can still update; after that,
 portable copies are moved to the installed layout by the setup wizard.
@@ -364,6 +413,20 @@ encrypted with AES-256-GCM. The viewer only gets inline types it can show
 safely (video, audio, PDF, plain text, common images); anything else, such
 as HTML or SVG, is sent as plain bytes so a stored file can never run as a
 page inside the app.
+
+The app window only ever shows SharD: web links open in the browser. Requests
+that don't name 127.0.0.1 or localhost are refused.
+
+Files that came from other people (share links, QuickSharDs) are treated with
+care when you download them: SharD warns about ones that can run code, has
+Windows' installed antivirus check them, and marks them as coming from the
+internet. It never blocks a download; you decide. Your own files are not scanned.
+
+Known limits: the encryption key and the bot token are stored unencrypted in
+SharD's data folder, so anything running as you can read them. Whoever has a
+share link can also delete it or post to its channel, because Discord webhooks
+allow that; they can't change what it delivers without SharD noticing. Updates
+are checked against the checksum GitHub publishes, not a separate signature.
 
 ## Configuration
 

@@ -67,6 +67,11 @@ pub struct Manifest {
     /// means "not read yet"; older builds ignore the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media: Option<MediaTags>,
+    /// Someone else made it (it came through a share link or a QuickSharDs
+    /// link), so downloads of it are checked and marked. Older builds ignore
+    /// the field.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_others: bool,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -136,6 +141,7 @@ impl Manifest {
             version_of: String::new(),
             taken_at: None,
             media: None,
+            from_others: false,
         }
     }
 

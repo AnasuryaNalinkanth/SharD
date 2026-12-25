@@ -27,7 +27,9 @@ use crate::manifest::{ChunkEntry, Manifest, MediaTags, Stored};
 /// 1 (0.10.0): files + chunks.
 /// 2 (0.11.0): folders, collections (photo albums, music playlists, and any
 ///    future kind of list), recents, backup_refs.
-pub const SCHEMA_VERSION: i64 = 2;
+/// 3 (0.14.0): receive links (files other people send in) and what came in.
+/// 4 (0.14.0): files.from_others (made by someone else).
+pub const SCHEMA_VERSION: i64 = 4;
 
 const SCHEMA_V1: &str = "
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
@@ -103,8 +105,38 @@ CREATE TABLE IF NOT EXISTS backup_refs (
 ) STRICT;
 ";
 
+const SCHEMA_V3: &str = "
+CREATE TABLE IF NOT EXISTS receive_links (
+  id            TEXT PRIMARY KEY,
+  title         TEXT NOT NULL,
+  folder_id     TEXT NOT NULL DEFAULT '',
+  channel_id    TEXT NOT NULL,
+  webhook_id    TEXT NOT NULL,
+  webhook_token TEXT NOT NULL,
+  private_key   TEXT NOT NULL,
+  link          TEXT NOT NULL,
+  has_password  INTEGER NOT NULL DEFAULT 0,
+  max_bytes     INTEGER NOT NULL DEFAULT 0,
+  created_at    REAL NOT NULL,
+  expires_at    REAL NOT NULL,
+  closing       INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE TABLE IF NOT EXISTS receive_items (
+  link_id     TEXT NOT NULL REFERENCES receive_links(id) ON DELETE CASCADE,
+  message_id  TEXT NOT NULL,
+  send_id     TEXT NOT NULL DEFAULT '',
+  name        TEXT NOT NULL,
+  size        INTEGER NOT NULL,
+  sender      TEXT NOT NULL DEFAULT '',
+  received_at REAL NOT NULL,
+  file_id     TEXT NOT NULL DEFAULT '',
+  problem     TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (link_id, message_id)
+) STRICT, WITHOUT ROWID;
+";
+
 const FILE_COLS: &str = "id, original_filename, size_bytes, sha256, chunk_size, provider, version, encryption_scheme, \
-     key_ref, wrapped_key, file_uid, folder_id, trashed_at, starred, version_of, taken_at, media, created_at";
+     key_ref, wrapped_key, file_uid, folder_id, trashed_at, starred, version_of, taken_at, media, created_at, from_others";
 
 impl From<rusqlite::Error> for Error {
     fn from(e: rusqlite::Error) -> Self {
@@ -162,6 +194,12 @@ impl IndexDb {
         }
         if have < 2 {
             tx.execute_batch(SCHEMA_V2)?;
+        }
+        if have < 3 {
+            tx.execute_batch(SCHEMA_V3)?;
+        }
+        if have < 4 && !tx.prepare("SELECT 1 FROM pragma_table_info('files') WHERE name = 'from_others'")?.exists([])? {
+            tx.execute_batch("ALTER TABLE files ADD COLUMN from_others INTEGER NOT NULL DEFAULT 0;")?;
         }
         if have < SCHEMA_VERSION {
             meta_set(&tx, "schema_version", &SCHEMA_VERSION.to_string())?;
@@ -243,13 +281,13 @@ pub fn put(conn: &Connection, id: &str, m: &Manifest, created_at: f64) -> Result
     conn.execute("DELETE FROM chunks WHERE file_id = ?1", params![id])?;
     conn.execute(
         &format!(
-            "INSERT INTO files ({FILE_COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)
+            "INSERT INTO files ({FILE_COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)
              ON CONFLICT(id) DO UPDATE SET original_filename=excluded.original_filename, size_bytes=excluded.size_bytes,
                sha256=excluded.sha256, chunk_size=excluded.chunk_size, provider=excluded.provider, version=excluded.version,
                encryption_scheme=excluded.encryption_scheme, key_ref=excluded.key_ref, wrapped_key=excluded.wrapped_key,
                file_uid=excluded.file_uid, folder_id=excluded.folder_id, trashed_at=excluded.trashed_at,
                starred=excluded.starred, version_of=excluded.version_of, taken_at=excluded.taken_at,
-               media=excluded.media, created_at=excluded.created_at"
+               media=excluded.media, created_at=excluded.created_at, from_others=excluded.from_others"
         ),
         params![
             id,
@@ -270,6 +308,7 @@ pub fn put(conn: &Connection, id: &str, m: &Manifest, created_at: f64) -> Result
             m.taken_at,
             media,
             created_at,
+            m.from_others,
         ],
     )?;
     let mut stmt = conn.prepare("INSERT INTO chunks (file_id, sequence, offset, length, sha256, storage_ref) VALUES (?1,?2,?3,?4,?5,?6)")?;
@@ -318,6 +357,7 @@ fn read_row(r: &rusqlite::Row) -> rusqlite::Result<Row> {
             version_of: r.get(14)?,
             taken_at: r.get(15)?,
             media,
+            from_others: r.get(18)?,
         },
         created_at: r.get(17)?,
     })

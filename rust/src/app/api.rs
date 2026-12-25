@@ -234,6 +234,9 @@ pub fn router(api: Arc<Api>) -> Router {
         // sharing
         .route("/api/shares", get(list_shares).post(create_many))
         .route("/api/shares/{id}", delete(revoke_share))
+        .route("/api/receive", get(list_receive).post(create_receive))
+        .route("/api/receive/check", post(check_receive))
+        .route("/api/receive/{id}", delete(close_receive))
         .route("/api/sharing/me", get(sharing_me))
         .route("/api/contacts", get(contacts).post(add_contact).delete(remove_contact))
         .route("/api/links/open", post(open_link))
@@ -262,7 +265,25 @@ pub fn router(api: Arc<Api>) -> Router {
     r.layer(middleware::from_fn_with_state(api.clone(), guard)).with_state(api)
 }
 
+/// Requests must name this computer. A website that points its own name at
+/// 127.0.0.1 (DNS rebinding) still sends its own name here.
+fn local_host(h: &HeaderMap) -> bool {
+    let host = h.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let name = host.rsplit_once(':').map_or(host, |(n, port)| if port.bytes().all(|c| c.is_ascii_digit()) { n } else { host });
+    name == "127.0.0.1" || name.eq_ignore_ascii_case("localhost")
+}
+
+/// The app's page runs only its own scripts, talks only to this server and
+/// shows only this server's pages inside itself (a PDF can't lead elsewhere).
+const APP_CSP: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; \
+img-src 'self' data: blob: https://cdn.discordapp.com; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' blob:; \
+frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const PAGE_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
 async fn guard(State(api): S, req: Request, next: Next) -> Response {
+    if !local_host(req.headers()) {
+        return (StatusCode::FORBIDDEN, axum::Json(json!({"detail": "Forbidden"}))).into_response();
+    }
     if req.uri().path().starts_with("/api/") {
         let given = req.headers().get(TOKEN_HEADER).and_then(|v| v.to_str().ok()).map(|s| s.to_string()).or_else(|| {
             req.uri().query().and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("t=").map(|v| percent_decode(v))))
@@ -276,6 +297,7 @@ async fn guard(State(api): S, req: Request, next: Next) -> Response {
     let h = resp.headers_mut();
     h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
     h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
+    h.insert("x-frame-options", HeaderValue::from_static("SAMEORIGIN"));
     resp
 }
 
@@ -322,6 +344,9 @@ async fn spa(State(api): S, req: Request) -> Response {
     };
     let mut r = Response::new(Body::from(file.contents()));
     r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_str(&mime).unwrap());
+    if name.ends_with(".html") {
+        r.headers_mut().insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(APP_CSP));
+    }
     if name.starts_with("assets") {
         r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=31536000, immutable"));
     }
@@ -391,6 +416,7 @@ fn page(title: &str, body: &str, good: bool) -> Response {
     let mut r = Html(html).into_response();
     *r.status_mut() = if good { StatusCode::OK } else { StatusCode::BAD_REQUEST };
     r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    r.headers_mut().insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(PAGE_CSP));
     r
 }
 
@@ -804,10 +830,12 @@ async fn thumbnail(State(api): S, P(id): P<String>) -> R {
 }
 
 /// Types the viewer may show inline; anything else is plain bytes, so a
-/// stored file can never run as a page of the app.
+/// stored file can never run as a page of the app. For a link's files the type
+/// is whatever the sender wrote.
 pub fn safe_inline_type(mime: &str) -> String {
     const INLINE: [&str; 10] = ["application/pdf", "text/plain", "text/csv", "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif", "image/x-icon"];
-    if INLINE.contains(&mime) || mime.starts_with("video/") || mime.starts_with("audio/") {
+    let media = mime.strip_prefix("video/").or_else(|| mime.strip_prefix("audio/"));
+    if INLINE.contains(&mime) || media.is_some_and(|m| !m.is_empty() && m.bytes().all(|c| c.is_ascii_alphanumeric() || b"-+._".contains(&c))) {
         mime.to_string()
     } else {
         "application/octet-stream".into()
@@ -1251,6 +1279,49 @@ async fn create_many(State(api): S, b: Bytes) -> R {
     let lib = api.lib()?;
     *lib.owner_name.write().unwrap() = api.state.owner_name();
     status(201, lib.sharing.create_many(&b.files, &b.folders, b.days, opt(&b.password), opt(&b.to), None).await.map_err(share_err)?)
+}
+
+async fn list_receive(State(api): S) -> R {
+    ok(api.lib()?.receiving.list().map_err(share_err)?)
+}
+
+#[derive(Deserialize, Default)]
+struct ReceiveIn {
+    #[serde(default)]
+    title: String,
+    /// absent: a folder named after the link
+    folder_id: Option<String>,
+    #[serde(default = "thirty")]
+    days: i64,
+    password: Option<String>,
+    #[serde(default)]
+    max_bytes: u64,
+}
+
+async fn create_receive(State(api): S, b: Bytes) -> R {
+    let b: ReceiveIn = need(&b)?;
+    len_ok(&b.title, 1, 80)?;
+    if b.password.as_ref().is_some_and(|p| p.chars().count() > 200) {
+        return Err(ApiError::new(422, "Invalid request: too long"));
+    }
+    if let Some(f) = b.folder_id.as_ref().filter(|f| !f.is_empty()) {
+        check_id(f)?;
+    }
+    let lib = api.lib()?;
+    *lib.owner_name.write().unwrap() = api.state.owner_name();
+    status(201, lib.receiving.create(&b.title, b.folder_id.as_deref(), b.days, opt(&b.password), b.max_bytes).await.map_err(share_err)?)
+}
+
+/// "Check now": look for files, then answer like the list.
+async fn check_receive(State(api): S) -> R {
+    let lib = api.lib()?;
+    lib.receiving.check().await.map_err(share_err)?;
+    ok(lib.receiving.list().map_err(share_err)?)
+}
+
+async fn close_receive(State(api): S, P(id): P<String>, Query(q): Query<HashMap<String, String>>) -> R {
+    api.lib()?.receiving.close(&id, q.get("force").is_some_and(|f| f == "1")).await.map_err(share_err)?;
+    no_content()
 }
 
 async fn sharing_me(State(api): S) -> R {

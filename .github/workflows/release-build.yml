@@ -117,6 +117,13 @@ jobs:
           name: SharD-${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
           path: dist
 
+      # these runners have Defender switched off; a person's PC has it on
+      - name: Turn the antivirus on
+        shell: pwsh
+        run: |
+          Set-MpPreference -DisableRealtimeMonitoring $false -DisableScriptScanning $false -DisableIOAVProtection $false
+          Get-MpComputerStatus | Format-List AMServiceEnabled, AntivirusEnabled, RealTimeProtectionEnabled, AntivirusSignatureLastUpdated
+
       - name: Set it up and use it
         shell: bash
         run: |
@@ -149,7 +156,10 @@ jobs:
       - name: Install it and use it
         env:
           GH_TOKEN: ${{ github.token }} # public downloads without the shared hourly limit
-        run: installer/macos/smoke-test.sh dist/SharD-macOS.dmg try-screenshots
+        run: |
+          npm install --no-save --no-package-lock playwright-core@1.56.1
+          npx playwright-core install webkit # the browser of iPhones, for the QuickSharDs page
+          installer/macos/smoke-test.sh dist/SharD-macOS.dmg try-screenshots
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -235,10 +245,19 @@ jobs:
           image="system-images;android-35;google_apis;x86_64"
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           (yes || true) | "$tools/sdkmanager" --install platform-tools emulator "$image" > /dev/null
+          export ANDROID_AVD_HOME="$HOME/.android/avd" # the two tools don't look in the same place by themselves
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$tools/avdmanager" create avd -n phone -k "$image" -d pixel_6
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
-          timeout 300 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          emulator=$!
+          for _ in $(seq 150); do
+            [ "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2> /dev/null)" = 1 ] && exit 0
+            kill -0 $emulator 2> /dev/null || break
+            sleep 2
+          done
+          cat emulator.log
+          exit 1
 
       - name: Install it and use it
         run: |

@@ -660,6 +660,19 @@ impl DiscordSetup {
         Ok(json!({"id": ch.get("id"), "name": ch.get("name"), "created": true, "private": hidden_from_everyone(&ch, guild_id)}))
     }
 
+    /// Up to 100 messages of a channel, newest first, older than `before`.
+    /// `LinkGone` when the channel no longer exists.
+    pub async fn message_page(&self, channel_id: &str, before: Option<&str>) -> Result<Vec<Value>> {
+        let before = before.map(|b| format!("&before={b}")).unwrap_or_default();
+        let resp = super::webhook::send(|| self.req(Method::GET, &format!("/channels/{channel_id}/messages?limit=100{before}"))).await?;
+        match resp.status().as_u16() {
+            200 => resp.json().await.map_err(|e| transport_err(e, "Discord answer")),
+            404 => Err(Error::LinkGone("Its channel was deleted in Discord, so this link no longer works. Turn it off here and make a new one.".into())),
+            401 | 403 => Err(Error::Auth("Your bot can't read the channel files are sent to".into())),
+            s => Err(Error::Storage(format!("Discord returned {s} looking for files"))),
+        }
+    }
+
     pub async fn delete_channel(&self, channel_id: &str) -> Result<()> {
         let resp = self
             .req(Method::DELETE, &format!("/channels/{channel_id}"))

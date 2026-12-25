@@ -172,7 +172,13 @@ In priority order. Details and test results in DEVLOG.
     Apple Developer ID and notarization ($99 a year, so not now), media keys
     while the window is closed, a Homebrew cask.
 
-Not in this round: Linux, iOS. (Android was built 2026-12-25.)
+17. **QuickSharDs (built 2026-12-25, not released): receive files.** A link
+    anyone can open in a browser to send files into a folder, encrypted in the
+    browser. Design and limits: [QUICKSHARDS.md](QUICKSHARDS.md). Possible
+    follow-ups: resume a large file after the page was closed, keep folders
+    that were dropped as folders, a QR code for the link.
+
+Not in this round: Linux. (Android and iPhone were built 2026-12-25.)
 
 ## Later
 

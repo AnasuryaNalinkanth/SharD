@@ -17,6 +17,20 @@ What changed in each SharD release. The full story, with test results, is in
 - PDFs open inside SharD, and other files can be opened in another app.
 - Not on Android: folder sync and YouTube import.
 
+### SharD for iPhone and iPad
+- The same app for iOS 16.4 and newer. Swipe from the left edge to go back;
+  downloads are in the Files app under On My iPhone > SharD.
+- Installed with a free Apple ID, which Apple makes you renew every 7 days (see
+  the README).
+- Music goes on with the screen off. Keep SharD open during uploads and
+  downloads: iOS stops them soon after you leave.
+
+### On both phones
+- An app file (.apk, .ipa) from someone else gets a stronger warning before you
+  download it, and SharD never opens or installs one itself.
+
+### Looks and menus
+
 - **Monochrome is the look SharD starts with,** and **Whitespace** is its new
   light edition: the same window in white, black and greys.
 - **Default light, Default dark and System default are gone.** If you used
@@ -31,6 +45,45 @@ What changed in each SharD release. The full story, with test results, is in
   YouTube. Dropping files anywhere still uploads them.
 - Right-click menus are split into parts, and the menu bar in Classic, Luna and
   Aero has a Go menu for the pages.
+
+### Security
+- **A share link can't be changed by the people who have it.** Anyone holding a
+  link could replace its file list for everybody else. The link's key now
+  vouches for the list, and SharD refuses one that was changed. This protects
+  links made from this version on, when both people have it; the links look
+  the same and older versions still open them.
+- **A crafted share link can't crash SharD** (serde_json, RUSTSEC-2026-0650).
+- **The window never leaves SharD.** Web links inside a PDF open in your
+  browser, and the page has a strict content security policy.
+- "Open in my player" refuses SVG pictures and playlists, which can run code or
+  load things from the internet.
+- The local server answers only to 127.0.0.1 and localhost (DNS rebinding).
+- A malformed file type in a share link no longer breaks its preview.
+
+### Files from other people
+- **A warning before you download something that can run.** Programs, apps
+  (.exe, .apk, .dmg), scripts, shortcuts and Office files with macros that came
+  through a link are named before they are saved. You decide.
+- **Windows: your own antivirus checks them** (Defender or whichever you have).
+  If it finds something, the download waits in Transfers for you to delete it or
+  keep it anyway.
+- **They are marked as coming from the internet**, so Windows and macOS show
+  their own warnings when you open them.
+- Your own files are never scanned, and nothing runs in the background. Files
+  you added from links before this version aren't known to be someone else's.
+- Invisible characters that make "photo.exe" look like a picture are removed
+  from file names.
+
+### QuickSharDs: let people send files to you
+- **Make a link, get files.** Sharing > Receive files, or right-click a folder >
+  Receive files here. Whoever has the link opens it in any browser and drops
+  files in. They don't need SharD, an account or Discord, and they can't see
+  anything you have, nor what others sent.
+- **Encrypted in their browser.** Only your SharD can open the files.
+- **You stay in charge:** 1 to 30 days, an optional password, a limit on how much
+  it takes, and Turn off at any time.
+- Files arrive while SharD is running, in the tray too. Sent while your computer
+  is off, they wait for you. A file named like one you have never replaces it.
 
 ## 0.13.0 (2026-12-24)
 

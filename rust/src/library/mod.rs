@@ -42,6 +42,8 @@ pub const RECENT_LIMIT: usize = 100;
 pub const ACTIVITY_BACKUP_DELAY: f64 = 30.0;
 pub const MAX_NAME_LEN: usize = 200;
 pub const OPEN_EXTERNALLY: [&str; 3] = ["video", "audio", "image"];
+/// Pictures that can hold scripts, and playlists that point players at any address.
+const NEVER_OPEN: [&str; 13] = ["svg", "svgz", "m3u", "m3u8", "m4u", "mxu", "pls", "asx", "nsc", "ram", "wax", "wmx", "wvx"];
 /// Phone apps. Opening one can start its installation, so SharD never does.
 const PHONE_APPS: [&str; 6] = ["apk", "apks", "apkm", "xapk", "aab", "ipa"];
 
@@ -53,6 +55,9 @@ pub fn may_open_elsewhere(name: &str, kind: &str, phone: bool) -> Result<()> {
     if PHONE_APPS.contains(&ext.as_str()) {
         return Err(Error::Invalid("SharD doesn't open or install apps. If you trust whoever sent it, download it and open it from your Files app.".into()));
     }
+    if NEVER_OPEN.contains(&ext.as_str()) {
+        return Err(Error::Invalid(format!("SharD doesn't open .{ext} files in other apps, because they can run code or load things from the internet. Download it if you trust it.")));
+    }
     if !phone && !OPEN_EXTERNALLY.contains(&kind) {
         return Err(Error::Invalid("Only videos, music and pictures can be opened in another app".into()));
     }
@@ -60,12 +65,16 @@ pub fn may_open_elsewhere(name: &str, kind: &str, phone: bool) -> Result<()> {
 }
 
 /// Keep only a safe display name: no folders, control or reserved chars.
+/// Invisible characters that turn the text after them around: "photo\u{202e}gpj.exe"
+/// is shown as "photoexe.jpg".
+const REVERSING: [char; 9] = ['\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}', '\u{202e}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}'];
+
 pub fn clean_filename(name: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
     let name: String = name.nfc().collect();
     let name = name.replace('\\', "/");
     let name = name.rsplit('/').next().unwrap_or("");
-    let cleaned: String = name.chars().map(|c| if (c as u32) < 0x20 || c == '\x7f' || "<>:\"/\\|?*".contains(c) { '_' } else { c }).collect();
+    let cleaned: String = name.chars().map(|c| if (c as u32) < 0x20 || c == '\x7f' || "<>:\"/\\|?*".contains(c) || REVERSING.contains(&c) { '_' } else { c }).collect();
     let mut name = cleaned.trim_matches(|c| c == ' ' || c == '.').to_string();
     if name.chars().count() > MAX_NAME_LEN {
         let (stem, ext) = match name.rfind('.') {
@@ -131,6 +140,8 @@ pub struct FileInfo {
     pub versions: usize,
     pub version_of: String,
     pub taken_at: Option<String>,
+    /// came through a share link or QuickSharDs
+    pub from_others: bool,
     #[serde(skip)]
     pub created_ts: f64,
     #[serde(skip)]
@@ -274,6 +285,8 @@ pub struct Library {
     activity_timer: Mutex<Option<tokio::task::JoinHandle<()>>>,
     pub transfers: Arc<transfers::TransferManager>,
     pub sharing: Arc<crate::sharing::Sharing>,
+    /// links other people send files to
+    pub receiving: Arc<crate::sharing::receive::Receiving>,
     pub sync: Arc<sync::FolderSync>,
     pub peer: Arc<crate::peer::service::PeerService>,
     pub key_change: Arc<rekey::KeyChange>,
@@ -340,6 +353,7 @@ impl Library {
             activity_timer: Mutex::new(None),
             transfers: Arc::new(transfers::TransferManager::new(me.clone(), &engine.staging_root.parent().unwrap_or(&base).join("transfers"))),
             sharing: Arc::new(crate::sharing::Sharing::new(me.clone(), &base, net.clone())),
+            receiving: Arc::new(crate::sharing::receive::Receiving::new(me.clone(), net.clone(), engine.store.db().cloned())),
             sync: Arc::new(sync::FolderSync::new(me.clone(), &base)),
             peer: Arc::new(crate::peer::service::PeerService::new(me.clone(), &base, net.clone())),
             key_change: Arc::new(rekey::KeyChange::new(me.clone())),
@@ -388,6 +402,7 @@ impl Library {
                 self.activity.clone(),
             ));
             *b.playlists.write().unwrap() = Some(self.playlists.clone());
+            *b.receive.write().unwrap() = Some(self.receiving.store.clone());
             b
         });
         *self.backup.write().unwrap() = b;
@@ -521,6 +536,7 @@ impl Library {
             versions,
             version_of: m.version_of.clone(),
             taken_at: m.taken_at.filter(|t| *t != 0.0).map(util::iso_utc),
+            from_others: m.from_others,
             created_ts: s.mtime,
             trashed_ts: m.trashed_at,
         }
@@ -1000,6 +1016,9 @@ impl Library {
         if std::fs::metadata(&dest).ok().map(|m| m.len()) != Some(info.size) {
             self.restore_to(id, &dest, true).await?;
         }
+        if info.from_others {
+            crate::guard::mark(&dest);
+        }
         let _ = util::set_mtime(&dest, util::now());
         Ok(dest)
     }
@@ -1291,6 +1310,7 @@ impl Library {
         }
         self.transfers.close(Some(std::time::Duration::from_secs(5))).await;
         self.sharing.stop();
+        self.receiving.stop();
         self.peer.stop();
         self.chunk_cache.close();
     }
@@ -1312,6 +1332,7 @@ impl Library {
     pub fn start_services(self: &Arc<Self>) {
         self.transfers.start();
         self.sharing.start_sweeper();
+        self.receiving.start();
         self.sync.start();
         self.peer.start();
         if let Some(b) = self.backup() {
