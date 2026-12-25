@@ -27,7 +27,7 @@ What changed in each SharD release. The full story, with test results, is in
 - **SharD starts each helper before installing it** and keeps the copy you had if
   the new one doesn't start. A copy that doesn't start is shown as such, with a
   button to get it again, instead of a tick.
-- **"Get everything that's missing"** fetches yt-dlp, FFmpeg and Deno in one go,
+- **"Get what's missing"** fetches yt-dlp, FFmpeg and Deno in one go,
   and Import says so when Deno is missing: YouTube usually needs it.
 - A video with a long title was downloaded and then dropped without a word. Now
   it is stored.

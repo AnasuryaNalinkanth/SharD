@@ -66,7 +66,7 @@ function ToolRow({
           {works ? <CheckCircle2 size={16} className="text-success" aria-hidden /> : <span className="size-4 rounded-full border border-line" aria-hidden />}
           {name}
           {info?.version && <span className="num text-xs font-normal text-fg-2">{info.version}</span>}
-          {optional && !works && <span className="text-xs font-normal text-fg-2">optional</span>}
+          {optional && !works && <span className="text-xs font-normal text-fg-2">{optional}</span>}
         </div>
         <p className="mt-0.5 text-xs text-fg-2">{what}</p>
         {info?.broken && <p className="mt-0.5 text-xs text-warning">This copy doesn’t start on this {PC}. Get {name} again.</p>}
@@ -83,8 +83,8 @@ function ToolRow({
         )}
         {f?.error && <p className="mt-1 text-xs text-danger">{f.error}</p>}
       </div>
-      <div className="mt-2 flex gap-1.5">
-        <button onClick={onFetch} disabled={busy} className="flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1 text-sm hover:bg-surface-2 disabled:opacity-50">
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        <button onClick={onFetch} disabled={busy} className="flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-line px-2.5 py-1 text-sm hover:bg-surface-2 disabled:opacity-50">
           {works && info.own ? <RefreshCw size={14} aria-hidden /> : <Download size={14} aria-hidden />}
           {works && info.own ? 'Update' : `Get ${name}`} <span className="text-xs text-fg-2">{size}</span>
         </button>
@@ -335,7 +335,7 @@ export function ImportView({ folders, notify, onStored }: { folders: FolderInfo[
               disabled={!!tools.fetching && !tools.fetching.error}
               className="my-2 flex w-full items-center justify-center gap-2 rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50"
             >
-              <Download size={15} aria-hidden /> Get everything that's missing
+              <Download size={15} aria-hidden /> Get what's missing
             </button>
           )}
           <ToolRow name="yt-dlp" what="Downloads from YouTube. Update it when YouTube imports start failing." size={PC === 'Mac' ? '~38 MB' : '~18 MB'} info={tools.ytdlp} tools={tools} onFetch={() => void fetchTool('ytdlp')} onRemove={() => void removeTool('ytdlp')} />
@@ -346,7 +346,7 @@ export function ImportView({ folders, notify, onStored }: { folders: FolderInfo[
             size="~45 MB"
             info={tools.deno}
             tools={tools}
-            optional={tools.node ? 'optional' : 'needed for YouTube'}
+            optional={tools.node ? 'optional' : 'needed'}
             onFetch={() => void fetchTool('deno')}
             onRemove={() => void removeTool('deno')}
           />
