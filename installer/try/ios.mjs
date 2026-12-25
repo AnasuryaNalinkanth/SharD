@@ -59,7 +59,7 @@ const touch = (type, target, x, y) => {
   target.dispatchEvent(e)
 }
 const files = async () => (await fetch('/api/files', { headers: { 'X-SharD-Token': sessionStorage.getItem('shard-token') } })).json()
-`
+;`
 let waiting = null // the request of an app that waits for a step
 let step = null // what the page should do now: { id, text, done }
 let steps = 0
@@ -169,12 +169,12 @@ try {
   await fetch(`${discord}/__join`, { method: 'POST' })
   await run(`await press('Add the bot to my server'); await text('Save your recovery key', 40)`)
   await shot('recovery-key')
-  await launch() // the browser with Discord's page is still on top; a person presses Done
   await run(`
-    await text('Save your recovery key', 40)
     await press('Show my recovery key')
     await press('I saved it, open SharD')
     await text('Your Drive is empty')`)
+  await launch() // the browser with Discord's page is still on top; a person presses Done
+  await run(`await text('Your Drive is empty', 40)`)
 
   await part('uploads', async () => {
     await run(`
@@ -220,6 +220,7 @@ try {
   })
   await part('other apps', async () => {
     const opened = await run(`
+      await text('notes.txt', 40)
       window.__shardBack()
       const all = await files()
       const open = (name) => window.pywebview.api.open_in_app(all.find((f) => f.name === name).id)
