@@ -7,6 +7,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { chromium } from 'playwright-core'
+import { sendFromPage } from './send-page.mjs'
 
 if (process.env.GITHUB_ACTIONS !== 'true') throw new Error("Only for GitHub's runners")
 const [exe, shots] = process.argv.slice(2).map((p) => resolve(p))
@@ -157,6 +158,33 @@ try {
   check('the window never leaves SharD', stayed() && (await page.evaluate(() => !!window.pywebview?.api && !!document.querySelector('#root'))))
   await shot('still-shard')
   await page.reload()
+  // QuickSharDs: a link made in the app, files sent from Edge
+  await button('Sharing').click()
+  await button('Receive files').click()
+  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Goa trip photos')
+  await page.getByLabel('Ask for a password').check()
+  await page.getByLabel('Link password').fill('sunny beach')
+  await shot('receive-files')
+  await button('Create link').click()
+  const link = await page.getByRole('textbox', { name: 'QuickSharDs link' }).inputValue()
+  await button('Close').click()
+  const title = await sendFromPage({
+    browser: 'msedge', discord, link, password: 'sunny beach', from: 'Priya', files: ['installer/macos/icon.png', 'README.md'],
+    shot: `${shots}/${String(++n).padStart(2, '0')}-send-page.jpg`,
+  })
+  check(`the page says who gets the files (${title})`, title === 'Send files to Nelly')
+  await button('Check now').click()
+  await page.getByText('2 files,').waitFor()
+  await page.getByText('What came in').click()
+  await shot('received')
+  await button('Open folder').click()
+  await page.getByText('icon.png').first().waitFor()
+  await button('Sharing').click()
+  await button('Turn off Goa trip photos').click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Turn off' }).click()
+  await page.getByText('is turned off').waitFor()
+  check('files sent through a link arrive', true)
+
   // everything chosen during setup can be changed in Settings
   await button('Settings').click()
   await button('Use this PC instead').click()

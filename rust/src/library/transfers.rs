@@ -319,6 +319,12 @@ impl TransferManager {
         Ok(self.public_of(&st, job))
     }
 
+    /// Names (folded) of uploads on their way into a folder.
+    pub fn pending_names(&self, folder_id: &str) -> HashSet<String> {
+        let st = self.state.lock().unwrap();
+        st.jobs.values().filter(|j| j.kind == "upload" && j.state != "done" && j.folder_id == folder_id).map(|j| util::fold(&j.name)).collect()
+    }
+
     pub fn job(&self, id: &str) -> Option<Job> {
         self.state.lock().unwrap().jobs.get(id).cloned()
     }
@@ -731,7 +737,7 @@ impl TransferManager {
         let q = util::quoted(&job.name);
         match (job.kind.as_str(), job.origin.as_str()) {
             ("upload", "link") => lib.record("link_saved", &format!("Saved {q} ({size}) from a shared link"), json!({"files": [job.file_id]})),
-            ("upload", "sync") => {}
+            ("upload", "sync" | "receive") => {} // logged where they come from
             ("upload", "youtube") => lib.record("upload", &format!("Imported {q} ({size}) from YouTube"), json!({"files": [job.file_id]})),
             ("upload", _) => lib.record("upload", &format!("Uploaded {q} ({size})"), json!({"files": [job.file_id]})),
             ("download", _) => {

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://discord.com; base-uri 'none'; form-action 'none'" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="robots" content="noindex" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Send files with QuickSharDs</title>
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="page.js"></script>
+  </head>
+  <body>
+    <main>
+      <p class="brand"><img src="icon.svg" alt="" width="28" height="28" /> QuickSharDs</p>
+
+      <section id="message" hidden>
+        <h1></h1>
+        <p></p>
+      </section>
+
+      <form id="locked" hidden>
+        <h1>This link has a password</h1>
+        <p>The person who sent you the link can tell you what it is.</p>
+        <label for="password">Password</label>
+        <div class="row">
+          <input id="password" type="password" autocomplete="off" required />
+          <button class="primary">Open</button>
+        </div>
+        <p id="wrong" class="problem" role="alert"></p>
+      </form>
+
+      <section id="send" hidden>
+        <h1 id="title"></h1>
+        <p id="about"></p>
+        <label for="from">Your name <span>(optional)</span></label>
+        <input id="from" type="text" maxlength="60" autocomplete="name" />
+        <div id="drop">
+          <p class="wide">Drop files or folders here</p>
+          <label class="primary" for="pick">Choose files</label>
+          <input id="pick" type="file" multiple />
+        </div>
+        <p id="state" role="status"></p>
+        <ul id="files"></ul>
+        <p class="fine">
+          Files are encrypted on this device before they leave it. Only the person who made this link can open them. You can't see what others sent, and they can't
+          see yours.
+        </p>
+      </section>
+
+      <noscript><p>This page needs JavaScript to encrypt your files.</p></noscript>
+    </main>
+    <footer>Sent with <a href="https://github.com/AnasuryaNalinkanth/SharD" rel="noreferrer">SharD</a>, free and open source</footer>
+  </body>
+</html>

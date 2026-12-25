@@ -267,6 +267,9 @@ fn post_message(s: &mut FakeState, base: &str, cid: &str, headers: &HeaderMap, b
     s.blobs.insert(key.clone(), data);
     let mut msg = json!({"id": mid, "channel_id": cid, "author": {"id": author}, "content": "",
                          "attachments": [{"id": mid, "filename": filename, "size": size, "url": format!("{base}/cdn{key}")}]});
+    if let Some(name) = payload.get("username") {
+        msg["author"]["username"] = name.clone();
+    }
     if let Some(w) = webhook {
         msg["webhook_id"] = json!(w);
     }

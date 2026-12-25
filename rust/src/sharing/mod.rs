@@ -8,6 +8,7 @@
 //! Recipients preview pieces and "Add to my SharD" through their own storage.
 
 pub mod link_keys;
+pub mod receive;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
