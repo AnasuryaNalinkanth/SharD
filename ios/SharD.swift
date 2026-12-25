@@ -271,6 +271,11 @@ extension Main {
         answer.httpMethod = "POST"
         answer.httpBody = Data("{}".utf8)
         while true {
+            // a script sent into the empty page before SharD's would be lost
+            guard let page = web, page.url?.host == home?.host, !page.isLoading else {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                continue
+            }
             guard let (step, _) = try? await URLSession.shared.data(for: answer), let web else {
                 try? await Task.sleep(nanoseconds: 500_000_000)
                 continue
