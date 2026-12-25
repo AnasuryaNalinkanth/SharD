@@ -1,47 +1,17 @@
-import { Check, ChevronDown, ChevronRight, Copy, Eye, Fingerprint, HardDriveDownload, KeyRound, Link2, LoaderCircle, Lock, Trash2, UserRound, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, Eye, Fingerprint, HardDriveDownload, KeyRound, Link2, LoaderCircle, Lock, Trash2, UserRound, X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
-import { formatBytes, sharing, type Contact, type FileKind, type Job, type ReceivedLink, type Share, type ShareOptions } from '../api'
+import { formatBytes, sharing, type Contact, type FileKind, type FolderInfo, type Job, type ReceivedLink, type Share, type ShareOptions } from '../api'
 import { FileIcon } from './FileIcon'
 import { Modal } from './Dialogs'
 import { ask } from './Ask'
-import { copyText } from '../copy'
-
-const DAY = 86_400
-const btn = 'inline-flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1 text-sm hover:bg-surface-2 disabled:opacity-50'
-const primary =
-  'inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50'
+import { btn, CopyButton, DAY, daysLeft, primary, when } from './LinkBits'
+import { QuickShards } from './QuickShards'
 
 function kindOf(mime: string): FileKind {
   const major = mime.split('/')[0]
   if (major === 'image' || major === 'video' || major === 'audio') return major
   if (mime === 'application/pdf' || major === 'text') return 'document'
   return 'file'
-}
-
-function when(seconds: number) {
-  return new Date(seconds * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
-}
-
-function daysLeft(expires: number) {
-  const d = Math.ceil((expires - Date.now() / 1000) / DAY)
-  return d <= 0 ? 'expires today' : d === 1 ? '1 day left' : `${d} days left`
-}
-
-function CopyButton({ text, label = 'Copy link' }: { text: string; label?: string }) {
-  const [copied, setCopied] = useState(false)
-  return (
-    <button
-      className={btn}
-      onClick={() =>
-        void copyText(text).then((ok) => {
-          setCopied(ok)
-          window.setTimeout(() => setCopied(false), 2000)
-        })
-      }
-    >
-      {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />} {copied ? 'Copied' : label}
-    </button>
-  )
 }
 
 const EXPIRY_CHOICES = [1, 3, 7, 14, 30]
@@ -260,7 +230,22 @@ function LinkPreview({ link, index, onClose }: { link: ReceivedLink; index: numb
 /** The Sharing screen: open a link, links shared with me, links I made. */
 /** ``onSaved`` gets the upload job that stores the copy, so the app can
  * follow it and refresh Drive when it finishes. */
-export function SharingView({ notify, onSaved }: { notify: (text: string, error?: boolean) => void; onSaved: (job: Job) => void }) {
+export function SharingView({
+  notify,
+  onSaved,
+  folders,
+  receiveInto,
+  onReceiveOpened,
+  onOpenFolder,
+}: {
+  notify: (text: string, error?: boolean) => void
+  onSaved: (job: Job) => void
+  folders: FolderInfo[]
+  /** "Receive files here" was chosen on this folder */
+  receiveInto: string | null
+  onReceiveOpened: () => void
+  onOpenFolder: (id: string) => void
+}) {
   const [shares, setShares] = useState<Share[] | null>(null)
   const [received, setReceived] = useState<ReceivedLink[]>([])
   const [link, setLink] = useState('')
@@ -326,8 +311,10 @@ export function SharingView({ notify, onSaved }: { notify: (text: string, error?
 
   return (
     <div className="mx-auto max-w-3xl space-y-8">
+      <QuickShards notify={notify} folders={folders} into={receiveInto} onIntoOpened={onReceiveOpened} onOpenFolder={onOpenFolder} />
+
       <section className="space-y-2">
-        <h2 className="font-semibold">Open a link</h2>
+        <h2 className="font-semibold">Open a share link</h2>
         <form
           className="flex gap-2"
           onSubmit={(e) => {

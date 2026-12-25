@@ -41,6 +41,7 @@ import { AlbumCards, AlbumPicker, DuplicateList, Scrubber, Timeline } from './co
 import { byMonth, photoDate } from './photos'
 import { VersionDialog } from './components/Versions'
 import { SyncView } from './components/Sync'
+import { useReceiveNews } from './components/QuickShards'
 import { ShareDialog, SharingView } from './components/Sharing'
 import { StorageSettings } from './components/StorageSettings'
 import { Onboarding, SetupBanner, type SetupState } from './components/Onboarding'
@@ -156,6 +157,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
   /** a period icon in the retro themes, the usual one otherwise */
   const ic = (name: RetroIconName, modern: ReactNode, size = 16) => (retro ? <RetroIcon name={name} size={size} /> : modern)
   const [view, setView] = useState<View>('drive')
+  const [receiveInto, setReceiveInto] = useState<string | null>(null) // folder for a new QuickSharDs link
   const [securityTab, setSecurityTab] = useState<SecurityTab>('activity')
   const [files, setFiles] = useState<FileInfo[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -331,6 +333,10 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     void loadJobs()
     void refresh()
   }, [loadJobs, refresh])
+
+  // so does QuickSharDs, when someone sends a file
+  useReceiveNews(notify, syncActivity)
+  const receiveOpened = useCallback(() => setReceiveInto(null), [])
 
   const jobAction = useCallback(
     async (fn: (id: string) => Promise<Job>, id: string) => {
@@ -532,6 +538,10 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     if (action === 'star' && f)
       await optimistic([f.id], (x) => ({ ...x, starred: !f.starred }), () => api.star(f.id, !f.starred), f.starred ? 'Star removed' : `Starred ${name}`)
     if (action === 'versions' && f) setVersionsFor(f)
+    if (action === 'receive' && d) {
+      setReceiveInto(d.id)
+      setView('sharing')
+    }
     if (action === 'share') shareItems(name, f ? [f.id] : [], d ? [d.id] : [])
     if (action === 'rename' || action === 'move') setDialog({ kind: action, target: t })
     if (action === 'check' && f) {
@@ -1228,7 +1238,17 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
           ) : view === 'security' ? (
             securityTab === 'activity' ? <ActivityView /> : <SecurityView notify={notify} />
           ) : view === 'sharing' ? (
-            <SharingView notify={notify} onSaved={trackJob} />
+            <SharingView
+              notify={notify}
+              onSaved={trackJob}
+              folders={folders}
+              receiveInto={receiveInto}
+              onReceiveOpened={receiveOpened}
+              onOpenFolder={(id) => {
+                setView('drive')
+                setFolderId(id)
+              }}
+            />
           ) : view === 'sync' ? (
             <SyncView
               notify={notify}

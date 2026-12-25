@@ -109,6 +109,24 @@ press "Show my recovery key"
 press "I saved it, open SharD"
 sees "New uploads go to Discord"
 shot 0-9-ready
+# QuickSharDs: a link made in the app, files sent from Safari's engine
+press Sharing
+press "Receive files"
+paste_into Name "Goa trip photos"
+shot 0-9a-receive-files
+press "Create link"
+sees "is ready"
+press "Copy link"
+link=$(pbpaste)
+check "Copy gives the link" test "${link%%#*}" = https://anasuryanalinkanth.github.io/SharD/send/
+press Close
+FROM=Priya node installer/try/send-page.mjs webkit $discord "$shots/0-9b-send-page.jpg" "$link" installer/macos/icon.png README.md
+check "a sender's browser sends files" test $? = 0
+press "Check now"
+sees "2 files"
+shot 0-9c-received
+press "Open folder"
+sees "icon.png"
 # everything chosen during setup can be changed in Settings
 press Settings
 press "Use this Mac instead"

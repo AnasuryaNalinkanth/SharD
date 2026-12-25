@@ -258,6 +258,8 @@ pub struct Library {
     activity_timer: Mutex<Option<tokio::task::JoinHandle<()>>>,
     pub transfers: Arc<transfers::TransferManager>,
     pub sharing: Arc<crate::sharing::Sharing>,
+    /// links other people send files to
+    pub receiving: Arc<crate::sharing::receive::Receiving>,
     pub sync: Arc<sync::FolderSync>,
     pub peer: Arc<crate::peer::service::PeerService>,
     pub key_change: Arc<rekey::KeyChange>,
@@ -324,6 +326,7 @@ impl Library {
             activity_timer: Mutex::new(None),
             transfers: Arc::new(transfers::TransferManager::new(me.clone(), &engine.staging_root.parent().unwrap_or(&base).join("transfers"))),
             sharing: Arc::new(crate::sharing::Sharing::new(me.clone(), &base, net.clone())),
+            receiving: Arc::new(crate::sharing::receive::Receiving::new(me.clone(), net.clone(), engine.store.db().cloned())),
             sync: Arc::new(sync::FolderSync::new(me.clone(), &base)),
             peer: Arc::new(crate::peer::service::PeerService::new(me.clone(), &base, net.clone())),
             key_change: Arc::new(rekey::KeyChange::new(me.clone())),
@@ -372,6 +375,7 @@ impl Library {
                 self.activity.clone(),
             ));
             *b.playlists.write().unwrap() = Some(self.playlists.clone());
+            *b.receive.write().unwrap() = Some(self.receiving.store.clone());
             b
         });
         *self.backup.write().unwrap() = b;
@@ -1277,6 +1281,7 @@ impl Library {
         }
         self.transfers.close(Some(std::time::Duration::from_secs(5))).await;
         self.sharing.stop();
+        self.receiving.stop();
         self.peer.stop();
         self.chunk_cache.close();
     }
@@ -1298,6 +1303,7 @@ impl Library {
     pub fn start_services(self: &Arc<Self>) {
         self.transfers.start();
         self.sharing.start_sweeper();
+        self.receiving.start();
         self.sync.start();
         self.peer.start();
         if let Some(b) = self.backup() {

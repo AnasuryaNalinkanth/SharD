@@ -27,7 +27,8 @@ use crate::manifest::{ChunkEntry, Manifest, MediaTags, Stored};
 /// 1 (0.10.0): files + chunks.
 /// 2 (0.11.0): folders, collections (photo albums, music playlists, and any
 ///    future kind of list), recents, backup_refs.
-pub const SCHEMA_VERSION: i64 = 2;
+/// 3 (0.14.0): receive links (files other people send in) and what came in.
+pub const SCHEMA_VERSION: i64 = 3;
 
 const SCHEMA_V1: &str = "
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
@@ -103,6 +104,36 @@ CREATE TABLE IF NOT EXISTS backup_refs (
 ) STRICT;
 ";
 
+const SCHEMA_V3: &str = "
+CREATE TABLE IF NOT EXISTS receive_links (
+  id            TEXT PRIMARY KEY,
+  title         TEXT NOT NULL,
+  folder_id     TEXT NOT NULL DEFAULT '',
+  channel_id    TEXT NOT NULL,
+  webhook_id    TEXT NOT NULL,
+  webhook_token TEXT NOT NULL,
+  private_key   TEXT NOT NULL,
+  link          TEXT NOT NULL,
+  has_password  INTEGER NOT NULL DEFAULT 0,
+  max_bytes     INTEGER NOT NULL DEFAULT 0,
+  created_at    REAL NOT NULL,
+  expires_at    REAL NOT NULL,
+  closing       INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE TABLE IF NOT EXISTS receive_items (
+  link_id     TEXT NOT NULL REFERENCES receive_links(id) ON DELETE CASCADE,
+  message_id  TEXT NOT NULL,
+  send_id     TEXT NOT NULL DEFAULT '',
+  name        TEXT NOT NULL,
+  size        INTEGER NOT NULL,
+  sender      TEXT NOT NULL DEFAULT '',
+  received_at REAL NOT NULL,
+  file_id     TEXT NOT NULL DEFAULT '',
+  problem     TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (link_id, message_id)
+) STRICT, WITHOUT ROWID;
+";
+
 const FILE_COLS: &str = "id, original_filename, size_bytes, sha256, chunk_size, provider, version, encryption_scheme, \
      key_ref, wrapped_key, file_uid, folder_id, trashed_at, starred, version_of, taken_at, media, created_at";
 
@@ -162,6 +193,9 @@ impl IndexDb {
         }
         if have < 2 {
             tx.execute_batch(SCHEMA_V2)?;
+        }
+        if have < 3 {
+            tx.execute_batch(SCHEMA_V3)?;
         }
         if have < SCHEMA_VERSION {
             meta_set(&tx, "schema_version", &SCHEMA_VERSION.to_string())?;

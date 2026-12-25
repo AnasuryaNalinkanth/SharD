@@ -1743,3 +1743,30 @@ found the bot setup in Settings, so their files stayed on one computer.
   the first screen to a connected bot, then Empty trash. The Mac smoke test does
   the same setup in SharD.app and finds buttons by name instead of by place
   (`installer/macos/ui.swift`).
+
+## QuickSharDs: files sent to you (2026-12-25)
+
+Design, link and message formats, and limits: [QUICKSHARDS.md](QUICKSHARDS.md).
+
+### Built
+- `sharing/receive.rs`: makes the channel, webhook and key of a link, looks for
+  files once a minute (only while a link is open), and stores them through the
+  normal upload queue. Schema 3 (`receive_links`, `receive_items`), created
+  automatically; links are also in the #shard-index backup.
+- `web/send/`: the page senders open. No build step and no dependencies.
+  `.github/workflows/pages.yml` publishes it with GitHub Pages.
+- `components/QuickShards.tsx`: the section in Sharing and the new-link box.
+
+### Checked first
+Discord answers webhook calls from any web page (tried from a page on another
+site: the POST got through and its answer, rate-limit headers included, could be
+read). Without that, senders would have needed SharD.
+
+### Tests
+- `rust/tests/receive.rs` runs the page's own `send.js` in Node against the fake
+  Discord: contents, names and senders never reach Discord readable; password,
+  limit and last day; damaged, swapped, missing and lying files refused without
+  holding up good ones; Discord failing half way; a new PC.
+- The Windows and Mac try-outs make a link in the packaged app and send files
+  from the real page, in Edge and in WebKit (Safari's engine).
+- Not tested: real Discord.

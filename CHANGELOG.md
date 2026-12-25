@@ -3,6 +3,19 @@
 What changed in each SharD release. The full story, with test results, is in
 [docs/DEVLOG.md](docs/DEVLOG.md); what's next is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
+## Not released yet
+
+### QuickSharDs: let people send files to you
+- **Make a link, get files.** Sharing > Receive files, or right-click a folder >
+  Receive files here. Whoever has the link opens it in any browser and drops
+  files in. They don't need SharD, an account or Discord, and they can't see
+  anything you have, nor what others sent.
+- **Encrypted in their browser.** Only your SharD can open the files.
+- **You stay in charge:** 1 to 30 days, an optional password, a limit on how much
+  it takes, and Turn off at any time.
+- Files arrive while SharD is running, in the tray too. Sent while your computer
+  is off, they wait for you. A file named like one you have never replaces it.
+
 ## 0.13.0 (2026-12-24)
 
 ### Setting up, from start to finish
