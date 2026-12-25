@@ -19,6 +19,28 @@ const check = (what, ok) => {
   if (!ok) process.exitCode = 1
 }
 
+/** One page that is all one link to another site. */
+function linkPdf() {
+  const text = 'BT /F 24 Tf 40 150 Td (A page that is one link) Tj ET'
+  const objects = [
+    '<</Type/Catalog/Pages 2 0 R>>',
+    '<</Type/Pages/Kids[3 0 R]/Count 1>>',
+    '<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 300]/Contents 4 0 R/Resources<</Font<</F 5 0 R>>>>/Annots[6 0 R]>>',
+    `<</Length ${text.length}>>stream\n${text}\nendstream`,
+    '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>',
+    '<</Type/Annot/Subtype/Link/Rect[0 0 400 300]/A<</S/URI/URI(https://example.com/)>>>>',
+  ]
+  let pdf = '%PDF-1.4\n'
+  const at = objects.map((o, i) => {
+    const start = pdf.length
+    pdf += `${i + 1} 0 obj${o}\nendobj\n`
+    return `${String(start).padStart(10, '0')} 00000 n \n`
+  })
+  const xref = pdf.length
+  pdf += `xref\n0 7\n0000000000 65535 f \n${at.join('')}trailer<</Size 7/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF`
+  return Buffer.from(pdf, 'latin1')
+}
+
 const fake = spawn(process.execPath, ['installer/try/fake-discord.cjs', '9911'], { stdio: 'inherit' })
 // an administrator's WebView2 (these runners) takes this from the registry, not from the environment
 execFileSync('reg', ['add', 'HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments', '/v', 'SharD.exe', '/d', '--remote-debugging-port=9222', '/f'], { stdio: 'ignore' })
@@ -122,6 +144,24 @@ try {
   await shot('empty-the-trash')
   await page.getByRole('dialog').getByRole('button').last().click()
   await page.getByText('notes.txt').first().waitFor({ state: 'detached' })
+  // a link inside somebody's PDF must not take the window to another site
+  await button('Drive').click()
+  await page.locator('input[type=file]').first().setInputFiles({ name: 'link.pdf', mimeType: 'application/pdf', buffer: linkPdf() })
+  await page.getByText('link.pdf').first().waitFor()
+  await sleep(3000) // its thumbnail
+  await page.getByText('link.pdf').first().click()
+  await page.locator('iframe[title="link.pdf"]').waitFor()
+  await sleep(4000)
+  await shot('pdf')
+  await page.locator('iframe[title="link.pdf"]').click()
+  await sleep(2000)
+  const stayed = () => page.url().startsWith(origin) && page.frames().every((f) => !f.url().includes('example.com'))
+  check('a link in a PDF does not load in the window', stayed())
+  await page.evaluate(() => void (location.href = 'https://example.com/')).catch(() => {})
+  await sleep(2000)
+  check('the window never leaves SharD', stayed() && (await page.evaluate(() => !!window.pywebview?.api && !!document.querySelector('#root'))))
+  await shot('still-shard')
+  await page.reload()
   // everything chosen during setup can be changed in Settings
   await account('Settings')
   await button('Use this PC instead').click()

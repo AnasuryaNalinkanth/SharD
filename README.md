@@ -320,6 +320,15 @@ safely (video, audio, PDF, plain text, common images); anything else, such
 as HTML or SVG, is sent as plain bytes so a stored file can never run as a
 page inside the app.
 
+The app window only ever shows SharD: web links open in the browser. Requests
+that don't name 127.0.0.1 or localhost are refused.
+
+Known limits: the encryption key and the bot token are stored unencrypted in
+SharD's data folder, so anything running as you can read them. Whoever has a
+share link can also delete it or post to its channel, because Discord webhooks
+allow that; they can't change what it delivers without SharD noticing. Updates
+are checked against the checksum GitHub publishes, not a separate signature.
+
 ## Configuration
 
 Power users can override `CHUNK_SIZE_BYTES`, `LOCAL_OBJECT_LIMIT_BYTES`,

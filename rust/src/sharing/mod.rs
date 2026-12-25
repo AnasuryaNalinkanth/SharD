@@ -3,6 +3,8 @@
 //! re-encrypted with a fresh link key and posted through the webhook; a
 //! sealed bundle lists the files. The link is
 //! `shard://link/<webhook id>/<webhook token>/<bundle id>#<key>`.
+//! Everyone with the link has its key and can edit what the webhook posted, so
+//! the key itself vouches for the bundle (see `seal_key`).
 //! Recipients preview pieces and "Add to my SharD" through their own storage.
 
 pub mod link_keys;
@@ -76,6 +78,51 @@ pub fn parse_link(text: &str) -> Result<(String, String, String, Vec<u8>)> {
     Ok((h, t, b, key))
 }
 
+/// Keys that vouch for their bundle start with this many zero bits. A link made
+/// before 0.14 has a random key, which looks like that once in a million.
+const SEAL_BITS: u32 = 20;
+const SEAL_CONTEXT: &[u8] = b"shard:link-seal:v1";
+
+fn vouches(key: &[u8]) -> bool {
+    key.len() == KEY_BYTES && u32::from_be_bytes([key[0], key[1], key[2], key[3]]).leading_zeros() >= SEAL_BITS
+}
+
+/// Everything in the bundle except its seal and the message ids, which are
+/// only known once the pieces are posted (pieces are checked by SHA-256).
+fn seal_digest(bundle: &Map<String, Value>) -> [u8; 32] {
+    let mut b = bundle.clone();
+    b.shift_remove("seal");
+    for f in b.get_mut("files").and_then(|f| f.as_array_mut()).into_iter().flatten() {
+        for c in f.get_mut("chunks").and_then(|c| c.as_array_mut()).into_iter().flatten() {
+            if let Some(c) = c.as_object_mut() {
+                c.shift_remove("message_id");
+            }
+        }
+    }
+    Sha256::digest(Value::Object(b).to_string().as_bytes()).into()
+}
+
+fn sealed_key(seed: &[u8], digest: &[u8; 32]) -> [u8; KEY_BYTES] {
+    Sha256::new().chain_update(SEAL_CONTEXT).chain_update(seed).chain_update(digest).finalize().into()
+}
+
+/// The key for a link to `bundle`, and the `seal` to put in it. The key is a
+/// hash of the bundle and a secret seed: whoever has the link can check that
+/// the bundle is the owner's, and can't make another one that fits. Links keep
+/// their form, so older versions open them too.
+pub fn seal_key(bundle: &Map<String, Value>) -> ([u8; KEY_BYTES], String) {
+    let digest = seal_digest(bundle);
+    let mut seed = util::random_bytes::<40>();
+    for n in 0u64.. {
+        seed[32..].copy_from_slice(&n.to_be_bytes());
+        let key = sealed_key(&seed, &digest);
+        if vouches(&key) {
+            return (key, b64u(&seed));
+        }
+    }
+    unreachable!("one key in a million fits")
+}
+
 pub fn seal_bundle(key: &[u8], bundle: &Value) -> Vec<u8> {
     let body = serde_json::to_vec(bundle).unwrap();
     [BUNDLE_MAGIC, &crypto::seal_with(&crypto::aes(key), &body, BUNDLE_AAD)].concat()
@@ -92,6 +139,12 @@ pub fn open_bundle(key: &[u8], blob: &[u8]) -> Result<Map<String, Value>> {
         Ok(Value::Object(m)) => m,
         _ => return Err(Error::User("This link's key doesn't match (it may have been copied incompletely)".into())),
     };
+    if vouches(key) {
+        let seed = unb64u(util::as_str(bundle.get("seal"))).unwrap_or_default();
+        if sealed_key(&seed, &seal_digest(&bundle)) != key {
+            return Err(Error::User("Someone changed what this link points to, so SharD won't open it. Ask for a new link.".into()));
+        }
+    }
     let v = bundle.get("v").and_then(|v| v.as_i64()).unwrap_or(0);
     if !(v == 1 || v == 2) || !util::is_id(util::as_str(bundle.get("share_id"))) {
         return Err(Error::User("This link was made by a newer SharD".into()));
@@ -324,42 +377,46 @@ impl Sharing {
 
         let (host, guild) = self.host()?;
         let share_id = util::new_id();
-        let key = util::random_bytes::<KEY_BYTES>();
+        let mut files = Vec::new();
+        for (i, (fid, arc, m)) in manifests.iter().enumerate() {
+            let pieces: Vec<Value> = m.chunks.iter().map(|c| json!({"sequence": c.sequence, "offset": c.offset, "length": c.length, "sha256": c.sha256})).collect();
+            let thumb = if i < MAX_LINK_THUMBS { lib.thumbs.read(fid).map(|b| json!(util::b64(&b))) } else { None };
+            files.push(json!({
+                "name": m.original_filename, "path": arc, "uid": if i == 0 { share_id.clone() } else { format!("{share_id}.{i}") },
+                "size": m.size_bytes, "sha256": m.sha256,
+                "chunk_size": m.chunk_size, "chunks": pieces, "mime": guess_mime(&m.original_filename),
+                "thumbnail": thumb.unwrap_or(Value::Null),
+            }));
+        }
+        let created = self.now();
+        let mut bundle = json!({
+            "v": 2, "share_id": share_id, "title": title, "files": files, "from": lib.owner_name.read().unwrap().clone(),
+            "to": recipient, "created_at": created, "expires_at": created + days as f64 * DAY,
+        });
+        let unsealed = bundle.as_object().cloned().unwrap_or_default();
+        let (key, seal) = crate::engine::cpu(move || seal_key(&unsealed)).await;
+        bundle["seal"] = json!(seal);
         let channel = host.create_link_channel(&guild).await?;
         let made: Result<(String, String, Value, String)> = async {
             let (hook_id, hook_token) = host.create_webhook(&channel).await?;
             let hook = self.hook(&hook_id, &hook_token)?;
-            let mut files = Vec::new();
             let mut done = 0;
-            for (i, (fid, arc, m)) in manifests.iter().enumerate() {
-                let uid = if i == 0 { share_id.clone() } else { format!("{share_id}.{i}") };
+            for (i, (_, _, m)) in manifests.iter().enumerate() {
                 let source = engine.adapter_for(m)?;
                 let mine = cipher_for(m, engine.keyring())?;
-                let out = FileCipher::new(&key, &uid);
-                let mut pieces = Vec::new();
-                for c in &m.chunks {
+                let out = FileCipher::new(&key, util::as_str(bundle["files"][i].get("uid")));
+                for (j, c) in m.chunks.iter().enumerate() {
                     let data = read_chunk(source.as_ref(), c, mine.clone(), engine.retry).await?;
                     let blob = Bytes::from(out.encrypt(c.sequence, &data));
                     drop(data);
                     let mid = with_retries(LINK_RETRY, || hook.post(blob.clone())).await?;
-                    pieces.push(json!({"sequence": c.sequence, "offset": c.offset, "length": c.length, "sha256": c.sha256, "message_id": mid}));
+                    bundle["files"][i]["chunks"][j]["message_id"] = json!(mid);
                     done += 1;
                     if let Some(cb) = on_progress {
                         cb(done, total_chunks);
                     }
                 }
-                let thumb = if i < MAX_LINK_THUMBS { lib.thumbs.read(fid).map(|b| json!(util::b64(&b))) } else { None };
-                files.push(json!({
-                    "name": m.original_filename, "path": arc, "uid": uid, "size": m.size_bytes, "sha256": m.sha256,
-                    "chunk_size": m.chunk_size, "chunks": pieces, "mime": guess_mime(&m.original_filename),
-                    "thumbnail": thumb.unwrap_or(Value::Null),
-                }));
             }
-            let created = self.now();
-            let bundle = json!({
-                "v": 2, "share_id": share_id, "title": title, "files": files, "from": lib.owner_name.read().unwrap().clone(),
-                "to": recipient, "created_at": created, "expires_at": created + days as f64 * DAY,
-            });
             let sealed = Bytes::from(seal_bundle(&key, &bundle));
             if sealed.len() > MAX_BUNDLE_BYTES {
                 return Err(Error::User("That is too much for one link. Share fewer files or a smaller folder.".into()));

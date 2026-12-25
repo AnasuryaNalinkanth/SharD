@@ -42,6 +42,8 @@ pub const RECENT_LIMIT: usize = 100;
 pub const ACTIVITY_BACKUP_DELAY: f64 = 30.0;
 pub const MAX_NAME_LEN: usize = 200;
 pub const OPEN_EXTERNALLY: [&str; 3] = ["video", "audio", "image"];
+/// Pictures that can hold scripts, and playlists that point players at any address.
+const NEVER_OPEN: [&str; 13] = ["svg", "svgz", "m3u", "m3u8", "m4u", "mxu", "pls", "asx", "nsc", "ram", "wax", "wmx", "wvx"];
 
 /// Keep only a safe display name: no folders, control or reserved chars.
 pub fn clean_filename(name: &str) -> String {
@@ -970,6 +972,10 @@ impl Library {
         let info = self.get(id)?;
         if !OPEN_EXTERNALLY.contains(&info.kind.as_str()) {
             return Err(Error::Invalid("Only videos, music and pictures can be opened in another app".into()));
+        }
+        let ext = info.name.rsplit('.').next().unwrap_or("").to_lowercase();
+        if NEVER_OPEN.contains(&ext.as_str()) {
+            return Err(Error::Invalid(format!("SharD doesn't open .{ext} files in other apps, because they can run code or load things from the internet. Download it if you trust it.")));
         }
         std::fs::create_dir_all(folder)?;
         let now = util::now();

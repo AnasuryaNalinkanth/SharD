@@ -262,7 +262,25 @@ pub fn router(api: Arc<Api>) -> Router {
     r.layer(middleware::from_fn_with_state(api.clone(), guard)).with_state(api)
 }
 
+/// Requests must name this computer. A website that points its own name at
+/// 127.0.0.1 (DNS rebinding) still sends its own name here.
+fn local_host(h: &HeaderMap) -> bool {
+    let host = h.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let name = host.rsplit_once(':').map_or(host, |(n, port)| if port.bytes().all(|c| c.is_ascii_digit()) { n } else { host });
+    name == "127.0.0.1" || name.eq_ignore_ascii_case("localhost")
+}
+
+/// The app's page runs only its own scripts, talks only to this server and
+/// shows only this server's pages inside itself (a PDF can't lead elsewhere).
+const APP_CSP: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; \
+img-src 'self' data: blob: https://cdn.discordapp.com; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' blob:; \
+frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const PAGE_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
 async fn guard(State(api): S, req: Request, next: Next) -> Response {
+    if !local_host(req.headers()) {
+        return (StatusCode::FORBIDDEN, axum::Json(json!({"detail": "Forbidden"}))).into_response();
+    }
     if req.uri().path().starts_with("/api/") {
         let given = req.headers().get(TOKEN_HEADER).and_then(|v| v.to_str().ok()).map(|s| s.to_string()).or_else(|| {
             req.uri().query().and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("t=").map(|v| percent_decode(v))))
@@ -276,6 +294,7 @@ async fn guard(State(api): S, req: Request, next: Next) -> Response {
     let h = resp.headers_mut();
     h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
     h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
+    h.insert("x-frame-options", HeaderValue::from_static("SAMEORIGIN"));
     resp
 }
 
@@ -322,6 +341,9 @@ async fn spa(State(api): S, req: Request) -> Response {
     };
     let mut r = Response::new(Body::from(file.contents()));
     r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_str(&mime).unwrap());
+    if name.ends_with(".html") {
+        r.headers_mut().insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(APP_CSP));
+    }
     if name.starts_with("assets") {
         r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=31536000, immutable"));
     }
@@ -391,6 +413,7 @@ fn page(title: &str, body: &str, good: bool) -> Response {
     let mut r = Html(html).into_response();
     *r.status_mut() = if good { StatusCode::OK } else { StatusCode::BAD_REQUEST };
     r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    r.headers_mut().insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(PAGE_CSP));
     r
 }
 
@@ -804,10 +827,12 @@ async fn thumbnail(State(api): S, P(id): P<String>) -> R {
 }
 
 /// Types the viewer may show inline; anything else is plain bytes, so a
-/// stored file can never run as a page of the app.
+/// stored file can never run as a page of the app. For a link's files the type
+/// is whatever the sender wrote.
 pub fn safe_inline_type(mime: &str) -> String {
     const INLINE: [&str; 10] = ["application/pdf", "text/plain", "text/csv", "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif", "image/x-icon"];
-    if INLINE.contains(&mime) || mime.starts_with("video/") || mime.starts_with("audio/") {
+    let media = mime.strip_prefix("video/").or_else(|| mime.strip_prefix("audio/"));
+    if INLINE.contains(&mime) || media.is_some_and(|m| !m.is_empty() && m.bytes().all(|c| c.is_ascii_alphanumeric() || b"-+._".contains(&c))) {
         mime.to_string()
     } else {
         "application/octet-stream".into()
