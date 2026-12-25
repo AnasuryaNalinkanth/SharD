@@ -115,10 +115,18 @@ try {
 
   device = (await _android.devices())[0]
   open = async () => {
-    const p = await (await device.webView({ pkg })).page()
-    p.setDefaultTimeout(30_000)
-    p.on('pageerror', (e) => check(`no script errors (${e.message})`, false))
-    return p
+    for (let i = 0; ; i++) {
+      try {
+        const p = await (await device.webView({ pkg })).page()
+        await p.evaluate(() => document.readyState)
+        p.setDefaultTimeout(30_000)
+        p.on('pageerror', (e) => check(`no script errors (${e.message})`, false))
+        return p
+      } catch (e) {
+        if (i === 20) throw e
+        await sleep(1000) // still the page of the app that was just closed
+      }
+    }
   }
   page = await open()
   const button = (name) => page.getByRole('button', { name, exact: true })
@@ -160,6 +168,7 @@ try {
   await page.getByText('Your Drive is empty').waitFor()
 
   await part('file picker', async () => {
+    console.log(sh('ls -l /sdcard/Download'))
     // a file chosen in Android's own picker
     await button('New').click()
     await page.getByRole('menuitem', { name: 'Upload files' }).click()
@@ -167,9 +176,10 @@ try {
     await shot('file-picker')
     // "Recent" can miss a file that was only just copied to the phone; Downloads shows the folder itself
     sh(`input tap ${(await find('Show roots')).join(' ')}`)
-    await sleep(1500)
+    await sleep(5000) // the list fills in bit by bit
+    await shot('file-picker-places')
     sh(`input tap ${(await find('Downloads')).join(' ')}`)
-    await sleep(1500)
+    await sleep(3000)
     await shot('file-picker-downloads')
     sh(`input tap ${(await find('picture.png')).join(' ')}`)
     await page.getByText('picture.png').first().waitFor()

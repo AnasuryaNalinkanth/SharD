@@ -446,11 +446,13 @@ export function MusicView({
         <Music2 size={44} strokeWidth={1.4} className="text-fg-2" aria-hidden />
         <p className="font-medium">No music yet</p>
         <p className="max-w-sm text-sm text-fg-2">
-          Upload MP3, M4A, FLAC, Ogg or WAV files (whole album folders work too), or bring songs in from YouTube. Titles, artists, albums and covers are read from the files.
+          {isPhone ? 'Upload MP3, M4A, FLAC, Ogg or WAV files.' : 'Upload MP3, M4A, FLAC, Ogg or WAV files (whole album folders work too), or bring songs in from YouTube.'} Titles, artists, albums and covers are read from the files.
         </p>
-        <button onClick={onImport} className="mt-1 flex items-center gap-2 rounded-lg border border-line px-3 py-1.5 text-sm hover:bg-surface-2">
-          <MonitorPlay size={16} aria-hidden /> Import from YouTube
-        </button>
+        {!isPhone && (
+          <button onClick={onImport} className="mt-1 flex items-center gap-2 rounded-lg border border-line px-3 py-1.5 text-sm hover:bg-surface-2">
+            <MonitorPlay size={16} aria-hidden /> Import from YouTube
+          </button>
+        )}
       </div>
     )
   } else if (tab === 'songs') {

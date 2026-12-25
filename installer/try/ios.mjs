@@ -66,11 +66,15 @@ const guide = createServer((req, res) => {
   let body = ''
   req.on('data', (d) => (body += d))
   req.on('end', () => {
-    asked?.(JSON.parse(body || '{}'))
+    const answer = JSON.parse(body)
+    // the first thing a freshly opened app says is an empty answer
+    if ('value' in answer || 'error' in answer) asked?.(answer)
+    else asked?.({ error: 'SharD was opened again meanwhile' })
     asked = null
-    send = (step) => res.end(step)
+    const step = (text) => res.end(text)
+    send = step
     // the app may be closed, or iOS may give up, while there is no step
-    res.on('close', () => !res.writableEnded && (send = null))
+    res.on('close', () => send === step && (send = null))
   })
 }).listen(9912, '127.0.0.1')
 const run = async (step, seconds = 60) => {
@@ -89,7 +93,10 @@ const run = async (step, seconds = 60) => {
   if (error) throw new Error(error)
   return value
 }
-const launch = () => simctl('launch', '--terminate-running-process', phone, id)
+const launch = async () => {
+  simctl('launch', '--terminate-running-process', phone, id)
+  await sleep(500) // notice that the old one hung up
+}
 
 const wav = (seconds) => `(() => {
   const size = 8000 * ${seconds}, b = new DataView(new ArrayBuffer(44 + size))
@@ -117,7 +124,7 @@ const part = async (name, steps) => {
   } catch (e) {
     check(`${name}: ${e.message}`, false)
     await shot(`failed-${name.replaceAll(' ', '-')}`)
-    launch()
+    await launch()
   }
 }
 
@@ -126,7 +133,7 @@ try {
   simctl('boot', phone)
   simctl('bootstatus', phone, '-b')
   simctl('install', phone, app)
-  launch()
+  await launch()
 
   await run(`await text('Welcome to SharD', 60)`, 180)
   await shot('discord-application')
@@ -157,7 +164,7 @@ try {
   await fetch(`${discord}/__join`, { method: 'POST' })
   await run(`await press('Add the bot to my server'); await text('Save your recovery key', 40)`)
   await shot('recovery-key')
-  launch() // the browser with Discord's page is still on top; a person presses Done
+  await launch() // the browser with Discord's page is still on top; a person presses Done
   await run(`
     await text('Save your recovery key', 40)
     await press('Show my recovery key')
@@ -218,7 +225,7 @@ try {
     await shot('share-sheet')
   })
   await part('restart', async () => {
-    launch()
+    await launch()
     await run(`await text('notes.txt', 40)`)
     check('signed in with the same files after a restart', true)
   })
