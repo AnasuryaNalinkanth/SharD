@@ -37,6 +37,8 @@ What changed in each SharD release. The full story, with test results, is in
   Windows account, and on a Mac it is in your Keychain. A token you saved before
   moves over by itself. If your computer can't open it later, SharD says so and
   asks for it again.
+- **Cancelling a download always counts,** also while your antivirus is checking
+  the file or in the instant its warning appears. Before, the cancel could be lost.
 
 ### Photos and videos lose their metadata
 - **Location, camera, author, dates and editing details are removed from every

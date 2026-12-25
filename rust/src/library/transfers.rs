@@ -638,9 +638,22 @@ impl TransferManager {
                     });
                 }
             }
-            let mut st = self.state.lock().unwrap();
-            st.current = None;
-            st.cancel.remove(&id);
+            // a cancel can arrive just as the job stops by itself (held, failed)
+            loop {
+                let late = {
+                    let mut st = self.state.lock().unwrap();
+                    let asked = st.cancel.remove(&id);
+                    let job = st.jobs.get(&id).filter(|j| asked && !FINISHED.contains(&j.state.as_str())).cloned();
+                    if job.is_none() {
+                        st.current = None;
+                    } else {
+                        st.queue.retain(|q| *q != id);
+                    }
+                    job
+                };
+                let Some(job) = late else { break };
+                self.discard(&job).await;
+            }
         }
         if moving {
             crate::power::busy(false);
@@ -924,7 +937,12 @@ impl TransferManager {
     /// Only for files made by other people; the person's own are never scanned.
     fn ask_antivirus(&self, job: &Job, path: &Path, name: &str) -> Result<()> {
         let scan = *self.scanner.lock().unwrap();
-        if job.keep_anyway || util::blocking(|| scan(path, name)) == Verdict::Fine {
+        if job.keep_anyway {
+            return Ok(());
+        }
+        let verdict = util::blocking(|| scan(path, name));
+        self.check(&job.id)?; // a scan can take a while: cancelled meanwhile?
+        if verdict == Verdict::Fine {
             return Ok(());
         }
         Err(Error::Flagged(format!("Your antivirus says {} is harmful.", util::quoted(name))))
