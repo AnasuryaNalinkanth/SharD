@@ -234,6 +234,9 @@ pub fn router(api: Arc<Api>) -> Router {
         // sharing
         .route("/api/shares", get(list_shares).post(create_many))
         .route("/api/shares/{id}", delete(revoke_share))
+        .route("/api/receive", get(list_receive).post(create_receive))
+        .route("/api/receive/check", post(check_receive))
+        .route("/api/receive/{id}", delete(close_receive))
         .route("/api/sharing/me", get(sharing_me))
         .route("/api/contacts", get(contacts).post(add_contact).delete(remove_contact))
         .route("/api/links/open", post(open_link))
@@ -1261,7 +1264,7 @@ async fn create_share(State(api): S, P(id): P<String>, b: Bytes) -> R {
     let b: ShareIn = body(&b)?;
     b.check()?;
     let lib = api.lib()?;
-    *lib.owner_name.write().unwrap() = api.state.owner_name();
+    api.state.name_owner(&lib);
     status(201, lib.sharing.create_many(&[id], &[], b.days, opt(&b.password), opt(&b.to), None).await.map_err(share_err)?)
 }
 
@@ -1275,13 +1278,56 @@ async fn create_many(State(api): S, b: Bytes) -> R {
         check_id(i)?;
     }
     let lib = api.lib()?;
-    *lib.owner_name.write().unwrap() = api.state.owner_name();
+    api.state.name_owner(&lib);
     status(201, lib.sharing.create_many(&b.files, &b.folders, b.days, opt(&b.password), opt(&b.to), None).await.map_err(share_err)?)
+}
+
+async fn list_receive(State(api): S) -> R {
+    ok(api.lib()?.receiving.list().map_err(share_err)?)
+}
+
+#[derive(Deserialize, Default)]
+struct ReceiveIn {
+    #[serde(default)]
+    title: String,
+    /// absent: a folder named after the link
+    folder_id: Option<String>,
+    #[serde(default = "thirty")]
+    days: i64,
+    password: Option<String>,
+    #[serde(default)]
+    max_bytes: u64,
+}
+
+async fn create_receive(State(api): S, b: Bytes) -> R {
+    let b: ReceiveIn = need(&b)?;
+    len_ok(&b.title, 1, 80)?;
+    if b.password.as_ref().is_some_and(|p| p.chars().count() > 200) {
+        return Err(ApiError::new(422, "Invalid request: too long"));
+    }
+    if let Some(f) = b.folder_id.as_ref().filter(|f| !f.is_empty()) {
+        check_id(f)?;
+    }
+    let lib = api.lib()?;
+    api.state.name_owner(&lib);
+    status(201, lib.receiving.create(&b.title, b.folder_id.as_deref(), b.days, opt(&b.password), b.max_bytes).await.map_err(share_err)?)
+}
+
+/// "Check now": look for files, then answer like the list.
+async fn check_receive(State(api): S) -> R {
+    let lib = api.lib()?;
+    lib.receiving.check().await.map_err(share_err)?;
+    ok(lib.receiving.list().map_err(share_err)?)
+}
+
+async fn close_receive(State(api): S, P(id): P<String>, Query(q): Query<HashMap<String, String>>) -> R {
+    api.lib()?.receiving.close(&id, q.get("force").is_some_and(|f| f == "1")).await.map_err(share_err)?;
+    no_content()
 }
 
 async fn sharing_me(State(api): S) -> R {
     let lib = api.lib()?;
-    *lib.owner_name.write().unwrap() = api.state.owner_name();
+    api.state.name_owner(&lib);
     ok(lib.sharing.my_id()?)
 }
 

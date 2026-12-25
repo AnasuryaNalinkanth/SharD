@@ -28,7 +28,8 @@ use crate::engine::chunking::{split_file, SplitOpts};
 use crate::engine::reconstruction::{move_into_place, restore_resumable};
 use crate::engine::{delete_refs, DynSource};
 use crate::error::{Error, Result};
-use crate::manifest::{expected_chunk_count, ChunkEntry};
+use crate::guard::{self, Scanner, Verdict};
+use crate::manifest::{expected_chunk_count, ChunkEntry, SharedBy};
 use crate::media::strip;
 use crate::util;
 
@@ -83,6 +84,8 @@ pub struct Job {
     #[serde(default)]
     pub origin: String,
     #[serde(default)]
+    pub shared_by: Option<SharedBy>,
+    #[serde(default)]
     pub dest: String,
     #[serde(default)]
     pub items: Vec<ZipItem>,
@@ -97,6 +100,9 @@ pub struct Job {
     /// The date the file itself gave, read before that.
     #[serde(default)]
     pub taken_at: Option<f64>,
+    /// the person wants it although the antivirus flagged it
+    #[serde(default)]
+    pub keep_anyway: bool,
 }
 
 fn queued() -> String {
@@ -127,12 +133,14 @@ impl Job {
             entries: vec![],
             folder_id: String::new(),
             origin: String::new(),
+            shared_by: None,
             dest: String::new(),
             items: vec![],
             direct_bytes: 0,
             direct_from: String::new(),
             metadata: String::new(),
             taken_at: None,
+            keep_anyway: false,
         }
     }
 
@@ -182,6 +190,8 @@ pub struct TransferManager {
     library: Weak<Library>,
     pub root: PathBuf,
     pub retry: Mutex<TransferRetry>,
+    /// how downloads made by other people are checked (tests put their own here)
+    pub scanner: Mutex<Scanner>,
     state: Mutex<State>,
     kick: Notify,
     worker: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -194,6 +204,7 @@ impl TransferManager {
             library,
             root: root.to_path_buf(),
             retry: Mutex::new(TransferRetry::default()),
+            scanner: Mutex::new(guard::scan),
             state: Mutex::new(State { closed: true, ..Default::default() }),
             kick: Notify::new(),
             worker: Mutex::new(None),
@@ -329,6 +340,12 @@ impl TransferManager {
         Ok(self.public_of(&st, job))
     }
 
+    /// Names (folded) of uploads on their way into a folder.
+    pub fn pending_names(&self, folder_id: &str) -> HashSet<String> {
+        let st = self.state.lock().unwrap();
+        st.jobs.values().filter(|j| j.kind == "upload" && j.state != "done" && j.folder_id == folder_id).map(|j| util::fold(&j.name)).collect()
+    }
+
     pub fn job(&self, id: &str) -> Option<Job> {
         self.state.lock().unwrap().jobs.get(id).cloned()
     }
@@ -341,6 +358,12 @@ impl TransferManager {
     }
 
     pub fn upload(&self, job_id: &str, received: &Path, name: &str, size: u64, folder_id: &str, origin: &str) -> Result<Value> {
+        self.upload_from(job_id, received, name, size, folder_id, origin, None)
+    }
+
+    /// `upload` of a file that came from someone else.
+    #[allow(clippy::too_many_arguments)]
+    pub fn upload_from(&self, job_id: &str, received: &Path, name: &str, size: u64, folder_id: &str, origin: &str, shared_by: Option<SharedBy>) -> Result<Value> {
         let lib = self.lib()?;
         let engine = &lib.engine;
         let file_id = util::new_id();
@@ -350,6 +373,7 @@ impl TransferManager {
         job.total_chunks = expected_chunk_count(size, engine.chunk_size);
         job.folder_id = folder_id.to_string();
         job.origin = origin.to_string();
+        job.shared_by = shared_by;
         if engine.encrypt {
             let master = lib.keyring().primary();
             let (_, wrapped) = FileCipher::create(&master, &file_id);
@@ -425,13 +449,15 @@ impl TransferManager {
         Ok(self.job(id).map(|j| j.public()).unwrap_or(Value::Null))
     }
 
+    /// Try a failed job again, or keep a download the antivirus flagged.
     pub fn retry_job(&self, id: &str) -> Result<Value> {
         let out = {
             let mut st = self.state.lock().unwrap();
             let job = st.jobs.get_mut(id).ok_or_else(|| Error::NotFound(format!("Transfer {id}")))?;
-            if job.state != "failed" {
+            if job.state != "failed" && job.state != "held" {
                 return Ok(job.public());
             }
+            job.keep_anyway |= job.state == "held";
             if job.kind == "upload" && !self.src_path(id).exists() {
                 return Err(Error::Storage("The local copy of this upload is gone. Upload the file again.".into()));
             }
@@ -723,6 +749,19 @@ impl TransferManager {
                         let _ = tokio::time::timeout(end.saturating_duration_since(Instant::now()).min(Duration::from_millis(250)), n).await;
                     }
                 }
+                Err(Error::Flagged(why)) => {
+                    // finished, but left out of the person's folder until they choose
+                    self.update(&id, |j| {
+                        j.state = "held".into();
+                        j.error = Some(why);
+                        j.retry_at = None;
+                    });
+                    return;
+                }
+                Err(Error::Io(e)) if guard::removed_by_antivirus(&e) => {
+                    self.fail(&id, "Your antivirus removed this file, and SharD can't overrule it. To keep the file, allow it in your antivirus, then press Retry.", None);
+                    return;
+                }
                 Err(Error::UnknownFile(_)) => {
                     self.fail(&id, "This file was deleted from SharD.", None);
                     return;
@@ -741,7 +780,7 @@ impl TransferManager {
         let q = util::quoted(&job.name);
         match (job.kind.as_str(), job.origin.as_str()) {
             ("upload", "link") => lib.record("link_saved", &format!("Saved {q} ({size}) from a shared link"), json!({"files": [job.file_id]})),
-            ("upload", "sync") => {}
+            ("upload", "sync" | "receive") => {} // logged where they come from
             ("upload", "youtube") => lib.record("upload", &format!("Imported {q} ({size}) from YouTube"), json!({"files": [job.file_id]})),
             ("upload", _) => lib.record("upload", &format!("Uploaded {q} ({size})"), json!({"files": [job.file_id]})),
             ("download", _) => {
@@ -870,6 +909,7 @@ impl TransferManager {
             if !job.folder_id.is_empty() && lib.folders.exists(&job.folder_id) && !lib.folders.in_trash(&job.folder_id) {
                 manifest.folder_id = job.folder_id.clone();
             }
+            manifest.shared_by = job.shared_by.clone();
             engine.store.save(&job.file_id, &manifest)?;
         }
         lib.finish_add(&job.file_id, &src, job.taken_at).await;
@@ -879,6 +919,15 @@ impl TransferManager {
     fn peer_source(&self, lib: &Library, file_id: &str) -> Option<DynSource> {
         let m = lib.store().load(file_id).ok()?;
         lib.peer.own_source(file_id, &m)
+    }
+
+    /// Only for files made by other people; the person's own are never scanned.
+    fn ask_antivirus(&self, job: &Job, path: &Path, name: &str) -> Result<()> {
+        let scan = *self.scanner.lock().unwrap();
+        if job.keep_anyway || util::blocking(|| scan(path, name)) == Verdict::Fine {
+            return Ok(());
+        }
+        Err(Error::Flagged(format!("Your antivirus says {} is harmful.", util::quoted(name))))
     }
 
     async fn do_download(&self, job: &Job) -> Result<()> {
@@ -898,7 +947,13 @@ impl TransferManager {
         if let Some(p) = dest.parent() {
             fs::create_dir_all(p)?;
         }
+        if m.shared_by.is_some() {
+            self.ask_antivirus(job, &part, &m.original_filename)?;
+        }
         move_into_place(&part, &dest)?;
+        if m.shared_by.is_some() {
+            guard::mark(&dest);
+        }
         lib.peer.seeds.add(&job.file_id, &dest); // this PC can now serve the file
         Ok(())
     }
@@ -908,6 +963,7 @@ impl TransferManager {
         let (part, item) = (self.part_path(&job.id), self.item_path(&job.id));
         let _ = fs::remove_file(&part);
         let (mut base_chunks, mut base_bytes) = (0u64, 0u64);
+        let mut from_others = false;
         self.update(&job.id, |j| {
             j.done_chunks = 0;
             j.done_bytes = 0;
@@ -933,6 +989,10 @@ impl TransferManager {
             };
             let _ = fs::remove_file(&item);
             restore_resumable(&m, lib.engine.adapter_for(&m)?, &item, lib.engine.retry, lib.engine.keyring.clone(), Some(&on), peer).await?;
+            if m.shared_by.is_some() {
+                from_others = true;
+                self.ask_antivirus(job, &item, &m.original_filename)?;
+            }
             let mime = super::guess_mime(&m.original_filename);
             let packed = mime.starts_with("image/") || mime.starts_with("video/") || mime.starts_with("audio/") || mime.contains("zip") || mime.contains("compressed");
             let method = if packed { zip::CompressionMethod::Stored } else { zip::CompressionMethod::Deflated };
@@ -958,6 +1018,9 @@ impl TransferManager {
             fs::create_dir_all(p)?;
         }
         move_into_place(&part, &dest)?;
+        if from_others {
+            guard::mark(&dest);
+        }
         Ok(())
     }
 }

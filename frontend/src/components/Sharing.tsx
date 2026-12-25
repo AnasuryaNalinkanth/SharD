@@ -1,47 +1,19 @@
-import { Check, ChevronDown, ChevronRight, Copy, Eye, Fingerprint, HardDriveDownload, KeyRound, Link2, LoaderCircle, Lock, Trash2, UserRound, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, Eye, Fingerprint, HardDriveDownload, KeyRound, Link2, LoaderCircle, Lock, Trash2, TriangleAlert, UserRound, X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
-import { formatBytes, sharing, type Contact, type FileKind, type Job, type ReceivedLink, type Share, type ShareOptions } from '../api'
+import { formatBytes, sharing, type Contact, type FileKind, type FolderInfo, type Job, type ReceivedLink, type Share, type ShareOptions } from '../api'
 import { FileIcon } from './FileIcon'
 import { Modal } from './Dialogs'
 import { ask } from './Ask'
-import { copyText } from '../copy'
-
-const DAY = 86_400
-const btn = 'inline-flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1 text-sm hover:bg-surface-2 disabled:opacity-50'
-const primary =
-  'inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50'
+import { btn, CopyButton, DAY, daysLeft, primary, when } from './LinkBits'
+import { QuickShards } from './QuickShards'
+import { RISK_NAME, riskOf } from '../risk'
+import { SharedByLine } from './SharedByLine'
 
 function kindOf(mime: string): FileKind {
   const major = mime.split('/')[0]
   if (major === 'image' || major === 'video' || major === 'audio') return major
   if (mime === 'application/pdf' || major === 'text') return 'document'
   return 'file'
-}
-
-function when(seconds: number) {
-  return new Date(seconds * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
-}
-
-function daysLeft(expires: number) {
-  const d = Math.ceil((expires - Date.now() / 1000) / DAY)
-  return d <= 0 ? 'expires today' : d === 1 ? '1 day left' : `${d} days left`
-}
-
-function CopyButton({ text, label = 'Copy link' }: { text: string; label?: string }) {
-  const [copied, setCopied] = useState(false)
-  return (
-    <button
-      className={btn}
-      onClick={() =>
-        void copyText(text).then((ok) => {
-          setCopied(ok)
-          window.setTimeout(() => setCopied(false), 2000)
-        })
-      }
-    >
-      {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />} {copied ? 'Copied' : label}
-    </button>
-  )
 }
 
 const EXPIRY_CHOICES = [1, 3, 7, 14, 30]
@@ -219,6 +191,17 @@ export function ShareDialog({
   )
 }
 
+/** Says so when a file from someone else can run code. */
+function RiskTag({ name }: { name: string }) {
+  const risk = riskOf(name)
+  if (!risk) return null
+  return (
+    <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-warning" title={`This is ${RISK_NAME[risk]}. Only open it if you know the sender and were expecting it.`}>
+      <TriangleAlert size={12} aria-hidden /> Can run code
+    </span>
+  )
+}
+
 function LinkPreview({ link, index, onClose }: { link: ReceivedLink; index: number; onClose: () => void }) {
   const [failed, setFailed] = useState(false)
   const item = link.files[index] ?? { name: link.name, size: link.size, mime: link.mime }
@@ -260,7 +243,22 @@ function LinkPreview({ link, index, onClose }: { link: ReceivedLink; index: numb
 /** The Sharing screen: open a link, links shared with me, links I made. */
 /** ``onSaved`` gets the upload job that stores the copy, so the app can
  * follow it and refresh Drive when it finishes. */
-export function SharingView({ notify, onSaved }: { notify: (text: string, error?: boolean) => void; onSaved: (job: Job) => void }) {
+export function SharingView({
+  notify,
+  onSaved,
+  folders,
+  receiveInto,
+  onReceiveOpened,
+  onOpenFolder,
+}: {
+  notify: (text: string, error?: boolean) => void
+  onSaved: (job: Job) => void
+  folders: FolderInfo[]
+  /** "Receive files here" was chosen on this folder */
+  receiveInto: string | null
+  onReceiveOpened: () => void
+  onOpenFolder: (id: string) => void
+}) {
   const [shares, setShares] = useState<Share[] | null>(null)
   const [received, setReceived] = useState<ReceivedLink[]>([])
   const [link, setLink] = useState('')
@@ -326,8 +324,10 @@ export function SharingView({ notify, onSaved }: { notify: (text: string, error?
 
   return (
     <div className="mx-auto max-w-3xl space-y-8">
+      <QuickShards notify={notify} folders={folders} into={receiveInto} onIntoOpened={onReceiveOpened} onOpenFolder={onOpenFolder} />
+
       <section className="space-y-2">
-        <h2 className="font-semibold">Open a link</h2>
+        <h2 className="font-semibold">Open a share link</h2>
         <form
           className="flex gap-2"
           onSubmit={(e) => {
@@ -380,12 +380,15 @@ export function SharingView({ notify, onSaved }: { notify: (text: string, error?
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 truncate text-sm font-medium">
                         {r.protection !== 'plain' && <Lock size={12} className="shrink-0 text-fg-2" aria-label="Protected link" />}
-                        {r.name}
+                        <span className="truncate">{r.name}</span>
+                        {!many && <RiskTag name={r.files[0]?.name ?? r.name} />}
                       </div>
                       <div className="text-xs text-fg-2">
                         {many && `${r.count} files · `}
                         {formatBytes(r.size)}
-                        {r.from && ` · from ${r.from}`} ·{' '}
+                        {' · '}
+                        <SharedByLine by={r.shared_by} className="align-bottom" />
+                        {' · '}
                         {r.saved_file_id ? 'In your SharD' : r.expired ? <span className="text-danger">link ended</span> : daysLeft(r.expires_at)}
                       </div>
                     </div>
@@ -417,6 +420,7 @@ export function SharingView({ notify, onSaved }: { notify: (text: string, error?
                             {f.has_thumbnail ? <img src={sharing.thumbnailUrl(r.id, f.index)} alt="" loading="lazy" className="size-full object-cover" /> : <FileIcon kind={kindOf(f.mime)} size={14} />}
                           </span>
                           <span className="min-w-0 flex-1 truncate" title={f.path}>{f.path}</span>
+                          <RiskTag name={f.name} />
                           <span className="text-xs text-fg-2">{formatBytes(f.size)}</span>
                           <button className={btn} aria-label={`Preview ${f.name}`} onClick={() => setPreviewing({ link: r, index: f.index })}>
                             <Eye size={14} aria-hidden />

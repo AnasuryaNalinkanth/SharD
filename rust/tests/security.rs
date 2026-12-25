@@ -110,3 +110,81 @@ fn a_crafted_file_list_cannot_crash_the_app() {
     }
     let _ = serde_json::from_str::<Value>(&nested);
 }
+
+async fn finished(lib: &Library, id: &str) -> shard::library::transfers::Job {
+    for _ in 0..1000 {
+        if let Some(j) = lib.transfers.job(id).filter(|j| ["done", "failed", "held", "cancelled"].contains(&j.state.as_str())) {
+            return j;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("transfer {id} never finished: {:?}", lib.transfers.job(id));
+}
+
+/// Whether the system knows the file came from the internet.
+fn marked(p: &std::path::Path) -> bool {
+    if cfg!(windows) {
+        std::fs::read_to_string(format!("{}:Zone.Identifier", p.display())).is_ok_and(|s| s.contains("ZoneId=3"))
+    } else if cfg!(target_os = "macos") {
+        std::process::Command::new("xattr").args(["-p", "com.apple.quarantine"]).arg(p).output().unwrap().status.success()
+    } else {
+        !p.ends_with("own.exe") // no such mark on Linux
+    }
+}
+
+/// The antivirus warns; the person decides. Their own files are never scanned.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_flagged_file_from_a_link_waits_for_the_person_to_choose() {
+    use shard::guard::Verdict;
+    let f = FakeDiscord::start().await;
+    let d = tempfile::tempdir().unwrap();
+    let (os, o) = owner(&f, &d.path().join("owner")).await;
+    o.transfers.scanner.lock().unwrap().clone_from(&((|_, _| panic!("scanned the person's own file")) as shard::guard::Scanner));
+    o.transfers.start();
+    let file = upload(&os, "tool.exe", &data(1500, 1), "").await;
+    let id = file["id"].as_str().unwrap().to_string();
+    assert!(file["shared_by"].is_null());
+    let own = d.path().join("own.exe");
+    let job = o.transfers.download(&id, &own).unwrap();
+    assert_eq!(finished(&o, job["id"].as_str().unwrap()).await.state, "done");
+
+    let share = o.sharing.create_many(&[id], &[], 7, None, None, None).await.unwrap();
+    let (_fs, friend) = owner(&f, &d.path().join("friend")).await;
+    friend.transfers.scanner.lock().unwrap().clone_from(&((|p, name| {
+        assert_eq!((std::fs::metadata(p).unwrap().len(), name), (1500, "tool.exe"));
+        Verdict::Flagged
+    }) as shard::guard::Scanner));
+    friend.transfers.start();
+    let got = friend.sharing.open_link(share["link"].as_str().unwrap(), None).await.unwrap();
+    let saved = friend.sharing.save_to_library(got["id"].as_str().unwrap(), "", 0, true).await.unwrap();
+    assert_eq!(finished(&friend, saved["id"].as_str().unwrap()).await.state, "done"); // adding it to SharD runs nothing
+    let theirs = saved["file_id"].as_str().unwrap();
+    assert!(friend.get(theirs).unwrap().shared_by.is_some());
+
+    let dest = d.path().join("tool.exe");
+    let job = friend.transfers.download(theirs, &dest).unwrap();
+    let jid = job["id"].as_str().unwrap().to_string();
+    let held = finished(&friend, &jid).await;
+    assert_eq!(held.state, "held", "{held:?}");
+    assert!(held.error.unwrap().contains("harmful"));
+    assert!(!dest.exists());
+    // keep it anyway
+    friend.transfers.retry_job(&jid).unwrap();
+    assert_eq!(finished(&friend, &jid).await.state, "done");
+    assert_eq!(std::fs::read(&dest).unwrap(), data(1500, 1));
+    assert!(marked(&dest) && !marked(&own));
+
+    // or delete it; the same goes for a .zip that has it inside
+    let zip = d.path().join("all.zip");
+    let job = friend.transfers.zip(&[(theirs.into(), "tool.exe".into())], &zip, "all.zip").unwrap();
+    let jid = job["id"].as_str().unwrap().to_string();
+    assert_eq!(finished(&friend, &jid).await.state, "held");
+    friend.transfers.cancel(&jid).await.unwrap();
+    assert_eq!(friend.transfers.job(&jid).unwrap().state, "cancelled");
+    assert!(!zip.exists() && std::fs::read_dir(&friend.transfers.root).unwrap().next().is_none());
+}
+
+#[test]
+fn a_name_cannot_hide_what_kind_of_file_it_is() {
+    assert_eq!(shard::library::clean_filename("photo\u{202e}gpj.exe"), "photo_gpj.exe");
+}

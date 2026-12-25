@@ -1804,3 +1804,58 @@ Request: remove metadata from photos and videos before encrypting them.
 - The HDR gain map of a JPEG is dropped.
 - With metadata gone, a folder-synced photo differs from the one on disk, so
   that copy can't be used for direct PC-to-PC transfers; Discord is used.
+
+## QuickSharDs: files sent to you (2026-12-25)
+
+Design, link and message formats, and limits: [QUICKSHARDS.md](QUICKSHARDS.md).
+
+### Built
+- `sharing/receive.rs`: makes the channel, webhook and key of a link, looks for
+  files once a minute (only while a link is open), and stores them through the
+  normal upload queue. Schema 3 (`receive_links`, `receive_items`), created
+  automatically; links are also in the #shard-index backup.
+- `web/send/`: the page senders open. No build step and no dependencies.
+  `.github/workflows/pages.yml` publishes it with GitHub Pages.
+- `components/QuickShards.tsx`: the section in Sharing and the new-link box.
+
+- "Shard by" on files from someone else: `Manifest.shared_by`, a new column in
+  `files` (also schema 3), `from_user` in share links, `SharedByLine.tsx`. Typed
+  names are always marked unverified.
+
+### Checked first
+Discord answers webhook calls from any web page (tried from a page on another
+site: the POST got through and its answer, rate-limit headers included, could be
+read). Without that, senders would have needed SharD.
+
+### Tests
+- `rust/tests/receive.rs` runs the page's own `send.js` in Node against the fake
+  Discord: contents, names and senders never reach Discord readable; password,
+  limit and last day; damaged, swapped, missing and lying files refused without
+  holding up good ones; Discord failing half way; a new PC.
+- The Windows and Mac try-outs make a link in the packaged app and send files
+  from the real page, in Edge and in WebKit (Safari's engine).
+- Not tested: real Discord.
+
+## Files from other people (2026-12-25)
+
+### Decisions (surya)
+SharD warns, the person decides: nothing is blocked. It must not cost speed or
+idle memory.
+
+### Built
+- A file is someone else's when it has `shared_by` (share links, QuickSharDs).
+- `frontend/src/risk.ts`: `riskOf(name)` gives the kind of a file that can run
+  something, and `downloadWarning(files)` the question asked before a download.
+  Shared by every app that uses this interface.
+- `rust/src/guard.rs`: `scan` asks the installed antivirus through AMSI, `mark`
+  writes Zone.Identifier (Windows) or com.apple.quarantine (Mac). amsi.dll is
+  loaded for one scan and freed again. Only downloads of those files get
+  here, so the person's own files cost nothing.
+- A flagged download becomes `held` in Transfers: Delete or Keep anyway.
+
+### Limits
+- Files over 256 MB are marked but not scanned.
+- macOS has no way for an app to ask for a scan; XProtect checks marked apps
+  when they first open.
+- No antivirus sees inside a .zip with a password.
+- If the antivirus deletes a file by itself, SharD can't overrule it.

@@ -1,5 +1,13 @@
 export type FileKind = 'image' | 'video' | 'audio' | 'document' | 'archive' | 'file'
 
+/** Who a file from someone else came from. */
+export interface SharedBy {
+  /** "" = they gave no name */
+  name: string
+  /** true: the username their SharD is signed in with. false: just a name they typed. */
+  account: boolean
+}
+
 export interface FileInfo {
   id: string
   name: string
@@ -23,6 +31,8 @@ export interface FileInfo {
   version_of: string
   /** photos: when it was taken (EXIF), if known */
   taken_at: string | null
+  /** null: added by you */
+  shared_by: SharedBy | null
 }
 
 /** A folder on this PC backed up into SharD automatically (one way). */
@@ -157,7 +167,8 @@ export interface Job {
   name: string
   size: number
   file_id: string
-  state: 'queued' | 'running' | 'retrying' | 'done' | 'failed' | 'cancelled'
+  /** held: the antivirus flagged this download and the person hasn't chosen yet */
+  state: 'queued' | 'running' | 'retrying' | 'held' | 'done' | 'failed' | 'cancelled'
   done_bytes: number
   done_chunks: number
   total_chunks: number
@@ -482,6 +493,7 @@ export const api = {
   },
   transfers: () => request<Job[]>('/api/transfers'),
   cancelTransfer: (id: string) => post<Job>(`/api/transfers/${id}/cancel`),
+  /** also keeps a held download */
   retryTransfer: (id: string) => post<Job>(`/api/transfers/${id}/retry`),
   clearTransfers: () => post<void>('/api/transfers/clear'),
   thumbnailUrl: (id: string) => `/api/files/${id}/thumbnail?t=${encodeURIComponent(token)}`,
@@ -581,7 +593,7 @@ export interface ReceivedLink {
   name: string
   size: number
   mime: string
-  from: string
+  shared_by: SharedBy
   expires_at: number
   opened_at: number
   expired: boolean
@@ -590,6 +602,29 @@ export interface ReceivedLink {
   count: number
   protection: Protection
   files: { index: number; name: string; path: string; size: number; mime: string; has_thumbnail: boolean }[]
+}
+
+/** A QuickSharDs link: other people send files in through it. */
+export interface ReceiveLink {
+  id: string
+  title: string
+  link: string
+  folder_id: string
+  folder: string // its path
+  has_password: boolean
+  max_bytes: number // 0 = no limit
+  created_at: number // seconds
+  expires_at: number
+  count: number
+  bytes: number
+  items: { message_id: string; name: string; size: number; sender: string; received_at: number; file_id: string; problem: string }[]
+  receiving: { name: string; size: number; done: number } | null
+  problem: string | null
+}
+
+export interface ReceiveState {
+  links: ReceiveLink[]
+  checked_at: number
 }
 
 export interface Contact {
@@ -642,6 +677,14 @@ export const sharing = {
   contacts: () => request<Contact[]>('/api/contacts'),
   addContact: (id: string, name = '') => post<Contact>('/api/contacts', { id, name }),
   removeContact: (id: string) => send<void>('DELETE', `/api/contacts?id=${encodeURIComponent(id)}`),
+}
+
+export const receive = {
+  list: () => request<ReceiveState>('/api/receive'),
+  /** without a folder, one named after the link is made */
+  create: (p: { title: string; folder_id?: string; days: number; password?: string; max_bytes: number }) => post<ReceiveLink>('/api/receive', p),
+  check: () => post<ReceiveState>('/api/receive/check'),
+  close: (id: string, force = false) => send<void>('DELETE', `/api/receive/${id}${force ? '?force=1' : ''}`),
 }
 
 export function formatBytes(n: number): string {
