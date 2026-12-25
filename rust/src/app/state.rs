@@ -31,6 +31,9 @@ pub struct AppState {
     pub start_services: bool,
     /// YouTube import (yt-dlp and helpers live in <data>/tools, shared by all users)
     pub importer: Arc<crate::media::ytdlp::Importer>,
+    /// On a phone: YouTube imports a computer does for it.
+    pub errands: Arc<crate::peer::errand::Errands>,
+    pub phone: std::sync::atomic::AtomicBool,
     /// What the music player in the window is playing, for the tray menu.
     pub now_playing: std::sync::Mutex<Option<Value>>,
 }
@@ -55,6 +58,8 @@ impl AppState {
             lock: tokio::sync::Mutex::new(()),
             start_services: true,
             importer: Arc::new(crate::media::ytdlp::Importer::new(Arc::new(crate::media::ytdlp::Tools::new(&root.join("tools"))))),
+            errands: Default::default(),
+            phone: cfg!(any(target_os = "android", target_os = "ios")).into(),
             now_playing: std::sync::Mutex::new(None),
         }
     }
@@ -167,7 +172,12 @@ impl AppState {
         *self.user.write().unwrap() = None;
     }
 
+    pub fn is_phone(&self) -> bool {
+        self.phone.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub async fn close_library(&self) {
+        self.errands.forget();
         let lib = self.library.write().unwrap().take();
         if let Some(l) = lib {
             l.close().await; // pause transfers; they resume on next sign-in
@@ -179,6 +189,16 @@ impl AppState {
         let dir = self.user_dir(util::as_str(profile.get("id")))?;
         let lib = build_library(&dir, self.net.clone(), self.start_services).await?;
         set_owner(&lib, &profile);
+        if !self.is_phone() {
+            *lib.peer.importer.lock().unwrap() = Some(Arc::downgrade(&self.importer));
+        } else if self.start_services {
+            let (errands, lib) = (self.errands.clone(), lib.clone());
+            tokio::spawn(async move {
+                if let Err(e) = errands.resume(&lib).await {
+                    crate::log_info!("Could not look for earlier import requests: {e}");
+                }
+            });
+        }
         *self.library.write().unwrap() = Some(lib);
         *self.user.write().unwrap() = Some(profile);
         Ok(())

@@ -73,6 +73,11 @@ pub fn busy(on: bool) {
     }
 }
 
+/// Is any transfer running? (The Android app stays awake in the background while one is.)
+pub fn is_busy() -> bool {
+    BUSY.load(Ordering::SeqCst) > 0
+}
+
 /// Give unused memory back to Windows (pages come back if needed). macOS
 /// takes and compresses idle memory by itself.
 pub fn trim() {

@@ -3,6 +3,7 @@
 //! sealed Discord message. No relay or TURN server, ever.
 
 pub mod crypto;
+pub mod errand;
 pub mod protocol;
 pub mod service;
 pub mod signaling;

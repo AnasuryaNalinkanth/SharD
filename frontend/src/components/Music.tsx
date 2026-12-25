@@ -26,6 +26,7 @@ import {
   MonitorPlay,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { isPhone } from '../platform'
 import { api, formatTime, type Playlist, type Track } from '../api'
 import { player, usePlayer } from '../player'
 import { Modal, NameDialog } from './Dialogs'
@@ -198,7 +199,8 @@ function SongList({
             key={`${t.id}-${i}`}
             role="row"
             tabIndex={0}
-            onDoubleClick={() => player.playList(tracks, i, false)}
+            onClick={isPhone ? () => player.playList(tracks, i, false) : undefined}
+            onDoubleClick={isPhone ? undefined : () => player.playList(tracks, i, false)}
             onKeyDown={(e) => e.key === 'Enter' && player.playList(tracks, i, false)}
             onContextMenu={(e) => {
               e.preventDefault()
@@ -215,7 +217,11 @@ function SongList({
                 </span>
               )}
               <button
-                onClick={() => (playing ? player.toggle() : player.playList(tracks, i, false))}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  if (playing) player.toggle()
+                  else player.playList(tracks, i, false)
+                }}
                 aria-label={playing && p.playing ? `Pause ${t.title}` : `Play ${t.title}`}
                 className="invisible absolute inset-0 flex items-center justify-center rounded-md text-fg group-hover:visible group-focus-visible:visible"
               >
@@ -234,7 +240,7 @@ function SongList({
             </span>
             <span className="flex justify-end">
               {reorder ? (
-                <span className="invisible flex group-hover:visible">
+                <span className="invisible flex group-hover:visible touch:visible" onClick={(e) => e.stopPropagation()}>
                   <button onClick={() => reorder(i, i - 1)} disabled={i === 0} aria-label="Move up" className="rounded p-0.5 text-fg-2 hover:text-fg disabled:opacity-30">
                     <ArrowUp size={14} />
                   </button>
@@ -245,11 +251,12 @@ function SongList({
               ) : null}
               <button
                 onClick={(e) => {
+                  e.stopPropagation()
                   const r = e.currentTarget.getBoundingClientRect()
                   onMenu(t, r.left - 200, r.bottom)
                 }}
                 aria-label={`More for ${t.title}`}
-                className="rounded p-1 text-fg-2 opacity-0 hover:bg-surface hover:text-fg focus:opacity-100 group-hover:opacity-100"
+                className="rounded p-1 text-fg-2 opacity-0 hover:bg-surface hover:text-fg focus:opacity-100 group-hover:opacity-100 touch:opacity-100"
               >
                 <MoreHorizontal size={16} />
               </button>
@@ -316,7 +323,7 @@ function AlbumGrid({ albums, onOpen }: { albums: Album[]; onOpen: (a: Album) => 
             <button
               onClick={() => player.playList(a.tracks, 0, false)}
               aria-label={`Play ${a.name}`}
-              className="absolute bottom-2 right-2 flex size-10 translate-y-1 items-center justify-center rounded-full bg-accent text-on-accent opacity-0 shadow-lg transition group-hover:translate-y-0 group-hover:opacity-100 focus:opacity-100"
+              className="absolute bottom-2 right-2 flex size-10 translate-y-1 items-center justify-center rounded-full bg-accent text-on-accent opacity-0 shadow-lg transition group-hover:translate-y-0 group-hover:opacity-100 focus:opacity-100 touch:translate-y-0 touch:opacity-100"
             >
               <Play size={18} fill="currentColor" className="ml-0.5" aria-hidden />
             </button>
@@ -679,7 +686,7 @@ export function NowPlayingBar() {
                 step={0.1}
                 value={Math.min(shown, d || 1)}
                 onChange={(e) => setDrag(Number(e.target.value))}
-                onMouseUp={() => {
+                onPointerUp={() => {
                   if (drag !== null) player.seek(drag)
                   setDrag(null)
                 }}
@@ -727,7 +734,7 @@ function QueuePanel({ onClose }: { onClose: () => void }) {
   }, [])
   const btn = 'rounded p-1 text-fg-2 hover:bg-surface-2 hover:text-fg disabled:opacity-30'
   return (
-    <div ref={ref} role="dialog" aria-label="Queue" className="queue-panel absolute bottom-full right-3 z-30 mb-2 flex max-h-[min(65vh,520px)] w-[22rem] flex-col rounded-xl border border-line bg-surface shadow-2xl">
+    <div ref={ref} role="dialog" aria-label="Queue" className="queue-panel absolute bottom-full right-3 z-30 mb-2 flex max-h-[min(65vh,520px)] w-[22rem] max-w-[calc(100vw-1.5rem)] flex-col rounded-xl border border-line bg-surface shadow-2xl">
       <div className="flex items-center gap-2 border-b border-line px-4 py-2.5">
         <h2 className="flex-1 font-semibold">Queue</h2>
         <label className="flex items-center gap-1.5 text-xs text-fg-2" title="The next song is loaded ahead and starts the moment this one ends">
@@ -754,7 +761,7 @@ function QueuePanel({ onClose }: { onClose: () => void }) {
                 <span className="block truncate text-xs text-fg-2">{t.artist || UNKNOWN_ARTIST}</span>
               </span>
             </button>
-            <span className="invisible flex group-hover:visible">
+            <span className="invisible flex group-hover:visible touch:visible">
               <button onClick={() => player.move(i, i - 1)} disabled={i === 0} aria-label="Move up" className={btn}>
                 <ArrowUp size={14} />
               </button>

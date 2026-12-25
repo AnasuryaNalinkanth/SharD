@@ -47,6 +47,25 @@ pub const MAX_NAME_LEN: usize = 200;
 pub const OPEN_EXTERNALLY: [&str; 3] = ["video", "audio", "image"];
 /// Pictures that can hold scripts, and playlists that point players at any address.
 const NEVER_OPEN: [&str; 13] = ["svg", "svgz", "m3u", "m3u8", "m4u", "mxu", "pls", "asx", "nsc", "ram", "wax", "wmx", "wvx"];
+/// Phone apps. Opening one can start its installation, so SharD never does.
+const PHONE_APPS: [&str; 6] = ["apk", "apks", "apkm", "xapk", "aab", "ipa"];
+
+/// Whether a file may be handed to another app. A phone has an app for
+/// documents and the like, and each app there is kept apart from the rest; a
+/// computer would simply run whatever it is given.
+pub fn may_open_elsewhere(name: &str, kind: &str, phone: bool) -> Result<()> {
+    let ext = name.rsplit('.').next().unwrap_or("").trim().to_lowercase();
+    if PHONE_APPS.contains(&ext.as_str()) {
+        return Err(Error::Invalid("SharD doesn't open or install apps. If you trust whoever sent it, download it and open it from your Files app.".into()));
+    }
+    if NEVER_OPEN.contains(&ext.as_str()) {
+        return Err(Error::Invalid(format!("SharD doesn't open .{ext} files in other apps, because they can run code or load things from the internet. Download it if you trust it.")));
+    }
+    if !phone && !OPEN_EXTERNALLY.contains(&kind) {
+        return Err(Error::Invalid("Only videos, music and pictures can be opened in another app".into()));
+    }
+    Ok(())
+}
 
 /// Keep only a safe display name: no folders, control or reserved chars.
 /// Invisible characters that turn the text after them around: "photo\u{202e}gpj.exe"
@@ -1028,16 +1047,10 @@ impl Library {
         groups.into_iter().map(|(r, fs)| json!({"reason": r, "files": fs.iter().map(|f| f.to_value()).collect::<Vec<_>>()})).collect()
     }
 
-    /// A verified copy of a video, song or picture for the PC's default app.
+    /// A verified copy of a file for the app this device opens it with.
     pub async fn copy_for_player(&self, id: &str, folder: &Path) -> Result<PathBuf> {
         let info = self.get(id)?;
-        if !OPEN_EXTERNALLY.contains(&info.kind.as_str()) {
-            return Err(Error::Invalid("Only videos, music and pictures can be opened in another app".into()));
-        }
-        let ext = info.name.rsplit('.').next().unwrap_or("").to_lowercase();
-        if NEVER_OPEN.contains(&ext.as_str()) {
-            return Err(Error::Invalid(format!("SharD doesn't open .{ext} files in other apps, because they can run code or load things from the internet. Download it if you trust it.")));
-        }
+        may_open_elsewhere(&info.name, &info.kind, cfg!(any(target_os = "android", target_os = "ios")))?;
         std::fs::create_dir_all(folder)?;
         let now = util::now();
         if let Ok(rd) = std::fs::read_dir(folder) {

@@ -62,14 +62,30 @@ export function videoFrame(src: string): Promise<Blob | null> {
   })
 }
 
-/** Page 1 of a PDF. pdf.js is loaded only when first needed. */
-export async function pdfFirstPage(src: string): Promise<Blob | null> {
-  const work = (async () => {
+/** Open a PDF by byte ranges. pdf.js is loaded only when first needed. */
+export function openPdf(src: string) {
+  let gone = false
+  const task = (async () => {
     const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs')
     const worker = await import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url')
+    if (gone) throw new Error('closed')
     pdfjs.GlobalWorkerOptions.workerSrc = worker.default
     // range requests only: don't pull the whole file for one page
-    const task = pdfjs.getDocument({ url: src, disableAutoFetch: true, disableStream: true, rangeChunkSize: 256 * 1024 })
+    return pdfjs.getDocument({ url: src, disableAutoFetch: true, disableStream: true, rangeChunkSize: 256 * 1024 })
+  })()
+  return {
+    promise: task.then((t) => t.promise),
+    destroy() {
+      gone = true
+      void task.then((t) => t.destroy()).catch(() => undefined)
+    },
+  }
+}
+
+/** Page 1 of a PDF. */
+export async function pdfFirstPage(src: string): Promise<Blob | null> {
+  const work = (async () => {
+    const task = openPdf(src)
     try {
       const doc = await task.promise
       const page = await doc.getPage(1)
@@ -86,7 +102,7 @@ export async function pdfFirstPage(src: string): Promise<Blob | null> {
       await page.render({ canvas, canvasContext: ctx, viewport }).promise
       return await toJpeg(canvas)
     } finally {
-      void task.destroy()
+      task.destroy()
     }
   })().catch(() => null)
   return withTimeout(work, null)

@@ -6,6 +6,9 @@
 @import '@fontsource/ibm-plex-mono/400.css';
 @import '@fontsource/ibm-plex-mono/500.css';
 
+/* touch:… applies where there is no mouse to hover with */
+@custom-variant touch (@media (hover: none));
+
 /*
  * SharD tokens. Six named colours; every look in themes.css sets its own values,
  * these are only what it starts from:
@@ -108,6 +111,36 @@ body {
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+/* On a phone: no grey flash or text selection when touching and holding, and the
+   window frames of some looks are left out, so the names they carry come back */
+.phone {
+  -webkit-tap-highlight-color: transparent;
+}
+.phone body {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  overscroll-behavior: none;
+}
+.phone :is(input, textarea, .select-all, code) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+/* no room for the Discord look's server rail */
+.phone .retro-discord .retro-client > div {
+  padding-left: 0;
+}
+.phone .retro-discord .retro-client > div::before,
+.phone .retro-discord .retro-client > div::after {
+  display: none;
+}
+.phone .retro-window header > h1 {
+  display: block;
+}
+.phone .retro-window aside > div:first-child {
+  display: flex;
 }
 
 /* a numbers-only column (sizes, speeds) lines up */

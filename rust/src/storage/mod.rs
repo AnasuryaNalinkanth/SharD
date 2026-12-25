@@ -31,6 +31,10 @@ pub trait Storage: Send + Sync {
         let name = self.caps().name.clone();
         Box::pin(async move { Err(crate::error::Error::Storage(format!("{name} cannot list objects"))) })
     }
+    /// The objects stored after `message` (a Discord message id; 0 = all of them).
+    fn list_refs_since(&self, _message: u64) -> BoxFuture<'_, Result<Vec<String>>> {
+        self.list_refs()
+    }
     /// Fresh download links for many pieces in a few calls (Discord).
     fn prefetch<'a>(&'a self, _refs: &'a [String]) -> BoxFuture<'a, usize> {
         Box::pin(async { 0 })

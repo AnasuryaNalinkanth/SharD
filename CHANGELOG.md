@@ -3,6 +3,38 @@
 What changed in each SharD release. The full story, with test results, is in
 [docs/DEVLOG.md](docs/DEVLOG.md); what's next is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
+## Unreleased
+
+### SharD for Android
+- **The same SharD on your phone:** Drive, Photos, Videos, Music, sharing,
+  trash and security, with the same encryption and the same bot. Android 8 and
+  newer, on phones, tablets and Chromebooks.
+- **Made for touch.** The sidebar slides in from the menu button, touching and
+  holding a file opens its menu (with Select), and Back closes what is open.
+- Pick files with Android's own picker; downloads go to Downloads/SharD.
+- Transfers and music go on in the background, and music has its buttons in the
+  notification and on the lock screen.
+- PDFs open inside SharD, and other files can be opened in another app.
+- Not on Android: folder sync.
+
+### SharD for iPhone and iPad
+- The same app for iOS 16.4 and newer. Swipe from the left edge to go back;
+  downloads are in the Files app under On My iPhone > SharD.
+- Installed with a free Apple ID, which Apple makes you renew every 7 days (see
+  the README).
+- Music goes on with the screen off. Keep SharD open during uploads and
+  downloads: iOS stops them soon after you leave.
+
+### On both phones
+- **Import from YouTube, done by one of your computers.** Paste a link on the
+  phone and a PC or Mac with SharD running (same server, same recovery key, with
+  yt-dlp) downloads, encrypts and stores it; then it appears on the phone. The
+  request is an encrypted note in your own Discord server, deleted afterwards. It
+  uses the same check for notes as direct transfers between your PCs, so it needs
+  that setting on. If no computer is on, the request waits for up to a day.
+- An app file (.apk, .ipa) from someone else gets a stronger warning before you
+  download it, and SharD never opens or installs one itself.
+
 ## 0.14.1 (2026-12-25)
 
 ### Bot token, setup and transfers

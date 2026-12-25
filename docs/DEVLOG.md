@@ -1744,6 +1744,43 @@ found the bot setup in Settings, so their files stayed on one computer.
   the same setup in SharD.app and finds buttons by name instead of by place
   (`installer/macos/ui.swift`).
 
+## 2026-12-25 · SharD for Android
+
+The desktop design carries over whole: the Rust core runs its local server
+inside the app's process (`rust/android`, two JNI functions) and a web view
+shows the same React interface from it. `rust/src/app/server.rs` is the start-up
+both the desktop programs and Android share. The Java shell (`android/`) has no
+libraries, only the platform's own classes.
+
+- **HTTPS:** rustls on the ring we already use, with Mozilla's authorities,
+  because Android has no system TLS for native code. The desktops keep the
+  system's.
+- **Sign-in:** the browser on the phone returns to `127.0.0.1:53134` like on a
+  PC. A foreground service keeps SharD from being frozen meanwhile.
+- **Background work:** the same service runs while transfers or music do, holds
+  a wake lock, and ends by itself.
+- **Security:** plain HTTP is allowed to 127.0.0.1 only, the data folder is
+  private and excluded from backups, and other apps can read only a file SharD
+  just opened in them.
+- **Left out:** folder sync (scoped storage) and YouTube import (Android refuses
+  to run downloaded programs).
+
+## SharD for iPhone and iPad (2026-12-25, not released)
+
+- `rust/ios` is a static library with four C functions; `ios/SharD.swift` is the
+  whole shell. `build-ios.sh` compiles it with `swiftc`, so there is no Xcode
+  project to keep.
+- **Free route (surya's decision):** no paid Apple account. The .ipa is unsigned
+  and each person signs it with their own free Apple ID, for 7 days at a time.
+- **Sign-in:** Discord opens in a browser on top of SharD
+  (`SFSafariViewController`). In Safari itself, iOS would put SharD and the
+  server that waits for Discord's answer to sleep.
+- **Sleep:** iOS closes the listening socket of a sleeping app.
+  `Server::listen_again` opens it again when SharD is back in front.
+- **Touch and hold:** WebKit on iOS sends no `contextmenu`; `phone.ts` makes one.
+- `installer/try/ios.mjs` drives the app in the simulator through a hook that is
+  only compiled into the simulator build (`-D TRY`).
+
 ## 0.14.0: Monochrome by default, and Whitespace (2026-12-25)
 
 ### Built
@@ -1885,3 +1922,32 @@ idle memory.
 - Limit: malware running as the person can ask Windows or the Keychain too.
 - The encryption key is still a plain file. Locking it the same way could cost
   someone their files after a Windows password reset, without the recovery key.
+
+## YouTube import from a phone (2026-12-25)
+
+### Decision
+Asked for by surya. yt-dlp can't run in the phone apps: iOS doesn't let an app
+start programs, and on Android it would mean shipping Python and FFmpeg in the
+app. So one of the person's own computers does it. No server, no cost.
+
+### Built
+- `rust/src/peer/errand.rs`. The phone leaves a sealed note in #shard-peers;
+  only devices with the same recovery key can read or write one. A computer
+  finds it in the check it already does every 15 seconds for direct transfers, so
+  there is no new polling on computers.
+- The computer claims the note by adding its answer, waits two seconds and
+  looks again, so that two computers don't both do it. One without yt-dlp waits
+  20 seconds for another before it says what is missing.
+- The link is checked again by the computer (`youtube_link`), so a note can only
+  start an import that the Import page would allow.
+- "Done" means the files and their file list entries are on Discord. The phone
+  then reads only the entries written after its request (`restore_since`).
+- The note is the only record. A phone that was closed finds its own notes when
+  SharD opens. Cancelling deletes the note, and the computer stops.
+- The phone asks Discord every four seconds, only while a request is open.
+
+### Limits
+- Needs "Direct transfers between my PCs" on, on the computer.
+- A request waits for up to a day. A computer that goes quiet for three minutes
+  counts as gone, and the phone says so.
+- Not tested: real Discord and real YouTube from a phone.

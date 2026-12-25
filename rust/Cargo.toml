@@ -1,3 +1,9 @@
+# rust/android and rust/ios are the libraries inside the phone apps; plain cargo
+# commands here leave them out
+[workspace]
+members = ["android", "ios"]
+default-members = ["."]
+
 [package]
 name = "shard"
 version = "0.14.1"
@@ -19,7 +25,7 @@ path = "src/main.rs"
 # async runtime, HTTP server and client
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "fs", "sync", "time", "io-util", "process"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
-reqwest = { version = "0.12", default-features = false, features = ["native-tls", "multipart", "stream", "json"] }
+reqwest = { version = "0.12", default-features = false, features = ["multipart", "stream", "json"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 bytes = "1"
 tokio-util = { version = "0.7", default-features = false, features = ["io"] }
@@ -50,6 +56,15 @@ parking_lot = "0.12"
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 socket2 = "0.5"
 include_dir = "0.7"
+
+# HTTPS through the system (Schannel, Secure Transport, OpenSSL on Linux).
+# Android has no system TLS for native code: rustls, on the ring used above,
+# with Mozilla's list of authorities built in.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [

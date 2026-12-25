@@ -1,3 +1,4 @@
+import { place } from '../platform'
 import { ArrowDown, ArrowUp, CircleAlert, CircleCheck, CircleSlash, LoaderCircle, RotateCw, X } from 'lucide-react'
 import { formatBytes, type Job } from '../api'
 import { ask } from './Ask'
@@ -71,7 +72,7 @@ function jobLabel(j: Job): string {
       return `Connection problem, retrying in ${secs}s (try ${j.attempt + 1}) · ${j.error ?? ''}`
     }
     case 'done':
-      return j.kind === 'upload' ? `Uploaded and checked${metadataNote(j)}` : `Saved to ${j.dest ?? 'disk'}${direct(j)}`
+      return j.kind === 'upload' ? `Uploaded and checked${metadataNote(j)}` : `Saved to ${place(j.dest) ?? 'disk'}${direct(j)}`
     case 'held':
       return `${j.error ?? 'Your antivirus says this is harmful.'} It isn't in your folder yet.`
     case 'failed':

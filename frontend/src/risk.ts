@@ -4,6 +4,7 @@
  * decides.
  */
 import type { FileInfo } from './api'
+import { isPhone } from './platform'
 
 export type Risk = 'app' | 'program' | 'script' | 'macro' | 'shortcut' | 'disk'
 
@@ -34,14 +35,20 @@ export function riskOf(name: string): Risk | null {
   return (m && BY_EXT.get(m[1])) || null
 }
 
-/** The question to ask before these are downloaded, or null when there is none. */
-export function downloadWarning(files: Pick<FileInfo, 'name' | 'shared_by'>[]): string | null {
+/** The question to ask before these are downloaded (or handed to another app), or null when there is none. */
+export function downloadWarning(files: Pick<FileInfo, 'name' | 'shared_by'>[], opening = false): string | null {
   const risky = files.flatMap((f) => {
     const risk = f.shared_by && riskOf(f.name)
     return risk ? [{ name: f.name, risk }] : []
   })
   if (!risky.length) return null
   const care = 'Files like this can harm your device or lock your files. Only download it if you know the sender and were expecting it.'
+  if (isPhone && risky.some((r) => r.risk === 'app')) {
+    // the main way a phone gets infected
+    const which = risky.length === 1 ? risky[0].name : 'these files'
+    return `Download ${which}? This is dangerous unless you know exactly what it is: ${risky.length === 1 ? 'it is an app' : 'there is an app among them'} that came from someone else, not from an app store, and nobody checked it. A harmful app can read your messages, passwords and bank details. SharD never installs it for you.`
+  }
+  if (opening) return `Open ${risky[0].name} in another app? It is ${RISK_NAME[risky[0].risk]}, and it came from someone else. ${care.replace('download', 'open')}`
   if (risky.length === 1) return `Download ${risky[0].name}? It is ${RISK_NAME[risky[0].risk]}, and it came from someone else. ${care}`
   const names = risky.slice(0, 3).map((r) => r.name).join(', ')
   const more = risky.length > 3 ? ` and ${risky.length - 3} more` : ''

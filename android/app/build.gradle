@@ -1,0 +1,53 @@
+// The Android shell around the Rust core. Plain Java and the platform's own
+// classes only: no libraries. build-android.sh builds the native part first.
+plugins {
+    id 'com.android.application'
+}
+
+def version = (file('../../rust/Cargo.toml').text =~ /(?m)^version = "(\d+)\.(\d+)\.(\d+)"/)[0]
+def number = version[1].toInteger() * 10000 + version[2].toInteger() * 100 + version[3].toInteger()
+def keystore = System.getenv('SHARD_KEYSTORE')
+
+android {
+    namespace = 'io.github.anasuryanalinkanth.shard'
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = 'io.github.anasuryanalinkanth.shard'
+        minSdk = 26
+        targetSdk = 35
+        versionCode = number
+        versionName = "${version[1]}.${version[2]}.${version[3]}"
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    signingConfigs {
+        // Android only updates an app with one signed by the same key, so
+        // releases need SharD's own, kept out of this repository
+        if (keystore) {
+            release {
+                storeFile = file(keystore)
+                storePassword = System.getenv('SHARD_KEYSTORE_PASSWORD')
+                keyAlias = 'shard'
+                keyPassword = System.getenv('SHARD_KEYSTORE_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled = false
+            signingConfig = keystore ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true // compressed: a much smaller download
+        }
+    }
+}

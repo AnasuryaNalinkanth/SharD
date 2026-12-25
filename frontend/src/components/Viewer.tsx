@@ -1,10 +1,13 @@
-import { isMac, OS } from '../platform'
+import { ask } from './Ask'
+import { downloadWarning } from '../risk'
+import { isPhone, isMac, MENU_CLICK, OS, isAndroid, isIOS } from '../platform'
 import { ChevronLeft, ChevronRight, Download, ExternalLink, LoaderCircle, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, formatBytes, type FileInfo } from '../api'
 import { makeThumbnail, thumbSourceFor } from '../previews'
 import { SharedByLine } from './SharedByLine'
 import { FileIcon } from './FileIcon'
+import { PdfPages } from './PdfPages'
 import { VideoPlayer } from './VideoPlayer'
 import { player } from '../player'
 
@@ -16,6 +19,8 @@ interface Props {
   onClose: () => void
   onThumbnail: () => void
 }
+
+const COPYING = 'Rebuilding a verified copy…'
 
 type Mode = 'image' | 'video' | 'audio' | 'pdf' | 'text' | 'none'
 
@@ -33,6 +38,8 @@ function modeFor(f: FileInfo): Mode {
   return 'none'
 }
 
+const playableKind = (f: FileInfo) => f.kind === 'video' || f.kind === 'audio'
+
 /**
  * Images: the cached thumbnail at once, then the full image, rebuilt and
  * verified now. Video, audio, PDF and text are streamed: the player asks for
@@ -48,6 +55,8 @@ export function Viewer({ file, files, onNavigate, onSave, onClose, onThumbnail }
   const media = files.filter((f) => f.kind === 'image' || f.kind === 'video')
   const idx = media.findIndex((f) => f.id === file.id)
   const mode = modeFor(file)
+  // any other type can open in the app Android has for it
+  const openable = playableKind(file) || isPhone
 
   useEffect(() => {
     setLoaded(false)
@@ -55,12 +64,14 @@ export function Viewer({ file, files, onNavigate, onSave, onClose, onThumbnail }
     setOpening(null)
   }, [file.id])
 
-  const playable = file.kind === 'video' || file.kind === 'audio'
+  const playable = playableKind(file)
   const openElsewhere = async () => {
-    setOpening('Rebuilding a verified copy for your player…')
+    const warning = downloadWarning([file], true)
+    if (warning && !(await ask(warning, 'Open anyway', true))) return
+    setOpening(COPYING)
     try {
       await api.openInApp(file.id)
-      setOpening('Opened in your default player.')
+      setOpening(isIOS ? null : 'Opened in another app.') // iOS shows its own list of apps
     } catch (e) {
       setOpening((e as Error).message)
     }
@@ -120,24 +131,24 @@ export function Viewer({ file, files, onNavigate, onSave, onClose, onThumbnail }
           <p className="max-w-xs text-sm text-danger">
             {mode === 'video' || mode === 'audio'
               ? "The built-in player can't play this file. It probably uses a format it doesn't support (some MKV and HEVC/H.265 videos), or a piece failed its integrity check."
-              : 'This file could not be shown. It may not be a format the viewer supports, or it failed its integrity check. Try Check integrity from the right-click menu.'}
+              : 'This file could not be shown. It may not be a format the viewer supports, or it failed its integrity check. Try Check integrity from its menu ('.concat(MENU_CLICK, ').')}
           </p>
         ) : playable ? (
           <p className="max-w-xs text-sm">The built-in player can't play this format (AVI, WMV, MPEG and similar).</p>
         ) : (
           <p className="max-w-xs text-sm">Previews for this file type aren't available. Download it to open it.</p>
         )}
-        {playable && api.canOpenInApp() && (
+        {openable && api.canOpenInApp() && (
           <div className="flex flex-col items-center gap-1.5">
             <button
               onClick={() => void openElsewhere()}
-              disabled={opening === 'Rebuilding a verified copy for your player…'}
+              disabled={opening === COPYING}
               className="flex items-center gap-2 rounded-lg bg-accent px-3 py-1.5 text-sm text-on-accent hover:bg-accent-hover disabled:opacity-60"
             >
-              <ExternalLink size={16} aria-hidden /> Open in my video player
+              <ExternalLink size={16} aria-hidden /> {playable ? 'Open in my video player' : 'Open in another app'}
             </button>
             {opening && <p role="status" className="max-w-xs text-xs">{opening}</p>}
-            <p className="max-w-xs text-xs">Uses the app {OS} opens this type with ({isMac ? 'QuickTime Player' : 'Films & TV'}, VLC…). The copy is deleted after a day.</p>
+            <p className="max-w-xs text-xs">Uses the app {OS} opens this type with ({isAndroid ? 'your gallery' : isIOS ? 'Files' : isMac ? 'QuickTime Player' : 'Films & TV'}, VLC…). The copy is deleted after a day.</p>
           </div>
         )}
         <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-left text-xs">
@@ -187,6 +198,9 @@ export function Viewer({ file, files, onNavigate, onSave, onClose, onThumbnail }
         {!loaded && <p className="text-xs">Fetching the first pieces…</p>}
       </div>
     )
+  } else if (mode === 'pdf' && isPhone) {
+    // Android's web view has no PDF viewer of its own
+    body = <PdfPages key={file.id} src={api.streamUrl(file.id)} onLoaded={() => setLoaded(true)} onFailed={() => setFailed(true)} />
   } else {
     // pdf / text: the WebView's own viewer, reading byte ranges
     body = (
@@ -237,7 +251,7 @@ export function Viewer({ file, files, onNavigate, onSave, onClose, onThumbnail }
       </header>
 
       <div
-        className="relative flex min-h-0 flex-1 items-center justify-center p-6"
+        className="relative flex min-h-0 flex-1 items-center justify-center p-6 max-sm:p-2"
         onMouseDown={(e) => e.target === e.currentTarget && onClose()}
       >
         {body}

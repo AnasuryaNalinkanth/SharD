@@ -15,7 +15,7 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, formatBytes, formatTime, type FileInfo, type PieceMap } from '../api'
-import { isMac, PC } from '../platform'
+import { isPhone, isMac, PC } from '../platform'
 
 const POS_KEY = 'shard-video-pos'
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
@@ -247,7 +247,8 @@ export function VideoPlayer({ file, onLoaded, onFailed }: { file: FileInfo; onLo
         poster={file.has_thumbnail ? api.thumbnailUrl(file.id) : undefined}
         autoPlay
         playsInline
-        onClick={toggle}
+        // a tap first shows the controls
+        onClick={isPhone && !shown && playing ? poke : toggle}
         onDoubleClick={() => void toggleFull()}
         onLoadedMetadata={onMeta}
         onLoadedData={onLoaded}
@@ -312,7 +313,7 @@ export function VideoPlayer({ file, onLoaded, onFailed }: { file: FileInfo; onLo
           </div>
         )}
         <div
-          className="relative h-4 cursor-pointer"
+          className="relative h-4 cursor-pointer touch-none"
           role="slider"
           tabIndex={0}
           aria-label="Seek"
@@ -320,12 +321,12 @@ export function VideoPlayer({ file, onLoaded, onFailed }: { file: FileInfo; onLo
           aria-valuemax={Math.round(dur)}
           aria-valuenow={Math.round(time)}
           aria-valuetext={`${formatTime(time)} of ${formatTime(dur)}`}
-          onMouseMove={(e) => {
+          onPointerMove={(e) => {
             const r = e.currentTarget.getBoundingClientRect()
             setHover({ x: e.clientX - r.left, t: ((e.clientX - r.left) / r.width) * dur })
           }}
-          onMouseLeave={() => setHover(null)}
-          onMouseDown={(e) => {
+          onPointerLeave={() => setHover(null)}
+          onPointerDown={(e) => {
             const r = e.currentTarget.getBoundingClientRect()
             seek(((e.clientX - r.left) / r.width) * dur)
           }}

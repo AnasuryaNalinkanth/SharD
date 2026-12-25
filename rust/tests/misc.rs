@@ -638,6 +638,22 @@ async fn updates_installed_copies_run_the_setup() {
 }
 
 /// A real, signed little SharD.app replaced by a newer one from a release zip.
+#[tokio::test(flavor = "multi_thread")]
+async fn updates_on_android_link_to_the_apk() {
+    let android = |base: &str| {
+        let mut u = updater(base, "0.13.0", None, Arc::new(std::sync::Mutex::new(vec![])));
+        u.phone = Some(shard::updates::ANDROID_ASSET);
+        u
+    };
+    // a release without an Android download isn't offered
+    let desktop = fake_release("v0.14.0", vec![("SharD-Setup.exe", b"MZ".to_vec())]).await;
+    assert_eq!(android(&desktop).check(false).await.unwrap()["update_available"], false);
+    let release = fake_release("v0.14.0", vec![("SharD-Setup.exe", b"MZ".to_vec()), (shard::updates::ANDROID_ASSET, b"PK".to_vec())]).await;
+    let info = android(&release).check(false).await.unwrap();
+    assert!(info["update_available"] == true && info["can_install"] == false);
+    assert!(info["url"].as_str().unwrap().ends_with("/SharD-Android.apk"), "{info}");
+}
+
 #[cfg(target_os = "macos")]
 #[tokio::test(flavor = "multi_thread")]
 async fn updates_on_a_mac_swap_the_app() {
@@ -688,4 +704,16 @@ async fn updates_on_a_mac_swap_the_app() {
     assert!(app.with_file_name(MAC_OLD).exists() && !app.with_file_name(MAC_STAGE).exists());
     shard::updates::remove_old_exe(Some(&app));
     assert!(!app.with_file_name(MAC_OLD).exists());
+}
+
+#[test]
+fn apps_are_never_opened_for_installation() {
+    use shard::library::may_open_elsewhere;
+    for name in ["game.apk", "Game.APK", "holiday.jpg.apk", "game.xapk", "game.apks", "game.ipa"] {
+        assert!(may_open_elsewhere(name, "other", true).is_err(), "{name}");
+        assert!(may_open_elsewhere(name, "image", false).is_err(), "{name}");
+    }
+    assert!(may_open_elsewhere("letter.docx", "other", true).is_ok());
+    assert!(may_open_elsewhere("letter.docx", "other", false).is_err());
+    assert!(may_open_elsewhere("clip.avi", "video", false).is_ok());
 }

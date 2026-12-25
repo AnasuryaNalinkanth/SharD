@@ -1,5 +1,6 @@
 import {
   ArrowUpDown,
+  Menu as MenuIcon,
   ChevronRight,
   Clock,
   CloudUpload,
@@ -45,6 +46,7 @@ import { AlbumCards, AlbumPicker, DuplicateList, Scrubber, Timeline } from './co
 import { byMonth, photoDate } from './photos'
 import { VersionDialog } from './components/Versions'
 import { SyncView } from './components/Sync'
+import { DirectTransfers } from './components/DirectTransfers'
 import { useReceiveNews } from './components/QuickShards'
 import { ShareDialog, SharingView } from './components/Sharing'
 import { PrivacySettings } from './components/PrivacySettings'
@@ -66,8 +68,9 @@ import { ImportView } from './components/Import'
 import { player } from './player'
 import type { Track } from './api'
 import { ask } from './components/Ask'
+import { isPhone, MENU_CLICK, PC, place } from './platform'
+import { closeTopmost, setWorking } from './phone'
 import { downloadWarning } from './risk'
-import { PC } from './platform'
 
 type View = 'drive' | 'recent' | 'starred' | 'photos' | 'videos' | 'music' | 'import' | 'sharing' | 'sync' | 'trash' | 'transfers' | 'security' | 'settings'
 type SecurityTab = 'activity' | 'key'
@@ -162,6 +165,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
   /** a period icon in the retro themes, the usual one otherwise */
   const ic = (name: RetroIconName, modern: ReactNode, size = 16) => (retro ? <RetroIcon name={name} size={size} /> : modern)
   const [view, setView] = useState<View>('drive')
+  const [navOpen, setNavOpen] = useState(false) // the sidebar, on a phone
   const [receiveInto, setReceiveInto] = useState<string | null>(null) // folder for a new QuickSharDs link
   const [securityTab, setSecurityTab] = useState<SecurityTab>('activity')
   const [files, setFiles] = useState<FileInfo[] | null>(null)
@@ -296,7 +300,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
             () => undefined,
           )
         }
-        if (j.state === 'done' && j.kind !== 'upload') notify(`Saved a verified copy to ${j.dest}`)
+        if (j.state === 'done' && j.kind !== 'upload') notify(`Saved a verified copy to ${place(j.dest)}`)
         if (j.state === 'held') notify(`${j.name}: ${j.error ?? ''} Choose under Transfers whether to keep it.`, true)
         if (j.state === 'failed') notify(`${j.name}: ${j.error ?? 'transfer failed'}`, true)
       }
@@ -561,6 +565,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     if (action === 'save' && d) await saveZip([], [d.id], d.name)
     if (action === 'star' && f)
       await optimistic([f.id], (x) => ({ ...x, starred: !f.starred }), () => api.star(f.id, !f.starred), f.starred ? 'Star removed' : `Starred ${name}`)
+    if (action === 'select') setSelected((cur) => new Set(cur).add(f ? fileKey(f) : folderKey(d!)))
     if (action === 'versions' && f) setVersionsFor(f)
     if (action === 'receive' && d) {
       setReceiveInto(d.id)
@@ -852,7 +857,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     transfers.filter((t) => t.state === 'queued' || t.state === 'receiving').length +
     jobs.filter((j) => ['queued', 'running', 'retrying', 'held'].includes(j.state)).length
 
-  const nav: { label?: string; items: { id: View; label: string; Icon: typeof HardDrive; badge?: number }[] }[] = [
+  const allNav: { label?: string; items: { id: View; label: string; Icon: typeof HardDrive; badge?: number }[] }[] = [
     {
       label: 'Files',
       items: [
@@ -883,6 +888,35 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
       ],
     },
   ]
+  // a phone doesn't let an app watch other folders
+  const nav = isPhone ? allNav.map((g) => ({ ...g, items: g.items.filter((n) => n.id !== 'sync') })) : allNav
+
+  useEffect(() => {
+    setWorking(activeTransfers > 0)
+  }, [activeTransfers])
+  // the phone's Back: close what is open, then up a folder, then Drive, then leave
+  useEffect(() => {
+    if (!isPhone) return
+    window.__shardBack = () => {
+      if (closeTopmost()) return true
+      if (navOpen) setNavOpen(false)
+      else if (selected.size) clearSelection()
+      else if (setup) return false
+      else if (view === 'photos' && openAlbum) setOpenAlbum(null)
+      else if (view !== 'drive') setView('drive')
+      else if (query || kindFilter || dateFilter) {
+        setQuery('')
+        setKindFilter('')
+        setDateFilter('')
+      } else if (folderId) setFolderId(byId.get(folderId)?.parent ?? '')
+      else return false
+      return true
+    }
+    return () => {
+      window.__shardBack = undefined
+    }
+  }, [navOpen, selected, clearSelection, setup, view, openAlbum, query, kindFilter, dateFilter, folderId, byId])
+
   const newFolder = () => {
     if (view !== 'drive') setView('drive')
     setDialog({ kind: 'new-folder' })
@@ -954,7 +988,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
       onClose={(value) => {
         setSetup(null)
         if (value) saveSetup(value)
-        if (value === 'done') notify('SharD is ready. Drop files anywhere to upload them.')
+        if (value === 'done') notify(isPhone ? 'SharD is ready. Press New to add files.' : 'SharD is ready. Drop files anywhere to upload them.')
       }}
     />
   ) : (
@@ -972,10 +1006,14 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
         addUploads(e.dataTransfer.files)
       }}
     >
-      <aside className="flex w-56 shrink-0 flex-col overflow-y-auto border-r border-line p-3 max-md:w-16">
+      {navOpen && <div className="fixed inset-0 z-30 bg-overlay sm:hidden" onClick={() => setNavOpen(false)} aria-hidden />}
+      <aside
+        onClick={(e) => (e.target as Element).closest('button') && setNavOpen(false)}
+        className={`flex w-56 shrink-0 flex-col overflow-y-auto border-r border-line p-3 sm:max-md:w-16 max-sm:fixed max-sm:inset-y-0 max-sm:left-0 max-sm:z-40 max-sm:bg-bg ${navOpen ? '' : 'max-sm:hidden'}`}
+      >
         <div className="mb-6 flex items-center gap-2.5 px-2 pt-1">
           <img src="/favicon.svg" alt="" className="size-6" />
-          <span className="text-lg font-semibold tracking-[-0.02em] max-md:hidden">SharD</span>
+          <span className="text-lg font-semibold tracking-[-0.02em] sm:max-md:hidden">SharD</span>
         </div>
         <nav aria-label="Main" className="space-y-0.5">
           {nav.map((group, g) => (
@@ -990,16 +1028,16 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
                 setView(id)
               }}
               aria-current={view === id ? 'page' : undefined}
-              className={`relative flex w-full items-center gap-3 rounded-md px-2.5 py-[7px] ${
+              className={`relative flex w-full items-center gap-3 rounded-md px-2.5 py-[7px] touch:py-2.5 ${
                 view === id
                   ? 'font-medium text-fg before:absolute before:inset-y-1.5 before:-left-3 before:w-[3px] before:rounded-r before:bg-accent'
                   : 'text-fg-2 hover:bg-surface-2 hover:text-fg'
               }`}
             >
               {ic(id as RetroIconName, <Icon size={18} strokeWidth={1.7} aria-hidden className={view === id ? 'text-accent' : ''} />, 18)}
-              <span className="flex-1 text-left max-md:hidden">{label}</span>
+              <span className="flex-1 text-left sm:max-md:hidden">{label}</span>
               {!!badge && (
-                <span className="num rounded-full bg-accent px-1.5 text-xs text-on-accent max-md:hidden">{badge}</span>
+                <span className="num rounded-full bg-accent px-1.5 text-xs text-on-accent sm:max-md:hidden">{badge}</span>
               )}
             </DropButton>
               ))}
@@ -1007,7 +1045,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
           ))}
         </nav>
         <div className="mt-auto space-y-3 px-2 pt-3 pb-1">
-          <div className="space-y-1 text-xs text-fg-2 max-md:hidden">
+          <div className="space-y-1 text-xs text-fg-2 sm:max-md:hidden">
             <UsageMeter usage={usage} provider={storage?.provider} onOpen={() => setView('settings')} />
             <div>
               {storage?.provider === 'discord' && !storage.token_lost
@@ -1035,14 +1073,14 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
                   {user.display_name.slice(0, 1).toUpperCase()}
                 </span>
               )}
-              <span className="min-w-0 flex-1 max-md:hidden">
+              <span className="min-w-0 flex-1 sm:max-md:hidden">
                 <span className="block truncate text-sm">{user.display_name}</span>
                 <span className="block truncate text-xs text-fg-2">@{user.username}</span>
               </span>
               {checkingUpdate ? (
                 <RefreshCw size={14} className="shrink-0 animate-spin text-fg-2" aria-hidden />
               ) : (
-                <ChevronsUpDown size={14} className="shrink-0 text-fg-2 max-md:hidden" aria-hidden />
+                <ChevronsUpDown size={14} className="shrink-0 text-fg-2 sm:max-md:hidden" aria-hidden />
               )}
             </button>
           </div>
@@ -1062,7 +1100,11 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
           />
         )}
         {botCheck && <BotBanner check={botCheck} onDismiss={() => setBotCheck(null)} />}
-        <header className="flex flex-wrap items-center gap-3 border-b border-line px-6 py-3">
+        <header className="flex flex-wrap items-center gap-3 border-b border-line px-6 py-3 max-sm:gap-2 max-sm:!px-3">
+          <button onClick={() => setNavOpen(true)} aria-label="Menu" aria-expanded={navOpen} className="rounded-lg p-1.5 text-fg-2 hover:bg-surface-2 sm:hidden">
+            <MenuIcon size={22} aria-hidden />
+            {activeTransfers > 0 && <span className="absolute size-2 -translate-y-5 translate-x-4 rounded-full bg-accent" aria-hidden />}
+          </button>
           {view === 'drive' && crumbs.length > 0 && !searching ? (
             <nav aria-label="Folder path" className="flex min-w-0 items-center gap-1 text-lg">
               <DropButton
@@ -1091,7 +1133,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
           )}
           {(view === 'drive' || view === 'photos') && (
             <>
-              <label className="ml-4 flex min-w-48 max-w-sm flex-1 items-center gap-2 rounded-lg border border-line bg-surface px-3 py-1.5 focus-within:border-accent">
+              <label className="ml-4 flex min-w-48 max-w-sm flex-1 max-sm:order-last max-sm:ml-0 max-sm:max-w-none max-sm:basis-full items-center gap-2 rounded-lg border border-line bg-surface px-3 py-1.5 focus-within:border-accent">
                 <Search size={16} className="text-fg-2" aria-hidden />
                 <input
                   value={query}
@@ -1103,14 +1145,14 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
               </label>
               {view === 'drive' && (
                 <>
-                  <select aria-label="File type" value={kindFilter} onChange={(e) => setKindFilter(e.target.value as '' | FileKind)} className={selectCls}>
+                  <select aria-label="File type" value={kindFilter} onChange={(e) => setKindFilter(e.target.value as '' | FileKind)} className={`${selectCls} max-sm:order-last ${searching ? '' : 'max-sm:hidden'}`}>
                     {KIND_FILTERS.map((k) => (
                       <option key={k.value} value={k.value}>
                         {k.label}
                       </option>
                     ))}
                   </select>
-                  <select aria-label="Uploaded" value={dateFilter} onChange={(e) => setDateFilter(e.target.value)} className={selectCls}>
+                  <select aria-label="Uploaded" value={dateFilter} onChange={(e) => setDateFilter(e.target.value)} className={`${selectCls} max-sm:order-last ${searching ? '' : 'max-sm:hidden'}`}>
                     {DATE_FILTERS.map((k) => (
                       <option key={k.value} value={k.value}>
                         {k.label}
@@ -1118,7 +1160,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
                     ))}
                   </select>
                   {folderId && searching && (
-                    <select aria-label="Search where" value={scope} onChange={(e) => setScope(e.target.value as 'all' | 'here')} className={selectCls}>
+                    <select aria-label="Search where" value={scope} onChange={(e) => setScope(e.target.value as 'all' | 'here')} className={`${selectCls} max-sm:order-last`}>
                       <option value="all">Everywhere</option>
                       <option value="here">In this folder</option>
                     </select>
@@ -1150,7 +1192,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
             </div>
           )}
           {view === 'music' && (
-            <div role="tablist" aria-label="Music" className="flex gap-1">
+            <div role="tablist" aria-label="Music" className="flex gap-1 max-sm:order-last max-sm:w-full max-sm:overflow-x-auto">
               {MUSIC_TABS.map((t) => (
                 <button
                   key={t.id}
@@ -1165,7 +1207,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
             </div>
           )}
           {view === 'photos' && (
-            <div role="tablist" aria-label="Photos" className="order-last flex w-full gap-1">
+            <div role="tablist" aria-label="Photos" className="order-last flex w-full gap-1 overflow-x-auto">
               {PHOTO_TABS.map((t) => (
                 <button
                   key={t.id}
@@ -1193,7 +1235,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
           )}
           <button
             {...opens('new')}
-            className={`flex items-center gap-2 rounded-lg bg-accent px-3.5 py-1.5 text-sm font-medium text-on-accent hover:bg-accent-hover ${view === 'transfers' || view === 'settings' || view === 'sharing' || view === 'sync' || view === 'security' || view === 'music' || view === 'videos' || view === 'import' ? 'ml-auto' : ''}`}
+            className={`flex items-center gap-2 rounded-lg bg-accent px-3.5 py-1.5 text-sm font-medium text-on-accent hover:bg-accent-hover ${view === 'transfers' || view === 'settings' || view === 'sharing' || view === 'sync' || view === 'security' || view === 'music' || view === 'videos' || view === 'import' ? 'ml-auto' : ''} max-sm:px-2.5`}
           >
             <Plus size={16} aria-hidden /> New
           </button>
@@ -1292,7 +1334,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
         )}
 
         <div className="relative flex min-h-0 flex-1 flex-col">
-        <section ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto p-6">
+        <section ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto p-6 max-sm:p-3">
           {view === 'import' ? (
             <ImportView folders={folders} notify={notify} onStored={() => void loadJobs()} />
           ) : view === 'music' ? (
@@ -1327,6 +1369,11 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
               <AppearanceSettings theme={theme} onChange={setTheme} />
               <UsagePanel usage={usage} provider={storage?.provider} channelId={storage?.channel_id} serverName={storage?.server_name} />
               <StorageSettings onChanged={(s) => setStorage((old) => ({ ...s, setup: old?.setup }))} onConnect={() => setSetup({ start: 'storage', first: false })} onLibraryChanged={() => void refresh()} />
+              {isPhone && (
+                <div className="mx-auto mt-5 max-w-2xl">
+                  <DirectTransfers notify={notify} />
+                </div>
+              )}
               <PrivacySettings notify={notify} />
             </>
           ) : view === 'transfers' ? (
@@ -1449,9 +1496,9 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
               {view === 'trash' ? (
                 <p className="text-sm text-fg-2">Deleted files wait here until you empty the trash.</p>
               ) : view === 'starred' ? (
-                <p className="text-sm text-fg-2">Right-click a file and choose Add star to find it here quickly.</p>
+                <p className="text-sm text-fg-2">{MENU_CLICK} a file and choose Add star to find it here quickly.</p>
               ) : view === 'recent' ? null : (
-                !searching && !q && <p className="text-sm text-fg-2">Drag files here or use New.</p>
+                !searching && !q && <p className="text-sm text-fg-2">{isPhone ? 'Press New to add files.' : 'Drag files here or use New.'}</p>
               )}
             </div>
           ) : view === 'photos' ? (
@@ -1625,7 +1672,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
       {toast && (
         <div
           role={toast.error ? 'alert' : 'status'}
-          className={`fixed bottom-5 left-1/2 z-50 max-w-md -translate-x-1/2 rounded-lg border bg-surface px-4 py-2.5 text-sm shadow-xl ${
+          className={`fixed bottom-5 left-1/2 z-50 max-w-md -translate-x-1/2 max-sm:bottom-20 max-sm:w-max max-sm:max-w-[calc(100vw-2rem)] rounded-lg border bg-surface px-4 py-2.5 text-sm shadow-xl ${
             toast.error ? 'border-danger text-danger' : 'border-line'
           }`}
         >

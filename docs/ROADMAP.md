@@ -178,12 +178,12 @@ In priority order. Details and test results in DEVLOG.
     follow-ups: resume a large file after the page was closed, keep folders
     that were dropped as folders, a QR code for the link.
 
-Not in this round: Linux, Android, iOS.
+Not in this round: Linux. (Android and iPhone were built 2026-12-25.)
 
 ## Later
 
-An installer that bundles everything SharD needs, then Linux,
-Android, iOS.
+An installer that bundles everything SharD needs, then Linux and
+iOS.
 
 ## Rules that stay
 

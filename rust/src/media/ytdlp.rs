@@ -719,12 +719,42 @@ pub struct Import {
     /// the upload job that stores it (the last one, for a list), once handed over
     pub transfer_id: String,
     pub file_id: String,
+    /// every upload so far: (transfer id, file id)
+    #[serde(skip)]
+    pub uploads: Vec<(String, String)>,
     /// for a playlist or album: its items, and how many were handed to Transfers
     pub total: usize,
     pub stored: usize,
     /// where the files went, such as "Music/Artist/Album"
     pub folder_path: String,
     pub created_at: f64,
+}
+
+impl Import {
+    /// One that a phone asked a computer for (peer/errand.rs).
+    pub fn asked(id: &str, url: &str, want: &Want, kind: &str, organize: bool, at: f64) -> Import {
+        Import {
+            id: id.into(),
+            url: url.into(),
+            mode: want.mode.clone(),
+            quality: want.quality.clone(),
+            folder_id: String::new(),
+            kind: kind.into(),
+            organize,
+            state: "queued".into(),
+            title: String::new(),
+            stage: "Asking your computers".into(),
+            progress: 0.0,
+            error: None,
+            transfer_id: String::new(),
+            file_id: String::new(),
+            uploads: Vec::new(),
+            total: 0,
+            stored: 0,
+            folder_path: String::new(),
+            created_at: at,
+        }
+    }
 }
 
 struct Running {
@@ -839,6 +869,19 @@ impl Importer {
         self.jobs.lock().unwrap().iter().rev().cloned().collect()
     }
 
+    pub fn job(&self, id: &str) -> Option<Import> {
+        self.jobs.lock().unwrap().iter().find(|j| j.id == id).cloned()
+    }
+
+    /// Whether this computer can do an import, and why not.
+    pub fn ready(&self, link: &str, want: &Want) -> Result<()> {
+        youtube_link(link).ok_or_else(|| Error::User("That isn't a link to a YouTube video, playlist or album".into()))?;
+        if self.tools.find(&YTDLP).is_none() {
+            return Err(Error::User(format!("yt-dlp isn't on this {} yet. Choose Get yt-dlp first.", util::PC)));
+        }
+        want.check(self.tools.ffmpeg_dir().is_some())
+    }
+
     fn update(&self, id: &str, f: impl FnOnce(&mut Import)) {
         if let Some(j) = self.jobs.lock().unwrap().iter_mut().find(|j| j.id == id) {
             f(j);
@@ -850,10 +893,7 @@ impl Importer {
             Link::Video(u) => (u, "video"),
             Link::List { url, album } => (url, if album { "album" } else { "playlist" }),
         };
-        if self.tools.find(&YTDLP).is_none() {
-            return Err(Error::User(format!("yt-dlp isn't on this {} yet. Choose Get yt-dlp first.", util::PC)));
-        }
-        want.check(self.tools.ffmpeg_dir().is_some())?;
+        self.ready(link, &want)?;
         lib.check_upload_folder(folder_id)?;
         let job = Import {
             id: util::new_id(),
@@ -870,6 +910,7 @@ impl Importer {
             error: None,
             transfer_id: String::new(),
             file_id: String::new(),
+            uploads: Vec::new(),
             total: 0,
             stored: 0,
             folder_path: String::new(),
@@ -1201,6 +1242,7 @@ impl Importer {
             j.total = j.total.max(n_entries);
             j.transfer_id = tid.clone();
             j.file_id = file_id.clone();
+            j.uploads.push((tid.clone(), file_id.clone()));
             j.folder_path = where_;
             if j.kind == "video" {
                 j.state = "storing".into();

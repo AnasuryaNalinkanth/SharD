@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- the bolt of frontend/public/favicon.svg, inside an adaptive icon's safe zone -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:scaleX="2.4" android:scaleY="2.4" android:translateX="15.6" android:translateY="15.6">
+        <path android:fillColor="#FFFFFF" android:pathData="M19.5,6 L9,15 h7 l-3.5,11 L23,17 h-7 z" />
+    </group>
+</vector>

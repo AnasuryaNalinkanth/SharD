@@ -53,8 +53,9 @@ pub fn local_ipv4s() -> Vec<String> {
             }
         }
     }
-    // (macOS has only Bonjour names, and looking one up can stall for seconds)
-    #[cfg(not(target_os = "macos"))]
+    // (macOS has only Bonjour names, and looking one up can stall for seconds;
+    // a phone's is just its model, nothing to look up)
+    #[cfg(not(any(target_os = "macos", target_os = "android", target_os = "ios")))]
     if let Ok(host) = hostname() {
         if let Ok(addrs) = std::net::ToSocketAddrs::to_socket_addrs(&(host.as_str(), 0)) {
             for a in addrs {
@@ -253,6 +254,9 @@ pub struct PeerService {
     stop: Arc<AtomicBool>,
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     me: Weak<PeerService>,
+    /// Does YouTube imports for this person's phones (not set on a phone).
+    pub importer: Mutex<Option<Weak<crate::media::ytdlp::Importer>>>,
+    pub errand_pace: Mutex<super::errand::Pace>,
 }
 
 impl PeerService {
@@ -299,6 +303,8 @@ impl PeerService {
             stop: Arc::new(AtomicBool::new(false)),
             task: Mutex::new(None),
             me: Weak::new(),
+            importer: Mutex::new(None),
+            errand_pace: Default::default(),
         }
     }
 
@@ -390,7 +396,7 @@ impl PeerService {
         inner.stats.insert("last_at".into(), json!(util::now()));
     }
 
-    fn bot(&self) -> Option<Arc<BotSignals>> {
+    pub(crate) fn bot(&self) -> Option<Arc<BotSignals>> {
         let cfg = UserConfig::load(&self.root.join("config.json"));
         if !cfg.has_bot() {
             return None;
@@ -732,6 +738,18 @@ impl PeerService {
             if inner.handled.len() > 500 {
                 inner.handled.pop_front();
             }
+        }
+        if super::errand::is_request(&offer) && ctx.get(0).and_then(|c| c.as_str()) == Some("own") && util::as_str(offer.get("dev")) != self.device_id() {
+            let importer = self.importer.lock().unwrap().as_ref().and_then(|i| i.upgrade());
+            let (Some(importer), Some(bot)) = (importer, self.bot()) else { return Ok(0) };
+            let (library, pace) = (self.library.clone(), *self.errand_pace.lock().unwrap());
+            let (channel, device, name) = (channel.to_string(), self.device_id(), self.device_name.clone());
+            tokio::spawn(async move {
+                if let Err(e) = super::errand::serve(importer, library, bot, channel, mid, offer_s, psk, offer, device, name, pace).await {
+                    crate::log_info!("An import for a phone stopped: {e}");
+                }
+            });
+            return Ok(1);
         }
         if util::as_str(offer.get("t")) != "offer" || util::as_str(offer.get("dev")) == self.device_id() {
             return Ok(0);
