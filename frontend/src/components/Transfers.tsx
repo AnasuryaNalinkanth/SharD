@@ -43,6 +43,19 @@ function direct(j: Job): string {
   return ` · ${formatBytes(j.direct_bytes)} directly from ${j.direct_from || 'your other PC'}`
 }
 
+function metadataNote(j: Job): string {
+  switch (j.metadata) {
+    case 'removed':
+      return ' · metadata removed'
+    case 'partly':
+      return ' · most metadata removed, some has to stay for the file to open'
+    case 'kept':
+      return " · metadata not removed: SharD can't clean this file"
+    default:
+      return ''
+  }
+}
+
 function jobLabel(j: Job): string {
   if (j.cancelling) return 'Cancelling after the current piece…'
   switch (j.state) {
@@ -55,7 +68,7 @@ function jobLabel(j: Job): string {
       return `Connection problem, retrying in ${secs}s (try ${j.attempt + 1}) · ${j.error ?? ''}`
     }
     case 'done':
-      return j.kind === 'upload' ? 'Uploaded and checked' : `Saved to ${j.dest ?? 'disk'}${direct(j)}`
+      return j.kind === 'upload' ? `Uploaded and checked${metadataNote(j)}` : `Saved to ${j.dest ?? 'disk'}${direct(j)}`
     case 'failed':
       return j.error ?? 'Failed'
     case 'cancelled':

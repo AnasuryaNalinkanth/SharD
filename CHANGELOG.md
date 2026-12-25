@@ -34,6 +34,24 @@ What changed in each SharD release. The full story, with test results, is in
 - The local server answers only to 127.0.0.1 and localhost (DNS rebinding).
 - A malformed file type in a share link no longer breaks its preview.
 
+### Photos and videos lose their metadata
+- **Location, camera, author, dates and editing details are removed from every
+  photo and video before it is encrypted,** so nobody you share it with gets
+  them. Uploads, folder sync, saved links and YouTube imports alike.
+- Pictures and sound aren't touched: nothing is compressed again. Photos still
+  show the right way up with the right colours, motion photos keep their clip,
+  and the files on your computer stay as they were.
+- Photos are still sorted by the date they were taken. SharD reads it first and
+  keeps it in your own file list. Videos now get their recording date too.
+- Works with JPEG, PNG, HEIC, AVIF, WebP, GIF, TIFF and JPEG XL, and with MP4,
+  MOV, 3GP, MKV, WebM, AVI and WMV. Raw photos lose location and dates, but
+  keep the camera details they are developed with. Transfers says so when a
+  file could only be cleaned partly or not at all (SVG, FLV, MPEG, Fuji RAF).
+- On by default; turn it off under **Settings > Privacy**.
+- Files already in SharD stay as they are; upload them again to clean them.
+- The extra HDR brightness that some phones add to a JPEG goes with the
+  metadata; the normal picture is unchanged.
+
 ## 0.13.0 (2026-12-24)
 
 ### Setting up, from start to finish

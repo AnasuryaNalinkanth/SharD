@@ -29,6 +29,7 @@ use crate::engine::reconstruction::{move_into_place, restore_resumable};
 use crate::engine::{delete_refs, DynSource};
 use crate::error::{Error, Result};
 use crate::manifest::{expected_chunk_count, ChunkEntry};
+use crate::media::strip;
 use crate::util;
 
 pub const ACTIVE: [&str; 3] = ["queued", "running", "retrying"];
@@ -89,6 +90,13 @@ pub struct Job {
     pub direct_bytes: u64,
     #[serde(default)]
     pub direct_from: String,
+    /// What removing metadata did ("clean", "removed", "partly", "kept",
+    /// "off"); empty until it was tried.
+    #[serde(default)]
+    pub metadata: String,
+    /// The date the file itself gave, read before that.
+    #[serde(default)]
+    pub taken_at: Option<f64>,
 }
 
 fn queued() -> String {
@@ -123,6 +131,8 @@ impl Job {
             items: vec![],
             direct_bytes: 0,
             direct_from: String::new(),
+            metadata: String::new(),
+            taken_at: None,
         }
     }
 
@@ -133,7 +143,7 @@ impl Job {
             "total_chunks": self.total_chunks, "error": self.error, "attempt": self.attempt, "retry_at": self.retry_at,
             "cancelling": self.cancelling, "created_at": self.created_at,
             "dest": if self.dest.is_empty() { Value::Null } else { json!(self.dest) },
-            "direct_bytes": self.direct_bytes, "direct_from": self.direct_from,
+            "direct_bytes": self.direct_bytes, "direct_from": self.direct_from, "metadata": self.metadata,
         })
     }
 }
@@ -782,10 +792,45 @@ impl TransferManager {
         }
     }
 
+    /// Take the metadata out of a photo or video before its first piece is
+    /// encrypted. `src` is SharD's own copy.
+    async fn clean_source(&self, lib: &Library, job: &Job, src: &Path) -> Result<Job> {
+        // pieces already stored (by an older version) must keep matching the file
+        if !job.metadata.is_empty() || !strip::applies(&job.name) {
+            return Ok(job.clone());
+        }
+        let started = !job.entries.is_empty() || lib.store().exists(&job.file_id);
+        let gone = || Error::NotFound(format!("Transfer {}", job.id));
+        // saved first: after a crash the date is no longer in the file
+        let taken = match job.taken_at {
+            Some(t) => Some(t),
+            None => lib.taken_at(src, &job.name).await,
+        };
+        let mut job = self.update(&job.id, |j| j.taken_at = taken).ok_or_else(gone)?;
+        if started {
+            return Ok(job);
+        }
+        let mut outcome = "off";
+        if lib.strips_metadata() {
+            let (path, name) = (src.to_path_buf(), job.name.clone());
+            outcome = crate::engine::cpu(move || strip::strip_file(&path, &name)).await?.as_str();
+        }
+        let size = fs::metadata(src)?.len();
+        job = self
+            .update(&job.id, |j| {
+                j.metadata = outcome.into();
+                j.size = size;
+                j.total_chunks = expected_chunk_count(size, j.chunk_size);
+            })
+            .ok_or_else(gone)?;
+        Ok(job)
+    }
+
     async fn do_upload(&self, job: &Job) -> Result<()> {
         let lib = self.lib()?;
         let engine = &lib.engine;
         let src = self.src_path(&job.id);
+        let job = &self.clean_source(&lib, job, &src).await?;
         if !engine.store.exists(&job.file_id) {
             let adapter = engine
                 .adapter_named(&job.provider)
@@ -827,7 +872,7 @@ impl TransferManager {
             }
             engine.store.save(&job.file_id, &manifest)?;
         }
-        lib.finish_add(&job.file_id, &src).await;
+        lib.finish_add(&job.file_id, &src, job.taken_at).await;
         Ok(())
     }
 

@@ -97,6 +97,10 @@ updating keeps everything. The full build specification is
 - **Photos:** Library sorted by date taken (from the photo's EXIF data) with
   a timeline scrubber, Favorites, Albums, and a Duplicates finder (identical
   files and the same picture at another size).
+- **No hidden metadata:** location, camera, author, dates and editing details
+  are removed from photos and videos before they are encrypted, without
+  compressing them again. The date taken stays in your own file list. Turn it
+  off under **Settings > Privacy**.
 - **Folder sync:** pick folders on your PC under **Folder sync** and SharD
   backs them up by itself (new and changed files uploaded, deletions moved to
   the trash) a few seconds after files change, with a full check every

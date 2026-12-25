@@ -250,6 +250,7 @@ pub fn router(api: Arc<Api>) -> Router {
         .route("/api/settings/discord/connect", post(settings_connect))
         .route("/api/settings/discord/permissions", get(settings_permissions))
         .route("/api/settings/storage/local", post(settings_local))
+        .route("/api/settings/privacy", get(settings_privacy).put(settings_set_privacy))
         .route("/api/settings/setup", axum::routing::put(settings_setup))
         .route("/api/settings/recovery-key", get(settings_recovery_key))
         .route("/api/settings/restore", post(settings_restore))
@@ -1443,6 +1444,25 @@ async fn settings_setup(State(api): S, b: Bytes) -> R {
     let db = lib.store().db().ok_or_else(|| ApiError::new(503, "Your file list isn't in the database yet"))?;
     db.transaction(|tx| crate::index_db::meta_set(tx, SETUP_KEY, &b.setup))?;
     ok(json!({"setup": b.setup}))
+}
+
+async fn settings_privacy(State(api): S) -> R {
+    ok(json!({"strip_metadata": api.lib()?.strips_metadata()}))
+}
+
+#[derive(Deserialize)]
+struct PrivacyIn {
+    strip_metadata: bool,
+}
+
+async fn settings_set_privacy(State(api): S, b: Bytes) -> R {
+    let b: PrivacyIn = need(&b)?;
+    let lib = api.lib()?;
+    if b.strip_metadata != lib.strips_metadata() {
+        lib.set_strips_metadata(b.strip_metadata)?;
+        lib.record("privacy_settings", &format!("Turned {} removing metadata from photos and videos", if b.strip_metadata { "on" } else { "off" }), json!({}));
+    }
+    ok(json!({"strip_metadata": b.strip_metadata}))
 }
 
 async fn settings_storage(State(api): S) -> R {
