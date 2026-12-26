@@ -1,7 +1,7 @@
-import { Check, ClipboardCopy, Download, Film, FolderPlus, LoaderCircle, Minimize2, Plus, Save, Square, X } from 'lucide-react'
+import { Check, ClipboardCopy, Download, Film, FolderPlus, LoaderCircle, Minimize2, Plus, Save, Send, Square, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api, formatBytes, formatTime, shrink, type FileInfo, type Job, type ShrinkItem, type ShrinkPlan, type ShrinkState, type ShrinkWishes } from '../api'
-import { PC, isMac } from '../platform'
+import { MENU_CLICK, PC, isMac, isPhone, place as shown } from '../platform'
 import { Modal } from './Dialogs'
 import { btn, primary } from './LinkBits'
 
@@ -88,7 +88,7 @@ function Row({ item, plan, children, onRemove }: { item: ShrinkItem; plan?: { pl
           {facts && <div className="num truncate text-xs text-fg-2">{facts}</div>}
           {done ? (
             <div className="num text-xs text-success">
-              {formatBytes(s?.bytes ?? 0)} to {formatBytes(done.bytes)}, {smaller(s?.bytes ?? 0, done.bytes)}
+              {done.plan.copy ? formatBytes(done.bytes) : `${formatBytes(s?.bytes ?? 0)} to ${formatBytes(done.bytes)}, ${smaller(s?.bytes ?? 0, done.bytes)}`}
               <span className="text-fg-2">
                 {' · '}
                 {s && change(s, done.plan)}
@@ -259,7 +259,7 @@ export function ShrinkView({ dropped, onTaken, notify, onStored, files }: { drop
   if (!state) {
     return (
       <p role="status" className="flex items-center justify-center gap-2 py-16 text-sm text-fg-2">
-        <LoaderCircle size={16} className="animate-spin" aria-hidden /> Looking for FFmpeg…
+        <LoaderCircle size={16} className="animate-spin" aria-hidden /> {isPhone ? 'Getting ready…' : 'Looking for FFmpeg…'}
       </p>
     )
   }
@@ -283,7 +283,7 @@ export function ShrinkView({ dropped, onTaken, notify, onStored, files }: { drop
     <div className="mx-auto grid max-w-5xl grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_21rem]">
       <section aria-label="Videos" className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
-          <p className="min-w-0 flex-1 text-sm text-fg-2">Make smaller copies to send. It happens on this {PC}, nothing is uploaded, and your originals stay as they are.</p>
+          <p className="min-w-64 flex-1 text-sm text-fg-2">Make smaller copies to send. It happens on this {PC}, nothing is uploaded, and your originals stay as they are.</p>
           {items.length > 0 && (
             <button onClick={() => picker.current?.click()} className={btn}>
               <Plus size={14} aria-hidden /> Add videos
@@ -316,7 +316,7 @@ export function ShrinkView({ dropped, onTaken, notify, onStored, files }: { drop
         {!items.length && !sending.length && (
           <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-line px-4 py-14 text-center">
             <Minimize2 size={36} strokeWidth={1.4} className="text-fg-2" aria-hidden />
-            <p className="font-medium">Drop videos here</p>
+            <p className="font-medium">{isPhone ? 'Choose a video to shrink' : 'Drop videos here'}</p>
             <div className="flex flex-wrap justify-center gap-2">
               <button onClick={() => picker.current?.click()} className={primary}>
                 <Plus size={16} aria-hidden /> Choose from this {PC}
@@ -327,7 +327,7 @@ export function ShrinkView({ dropped, onTaken, notify, onStored, files }: { drop
                 </button>
               )}
             </div>
-            <p className="max-w-sm text-xs text-fg-2">You can also right-click a video in Drive or Photos and choose Shrink video.</p>
+            <p className="max-w-sm text-xs text-fg-2">{MENU_CLICK} a video in Drive or Photos and choose Shrink video to add it from there.</p>
           </div>
         )}
         <ul className="space-y-2">
@@ -339,6 +339,11 @@ export function ShrinkView({ dropped, onTaken, notify, onStored, files }: { drop
                 </button>
               ) : i.state === 'done' && i.smaller ? (
                 <>
+                  {shrink.canSend() && (
+                    <button onClick={() => void act(() => shrink.sendTo(i.id))} className={primary}>
+                      <Send size={15} aria-hidden /> Send…
+                    </button>
+                  )}
                   {shrink.canCopy() && (
                     <button onClick={() => void copy([i])} className={primary}>
                       <ClipboardCopy size={15} aria-hidden /> Copy file
@@ -348,7 +353,7 @@ export function ShrinkView({ dropped, onTaken, notify, onStored, files }: { drop
                     onClick={() =>
                       void act(async () => {
                         const at = await shrink.save(i)
-                        if (at) notify(`Saved to ${at}`)
+                        if (at) notify(`Saved to ${shown(at)}`)
                       })
                     }
                     className={btn}
@@ -410,7 +415,8 @@ export function ShrinkView({ dropped, onTaken, notify, onStored, files }: { drop
       )}
 
       <div className="space-y-4">
-        {!state.ready && (
+        {!state.ready && isPhone && <p className="rounded-xl border border-line bg-surface p-4 text-sm text-warning">{state.problem ?? 'This phone has no video encoder SharD can use.'}</p>}
+        {!state.ready && !isPhone && (
           <section className="rounded-xl border border-line bg-surface p-4">
             <h2 className="font-semibold">FFmpeg is needed</h2>
             <p className="mt-1 text-xs text-fg-2">The free program that does the work, the same one YouTube import uses. SharD gets it from GitHub once and checks it.</p>

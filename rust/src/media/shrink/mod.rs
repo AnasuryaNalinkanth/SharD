@@ -7,10 +7,11 @@
 //! `plan` works out size and bitrates, `video` drives FFmpeg, and this file
 //! keeps the list on the Shrink page: a video is first rebuilt from its
 //! pieces (or received from the window), then waits for its turn, one
-//! encoding at a time. Everything lives in a work folder of its own that goes
+//! encoding at a time. On a phone `phone` takes FFmpeg's place. Everything lives in a work folder of its own that goes
 //! away when the video leaves the list, on sign-out, or a day later. The
 //! original is never changed.
 
+pub mod phone;
 pub mod plan;
 pub mod video;
 
@@ -160,6 +161,13 @@ impl Shrinker {
     /// FFmpeg on this computer, or None. Asked what it can do once, and again
     /// after an update.
     async fn engine(&self) -> Result<Option<Arc<Loaded>>> {
+        if let Some(phone) = phone::installed() {
+            let mut loaded = self.loaded.lock().await;
+            if loaded.is_none() {
+                *loaded = Some(Arc::new(Loaded { engine: Engine::of_phone(phone).await?, stamp: 0, chips: Default::default() }));
+            }
+            return Ok(loaded.clone());
+        }
         let Some((path, _)) = self.tools.usable(&FFMPEG).await else { return Ok(None) };
         let stamp = std::fs::metadata(&path).map(|m| util::mtime_ns(&m)).unwrap_or(0);
         let mut loaded = self.loaded.lock().await;
@@ -542,6 +550,18 @@ impl Shrinker {
         }
         lib.record("download", &format!("Saved a smaller copy, {}", util::quoted(&name)), json!({}));
         Ok(())
+    }
+
+    /// A copy in the folder the phone app lets other apps read, for its share
+    /// sheet. Named as `Library::copy_for_player` does, and swept with those.
+    pub async fn for_sharing(&self, id: &str, folder: &Path) -> Result<PathBuf> {
+        let (path, name) = self.result(id)?;
+        let to = folder.join(format!("{} {name}", &util::new_id()[..8]));
+        std::fs::create_dir_all(folder)?;
+        let made = to.clone();
+        // the same bytes under a second name, where the disk can do that
+        crate::engine::cpu(move || std::fs::hard_link(&path, &to).or_else(|_| std::fs::copy(&path, &to).map(|_| ()))).await?;
+        Ok(made)
     }
 
     // --- cleaning up ----------------------------------------------------------------

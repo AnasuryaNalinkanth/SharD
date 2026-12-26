@@ -1972,6 +1972,10 @@ window, and it uses the FFmpeg that SharD already finds or downloads.
   from their pieces into a work folder, which goes when the video leaves the list,
   on sign-out or after a day.
 - **Copy file** gives the file itself: CF_HDROP on Windows, NSPasteboard on a Mac.
+- Phones have no FFmpeg, so `phone.rs` asks the app around SharD instead: the plan,
+  the size check and the retries are the same Rust code, and the encoding is
+  Android's MediaCodec (`Shrinker.java`) or Apple's AVFoundation
+  (`ios/Shrinker.swift`). No added libraries.
 - FFmpeg reads only files, and only video formats: a playlist renamed to .mp4 can't
   make it open other files or addresses.
 - The list lives in memory; only the last choices are kept (in the window's own
@@ -1982,4 +1986,8 @@ window, and it uses the FFmpeg that SharD already finds or downloads.
 - A video in SharD has to be downloaded whole before it can be shrunk.
 - GitHub's Windows computers have no graphics chip, so NVIDIA, Intel and AMD
   encoding is not tested there; the processor is used when a chip fails.
-- Not on phones: there is no FFmpeg.
+- Phones: an HDR video needs Android 12 and a chip that converts colors, and what
+  can be read depends on the phone (an iPhone doesn't open MKV). The chip is less
+  exact than FFmpeg, so a tight limit can take more tries. No AV1.
+- An iPhone stops the chip when another app is in front: SharD starts that video
+  again when it is back.

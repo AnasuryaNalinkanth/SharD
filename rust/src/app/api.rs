@@ -1778,6 +1778,9 @@ struct ShrunkIn {
     #[serde(default)]
     ids: Vec<String>,
     dest: Option<String>,
+    /// for a phone's share sheet
+    #[serde(default)]
+    share: bool,
 }
 
 /// Without `dest`: where the finished smaller copies are, for the clipboard
@@ -1789,6 +1792,10 @@ async fn desktop_shrunk(State(api): S, b: Bytes) -> R {
         if let (Some(dest), Some(id)) = (&b.dest, b.ids.first()) {
             shrinker.save(&lib, id, Path::new(dest)).await?;
             return Ok(json!({"ok": true, "path": dest}));
+        }
+        if let (true, Some(id)) = (b.share, b.ids.first()) {
+            let dir = api.open_dir.clone().ok_or_else(|| Error::Invalid("Sharing works in the SharD app".into()))?;
+            return Ok(json!({"ok": true, "path": shrinker.for_sharing(id, &dir).await?.to_string_lossy()}));
         }
         let found = b.ids.iter().map(|id| shrinker.result(id)).collect::<crate::error::Result<Vec<_>>>()?;
         let files: Vec<Value> = found.iter().map(|(p, n)| json!({"path": p.to_string_lossy(), "name": n})).collect();

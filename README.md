@@ -83,7 +83,8 @@ Everything in each release is in the [changelog](CHANGELOG.md).
   trimming, picture size, frame rate, H.264, H.265 or AV1, and your graphics chip
   where it has a video encoder. **Copy file** puts the result on the clipboard to
   paste into a chat. It works on videos in SharD and on your computer, with FFmpeg;
-  nothing is uploaded and the originals aren't touched. Windows and Mac.
+  phones do it with their own video chip and **Send** the result to any app. Nothing
+  is uploaded and the originals aren't touched.
 - **No hidden metadata:** location, camera, author, dates and editing details are
   removed before a photo or video is encrypted, without compressing it again. The
   date taken stays in your own file list, so sorting still works, and the originals
@@ -167,7 +168,7 @@ Speed and memory measurements are in [rust/BENCHMARKS.md](rust/BENCHMARKS.md).
 | Share links and link keys | `rust/src/sharing/` |
 | Direct PC-to-PC transfers | `rust/src/peer/` |
 | Music tags, playlists, YouTube import (yt-dlp) | `rust/src/media/` |
-| Smaller copies of videos (FFmpeg) | `rust/src/media/shrink/` |
+| Smaller copies of videos (FFmpeg) | `rust/src/media/shrink/`, on phones `Shrinker.java` and `ios/Shrinker.swift` |
 | Sign in with Discord, local HTTP API | `rust/src/app/` |
 | Updates | `rust/src/updates.rs` |
 | Metadata removal | `rust/src/media/strip/` |

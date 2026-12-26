@@ -272,6 +272,8 @@ interface DesktopBridge {
   save_shrunk?(id: string): Promise<{ ok: boolean; cancelled?: boolean; path?: string; error?: string }>
   /** put the smaller copies themselves on the clipboard, to paste into a chat */
   copy_shrunk?(ids: string[]): Promise<{ ok: boolean; error?: string }>
+  /** the phone's list of apps to send the smaller copy to */
+  share_shrunk?(id: string): Promise<{ ok: boolean; error?: string }>
   open_discord_link(url: string): Promise<boolean>
   /** null when SharD runs from source (there is no .exe to start) */
   get_autostart?(): Promise<boolean | null>
@@ -769,6 +771,11 @@ export const shrink = {
   async copy(ids: string[]) {
     const r = await window.pywebview!.api.copy_shrunk!(ids)
     if (!r.ok) throw new Error(r.error ?? "The file couldn't be copied")
+  },
+  canSend: () => !!window.pywebview?.api?.share_shrunk,
+  async sendTo(id: string) {
+    const r = await window.pywebview!.api.share_shrunk!(id)
+    if (!r.ok) throw new Error(r.error ?? "The video couldn't be handed over")
   },
   /** The Save dialog, or a browser download. Where it went, or null. */
   async save(item: ShrinkItem): Promise<string | null> {

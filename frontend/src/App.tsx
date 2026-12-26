@@ -158,7 +158,7 @@ const NEW_MENU: MenuItems<NewAction> = [
   { action: 'folder', label: 'New folder', Icon: FolderPlus },
   '-',
   { action: 'import', label: 'Import from YouTube', Icon: MonitorPlay },
-  ...(isPhone ? [] : [{ action: 'shrink', label: 'Shrink videos', Icon: Minimize2 } as const]),
+  { action: 'shrink', label: 'Shrink videos', Icon: Minimize2 },
 ]
 
 export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut: () => void }) {
@@ -1364,7 +1364,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
           ) : view === 'music' ? (
             <MusicView tab={musicTab} tracks={tracks} pending={musicPending} notify={notify} onImport={() => setView('import')} />
           ) : view === 'videos' && files ? (
-            <VideosView files={files} onOpen={openFile} onImport={() => setView('import')} onShrink={isPhone ? undefined : () => setView('shrink')} />
+            <VideosView files={files} onOpen={openFile} onImport={() => setView('import')} onShrink={() => setView('shrink')} />
           ) : view === 'security' ? (
             securityTab === 'activity' ? <ActivityView /> : <SecurityView notify={notify} />
           ) : view === 'sharing' ? (
@@ -1714,7 +1714,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
         { label: 'Upload files…', onSelect: () => inputRef.current?.click() },
         { label: 'New folder…', onSelect: newFolder },
         { label: 'Import from YouTube…', onSelect: go('import') },
-        ...(isPhone ? [] : [{ label: 'Shrink videos…', onSelect: go('shrink') }]),
+        { label: 'Shrink videos…', onSelect: go('shrink') },
         '-',
         { label: 'Sign out', onSelect: () => void signOut() },
         { label: 'Close', onSelect: () => (window as unknown as { pywebview?: { api: { window_close?: () => void } } }).pywebview?.api.window_close?.() },

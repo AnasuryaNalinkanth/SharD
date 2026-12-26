@@ -32,8 +32,7 @@ export type MenuItems<A extends string = MenuAction> = (MenuItem<A> | '-')[]
 /** With a mouse, the check mark on each item (or Ctrl-click) starts a selection. */
 const SELECT: MenuItem[] = isPhone ? [{ action: 'select', label: 'Select', Icon: CircleCheck }] : []
 
-/** Phones have no FFmpeg to do it with. */
-export const canShrink = (f: FileInfo) => !isPhone && f.kind === 'video' && !f.version_of
+export const canShrink = (f: FileInfo) => f.kind === 'video' && !f.version_of
 
 export function fileMenu(f: FileInfo): MenuItems {
   return [

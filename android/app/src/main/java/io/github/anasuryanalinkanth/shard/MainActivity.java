@@ -3,6 +3,7 @@ package io.github.anasuryanalinkanth.shard;
 import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
@@ -339,6 +340,17 @@ public final class MainActivity extends Activity {
             } catch (ActivityNotFoundException e) {
                 return false;
             }
+        }
+
+        /** Android's list of apps to send a file to. */
+        @JavascriptInterface
+        public boolean shareFile(String path) {
+            Uri uri = OpenProvider.uriFor(MainActivity.this, path);
+            if (uri == null) return false;
+            Intent send = new Intent(Intent.ACTION_SEND).setType(OpenProvider.typeOf(path)).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            send.setClipData(ClipData.newRawUri(null, uri)); // the permission reaches the chosen app through this
+            startActivity(Intent.createChooser(send, null));
+            return true;
         }
 
         @JavascriptInterface

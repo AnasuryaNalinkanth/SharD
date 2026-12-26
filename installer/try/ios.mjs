@@ -9,6 +9,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { mkdirSync, readFileSync, readdirSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { resolve } from 'node:path'
+import { judge, shrinkInPage } from './shrink-page.mjs'
 
 const [app, shots] = process.argv.slice(2).map((p) => resolve(p))
 mkdirSync(shots, { recursive: true })
@@ -231,6 +232,33 @@ try {
     check('a picture can go to other apps', opened.picture === true)
     await sleep(3000)
     await shot('share-sheet')
+  })
+  await part('shrinking videos', async () => {
+    const [clip, hdr] = ['sideways.mp4', 'hdr.mov'].map((f) => readFileSync(`installer/try/${f}`).toString('base64'))
+    const out = await run(`return await ${shrinkInPage(clip, hdr)}`, 400)
+    judge(out, check)
+    check('HDR becomes a normal video', out.hdr.state === 'done')
+    // the same through the page
+    await run(`
+      await press('New'); await press('Shrink videos', '[role=menu]')
+      await button('Choose from this phone')
+      const put = new DataTransfer()
+      put.items.add(new File([Uint8Array.from(atob('${clip}'), (c) => c.charCodeAt(0))], 'party.mp4', { type: 'video/mp4' }))
+      const input = document.querySelector('input[aria-label="Videos from this computer"]')
+      input.files = put.files
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+      await text('720×1280', 60)
+      const wide = [...document.querySelectorAll('main, main *')].find((e) => shown(e) && e.getBoundingClientRect().right > innerWidth + 1)
+      if (wide) throw new Error('wider than the screen: ' + wide.outerHTML.slice(0, 120))
+      await fill('Size in MB', '0.1')
+      await press('Shrink to under 0.1 MB')
+      await button('Send…')`, 200)
+    await shot('shrunk')
+    await run(`await press('Save…'); await text('Saved to SharD in your Files app: party')`)
+    const documents = `${simctl('get_app_container', phone, id, 'data').trim()}/Documents`
+    check('the smaller video is in the Files app', readdirSync(documents).includes('party (0.1 MB).mp4'))
+    await run(`await press('Send…'); await wait(2500)`)
+    await shot('send')
   })
   await part('restart', async () => {
     await launch()

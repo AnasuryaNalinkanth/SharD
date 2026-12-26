@@ -13,6 +13,7 @@ use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
 
+use super::phone::Phone;
 use super::plan::{plan, Audio, Plan, Source, Wishes, STEPS};
 use crate::error::{Error, Result};
 use crate::util;
@@ -28,6 +29,8 @@ pub struct Engine {
     pub ffprobe: PathBuf,
     encoders: Vec<String>,
     tone_maps: bool,
+    /// on a phone, the app does what FFmpeg does elsewhere
+    phone: Option<Phone>,
 }
 
 /// A graphics chip's video encoder that works on this computer.
@@ -240,7 +243,12 @@ impl Engine {
         let names = |list: String| -> Vec<String> { list.lines().filter_map(|l| l.split_whitespace().nth(1)).map(str::to_string).collect() };
         let encoders = names(ask("-encoders").await?);
         let has = names(ask("-filters").await?);
-        Ok(Engine { ffmpeg: ffmpeg.into(), ffprobe, encoders, tone_maps: ["zscale", "tonemap"].iter().all(|f| has.iter().any(|h| h == f)) })
+        Ok(Engine { ffmpeg: ffmpeg.into(), ffprobe, encoders, tone_maps: ["zscale", "tonemap"].iter().all(|f| has.iter().any(|h| h == f)), phone: None })
+    }
+
+    /// The phone's own encoders; `encoders` holds the codecs it has.
+    pub async fn of_phone(phone: Phone) -> Result<Engine> {
+        Ok(Engine { encoders: phone.codecs().await?, phone: Some(phone), ..Default::default() })
     }
 
     fn has(&self, encoder: &str) -> bool {
@@ -258,10 +266,13 @@ impl Engine {
 
     /// The codecs a person can choose with this FFmpeg.
     pub fn codecs(&self) -> Vec<&'static str> {
-        ["h264", "h265", "av1"].into_iter().filter(|c| self.software(c).is_some()).collect()
+        ["h264", "h265", "av1"].into_iter().filter(|c| if self.phone.is_some() { self.has(c) } else { self.software(c).is_some() }).collect()
     }
 
     pub async fn facts(&self, file: &Path) -> Result<Source> {
+        if let Some(phone) = self.phone {
+            return phone.facts(file).await;
+        }
         let mut c = command(&self.ffprobe);
         c.args(["-v", "error", "-show_format", "-show_streams", "-of", "json"]);
         input(&mut c, file);
@@ -275,8 +286,12 @@ impl Engine {
 
     /// A small picture from a little way in, as a JPEG at `to`.
     pub async fn picture(&self, file: &Path, s: &Source, to: &Path) -> Result<()> {
+        let at = s.duration * 0.15;
+        if let Some(phone) = self.phone {
+            return phone.picture(file, at, to).await;
+        }
         let mut c = command(&self.ffmpeg);
-        c.args(["-v", "error", "-y", "-ss", &format!("{:.3}", s.duration * 0.15)]);
+        c.args(["-v", "error", "-y", "-ss", &format!("{at:.3}")]);
         input(&mut c, file);
         c.args(["-map", &format!("0:{}", s.video_stream), "-frames:v", "1", "-vf", "scale=240:-2", "-f", "image2", "-c:v", "mjpeg"]).arg(to);
         output(c, Duration::from_secs(60)).await.map(|_| ())
@@ -325,10 +340,14 @@ impl Engine {
         let to = work.join("small.mp4");
         let weigh = || std::fs::metadata(&to).map(|m| m.len()).map_err(Error::from).and_then(|n| if n > 0 { Ok(n) } else { Err(Error::User("FFmpeg made an empty file.".into())) });
         if p.copy {
-            let mut c = self.start(work, file, &p);
-            streams(&mut c, s, &p);
-            c.args(["-c", "copy", "-movflags", "+faststart"]).arg(&to);
-            run(c, |_| ()).await?;
+            if let Some(phone) = self.phone {
+                phone.encode(file, s, &p, p.video_bps, &to, |_| ()).await?;
+            } else {
+                let mut c = self.start(work, file, &p);
+                streams(&mut c, s, &p);
+                c.args(["-c", "copy", "-movflags", "+faststart"]).arg(&to);
+                run(c, |_| ()).await?;
+            }
             let bytes = weigh()?;
             if p.most.is_none_or(|m| bytes <= m) {
                 return Ok(Made { file: to, bytes, plan: p, chip: None });
@@ -389,6 +408,17 @@ impl Engine {
     #[allow(clippy::too_many_arguments)]
     async fn encode(&self, file: &Path, s: &Source, p: &Plan, chip: Option<Chip>, bps: f64, work: &Path, to: &Path, attempt: u32, on: &mut impl FnMut(Progress)) -> Result<()> {
         let began = Instant::now();
+        let mut tell = |part: f64| {
+            let spent = began.elapsed().as_secs_f64();
+            on(Progress { part, attempt, left: (part > 0.04 && spent > 1.5).then(|| spent / part * (1.0 - part)) });
+        };
+        if let Some(phone) = self.phone {
+            phone.encode(file, s, p, bps, to, tell).await?;
+            if !self.complete(to, p).await {
+                return Err(Error::User(format!("This {} left out part of the video. Try again, or choose a smaller picture.", util::PC)));
+            }
+            return Ok(());
+        }
         let software = self.software(&p.codec).ok_or_else(|| Error::User(format!("The FFmpeg on this {} can't make this kind of video. Get FFmpeg again.", util::PC)))?;
         // SVT-AV1 has no second pass inside FFmpeg
         let passes = if chip.is_some() || software == "libsvtav1" { 1 } else { 2 };
@@ -425,9 +455,7 @@ impl Engine {
             };
             run(c, |l| {
                 let Some(at) = l.strip_prefix("out_time_us=").and_then(|t| t.trim().parse::<f64>().ok()) else { return };
-                let part = from + share * (at / 1e6 / p.duration).clamp(0.0, 1.0);
-                let spent = began.elapsed().as_secs_f64();
-                on(Progress { part, attempt, left: (part > 0.04 && spent > 1.5).then(|| spent / part * (1.0 - part)) });
+                tell(from + share * (at / 1e6 / p.duration).clamp(0.0, 1.0));
             })
             .await?;
         }
