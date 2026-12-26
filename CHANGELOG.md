@@ -3,6 +3,25 @@
 What changed in each SharD release. The full story, with test results, is in
 [docs/DEVLOG.md](docs/DEVLOG.md); what's next is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
+## Next release
+
+### Shrink videos (Windows and Mac)
+- **Make a video small enough to send.** Choose where it goes (Discord 20 MB,
+  Nitro Basic, WhatsApp, Messenger, email) or any size, and SharD works out the
+  picture size, frame rate and quality that look best in it. Or shrink by quality.
+- **Copy file** puts the result on the clipboard, ready to paste into the chat.
+  You can also save it, or add it to SharD.
+- Several videos one after another, with the time left, and trimming, sound off,
+  picture size, frame rate, H.264, H.265 or AV1 under More options.
+- Uses the graphics chip's video encoder where there is one, and the processor
+  where there isn't.
+- In the New menu, on the Videos page, and in the menu of any video. Videos from
+  your computer can be dropped on the page; they are not added to SharD.
+- Location and other tags are removed, HDR is turned into normal colors, and the
+  original is never changed.
+- Needs FFmpeg, the same one YouTube import uses. Not on phones.
+- Modelled on KingMrock's [Video Shrink](https://github.com/KingMrock/video-shrink).
+
 ## 0.15.0 (2026-12-25)
 
 ### SharD for Android

@@ -1,4 +1,4 @@
-import { Film, MonitorPlay, Play, Search } from 'lucide-react'
+import { Film, Minimize2, MonitorPlay, Play, Search } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { api, formatBytes, formatTime, type FileInfo } from '../api'
 import { videoProgress } from './VideoPlayer'
@@ -39,7 +39,7 @@ function Card({ f, onOpen, wide = false }: { f: FileInfo; onOpen: (f: FileInfo) 
 }
 
 /** Every video in SharD, with "Continue watching" for the ones you started. */
-export function VideosView({ files, onOpen, onImport }: { files: FileInfo[]; onOpen: (f: FileInfo) => void; onImport: () => void }) {
+export function VideosView({ files, onOpen, onImport, onShrink }: { files: FileInfo[]; onOpen: (f: FileInfo) => void; onImport: () => void; onShrink?: () => void }) {
   const [q, setQ] = useState('')
   const videos = useMemo(() => files.filter((f) => f.kind === 'video' && !f.version_of).sort((a, b) => b.created_at.localeCompare(a.created_at)), [files])
   const going = useMemo(
@@ -83,7 +83,12 @@ export function VideosView({ files, onOpen, onImport }: { files: FileInfo[]; onO
         <div className="mb-3 flex flex-wrap items-center gap-3">
           <h2 className="font-semibold">All videos</h2>
           <span className="text-sm text-fg-2">{videos.length}</span>
-          <label className="ml-auto flex min-w-48 max-w-xs flex-1 items-center gap-2 rounded-lg border border-line bg-surface px-3 py-1.5 focus-within:border-accent">
+          {onShrink && (
+            <button onClick={onShrink} className="ml-auto flex items-center gap-2 rounded-lg border border-line px-3 py-1.5 text-sm hover:bg-surface-2">
+              <Minimize2 size={16} aria-hidden /> Shrink videos
+            </button>
+          )}
+          <label className={`${onShrink ? '' : 'ml-auto '}flex min-w-48 max-w-xs flex-1 items-center gap-2 rounded-lg border border-line bg-surface px-3 py-1.5 focus-within:border-accent`}>
             <Search size={16} className="text-fg-2" aria-hidden />
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search videos" aria-label="Search videos" className="w-full bg-transparent text-sm outline-none placeholder:text-fg-2" />
           </label>

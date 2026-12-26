@@ -1,4 +1,4 @@
-import { CircleCheck, Download, Eye, FileArchive, History, Link2, FolderInput, FolderOpen, Inbox, PencilLine, RotateCcw, ShieldCheck, Star, StarOff, Trash2, X } from 'lucide-react'
+import { CircleCheck, Download, Eye, FileArchive, History, Link2, FolderInput, FolderOpen, Inbox, Minimize2, PencilLine, RotateCcw, ShieldCheck, Star, StarOff, Trash2, X } from 'lucide-react'
 import type { FileInfo, FolderInfo } from './api'
 import { isPhone } from './platform'
 
@@ -16,6 +16,7 @@ export type MenuAction =
   | 'versions'
   | 'select'
   | 'receive'
+  | 'shrink'
 
 export interface MenuItem<A extends string = MenuAction> {
   action: A
@@ -31,12 +32,16 @@ export type MenuItems<A extends string = MenuAction> = (MenuItem<A> | '-')[]
 /** With a mouse, the check mark on each item (or Ctrl-click) starts a selection. */
 const SELECT: MenuItem[] = isPhone ? [{ action: 'select', label: 'Select', Icon: CircleCheck }] : []
 
+/** Phones have no FFmpeg to do it with. */
+export const canShrink = (f: FileInfo) => !isPhone && f.kind === 'video' && !f.version_of
+
 export function fileMenu(f: FileInfo): MenuItems {
   return [
     { action: 'open', label: 'Open', Icon: Eye },
     ...SELECT,
     { action: 'save', label: 'Download', Icon: Download },
     { action: 'share', label: 'Share link', Icon: Link2 },
+    ...(canShrink(f) ? [{ action: 'shrink', label: 'Shrink video…', Icon: Minimize2 } as const] : []),
     '-',
     f.starred
       ? { action: 'star', label: 'Remove star', Icon: StarOff }

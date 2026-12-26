@@ -33,10 +33,11 @@ import {
   Upload,
   Film,
   Music2,
+  Minimize2,
   MonitorPlay,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, Fragment, type MouseEvent, type ReactNode } from 'react'
-import { api, formatBytes, sharing, updates, type BotCheck, type BulkAction, type Share, type UpdateInfo, type DiscordUser, type FileInfo, type FileKind, type FolderInfo, type Job, type RecentFile, type StorageSettings as StorageInfo, type Usage, type Album, type DuplicateGroup } from './api'
+import { api, formatBytes, sharing, shrink, updates, type BotCheck, type BulkAction, type Share, type UpdateInfo, type DiscordUser, type FileInfo, type FileKind, type FolderInfo, type Job, type RecentFile, type StorageSettings as StorageInfo, type Usage, type Album, type DuplicateGroup } from './api'
 import { ContextMenu } from './components/ContextMenu'
 import { MoveDialog, NameDialog } from './components/Dialogs'
 import { FileGrid } from './components/FileGrid'
@@ -60,11 +61,12 @@ import { BotBanner, UpdateBanner, checkBot } from './components/Updates'
 import { Viewer } from './components/Viewer'
 import { ActivityView } from './components/Activity'
 import { SecurityView } from './components/Security'
-import { FOLDER_MENU, TRASH_MENU, fileMenu, type MenuAction, type MenuItems } from './menus'
+import { FOLDER_MENU, TRASH_MENU, canShrink, fileMenu, type MenuAction, type MenuItems } from './menus'
 import { makeThumbnail, thumbSourceFor } from './previews'
 import { MUSIC_TABS, MusicView, NowPlayingBar, type MusicTab } from './components/Music'
 import { VideosView } from './components/Videos'
 import { ImportView } from './components/Import'
+import { ShrinkView } from './components/Shrink'
 import { player } from './player'
 import type { Track } from './api'
 import { ask } from './components/Ask'
@@ -72,7 +74,7 @@ import { isPhone, MENU_CLICK, PC, place } from './platform'
 import { closeTopmost, setWorking } from './phone'
 import { downloadWarning } from './risk'
 
-type View = 'drive' | 'recent' | 'starred' | 'photos' | 'videos' | 'music' | 'import' | 'sharing' | 'sync' | 'trash' | 'transfers' | 'security' | 'settings'
+type View = 'drive' | 'recent' | 'starred' | 'photos' | 'videos' | 'music' | 'import' | 'shrink' | 'sharing' | 'sync' | 'trash' | 'transfers' | 'security' | 'settings'
 type SecurityTab = 'activity' | 'key'
 
 /** Something a menu or dialog acts on. */
@@ -150,12 +152,13 @@ function DropButton({
 }
 
 type AccountAction = 'settings' | 'security' | 'mono' | 'whitespace' | 'themes' | 'update' | 'signout'
-type NewAction = 'upload' | 'folder' | 'import'
+type NewAction = 'upload' | 'folder' | 'import' | 'shrink'
 const NEW_MENU: MenuItems<NewAction> = [
   { action: 'upload', label: 'Upload files', Icon: Upload },
   { action: 'folder', label: 'New folder', Icon: FolderPlus },
   '-',
   { action: 'import', label: 'Import from YouTube', Icon: MonitorPlay },
+  ...(isPhone ? [] : [{ action: 'shrink', label: 'Shrink videos', Icon: Minimize2 } as const]),
 ]
 
 export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut: () => void }) {
@@ -166,6 +169,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
   const ic = (name: RetroIconName, modern: ReactNode, size = 16) => (retro ? <RetroIcon name={name} size={size} /> : modern)
   const [view, setView] = useState<View>('drive')
   const [navOpen, setNavOpen] = useState(false) // the sidebar, on a phone
+  const [toShrink, setToShrink] = useState<File[]>([]) // dropped on the Shrink page
   const [receiveInto, setReceiveInto] = useState<string | null>(null) // folder for a new QuickSharDs link
   const [securityTab, setSecurityTab] = useState<SecurityTab>('activity')
   const [files, setFiles] = useState<FileInfo[] | null>(null)
@@ -549,6 +553,17 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     [notify, refresh],
   )
 
+  /** Videos from SharD go to the Shrink page; the originals stay as they are. */
+  const shrinkFiles = async (list: FileInfo[]) => {
+    try {
+      await shrink.add(list.map((f) => f.id))
+      setView('shrink')
+    } catch (e) {
+      notify((e as Error).message, true)
+    }
+  }
+  const shrinkTaken = useCallback(() => setToShrink([]), [])
+
   const onMenuAction = async (action: MenuAction, t: Target) => {
     const f = t.file
     const d = t.folder
@@ -566,6 +581,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     if (action === 'star' && f)
       await optimistic([f.id], (x) => ({ ...x, starred: !f.starred }), () => api.star(f.id, !f.starred), f.starred ? 'Star removed' : `Starred ${name}`)
     if (action === 'select') setSelected((cur) => new Set(cur).add(f ? fileKey(f) : folderKey(d!)))
+    if (action === 'shrink' && f) await shrinkFiles([f])
     if (action === 'versions' && f) setVersionsFor(f)
     if (action === 'receive' && d) {
       setReceiveInto(d.id)
@@ -942,7 +958,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
   const onNew = (a: NewAction) => {
     if (a === 'upload') inputRef.current?.click()
     else if (a === 'folder') newFolder()
-    else setView('import')
+    else setView(a)
   }
   /** for a button that opens a menu: a second click closes it */
   const opens = (kind: 'account' | 'new') => ({
@@ -955,7 +971,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
     },
   })
 
-  const title = { drive: 'Drive', recent: 'Recent', starred: 'Starred', photos: 'Photos', videos: 'Videos', music: 'Music', import: 'Import from YouTube', sharing: 'Sharing', sync: 'Folder sync', trash: 'Trash', transfers: 'Transfers', security: 'Security', settings: 'Settings' }[view]
+  const title = { drive: 'Drive', recent: 'Recent', starred: 'Starred', photos: 'Photos', videos: 'Videos', music: 'Music', import: 'Import from YouTube', shrink: 'Shrink videos', sharing: 'Sharing', sync: 'Folder sync', trash: 'Trash', transfers: 'Transfers', security: 'Security', settings: 'Settings' }[view]
 
   const barBtn = 'flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm hover:bg-surface-2'
   const layoutToggle = (
@@ -1003,7 +1019,8 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
       onDrop={(e) => {
         e.preventDefault()
         setDragging(false)
-        addUploads(e.dataTransfer.files)
+        if (view === 'shrink') setToShrink([...e.dataTransfer.files])
+        else addUploads(e.dataTransfer.files)
       }}
     >
       {navOpen && <div className="fixed inset-0 z-30 bg-overlay sm:hidden" onClick={() => setNavOpen(false)} aria-hidden />}
@@ -1235,7 +1252,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
           )}
           <button
             {...opens('new')}
-            className={`flex items-center gap-2 rounded-lg bg-accent px-3.5 py-1.5 text-sm font-medium text-on-accent hover:bg-accent-hover ${view === 'transfers' || view === 'settings' || view === 'sharing' || view === 'sync' || view === 'security' || view === 'music' || view === 'videos' || view === 'import' ? 'ml-auto' : ''} max-sm:px-2.5`}
+            className={`flex items-center gap-2 rounded-lg bg-accent px-3.5 py-1.5 text-sm font-medium text-on-accent hover:bg-accent-hover ${view === 'transfers' || view === 'settings' || view === 'sharing' || view === 'sync' || view === 'security' || view === 'music' || view === 'videos' || view === 'import' || view === 'shrink' ? 'ml-auto' : ''} max-sm:px-2.5`}
           >
             <Plus size={16} aria-hidden /> New
           </button>
@@ -1287,6 +1304,11 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
                 >
                   <Link2 size={16} aria-hidden /> Share
                 </button>
+                {selFiles.length === sel.length && selFiles.every(canShrink) && (
+                  <button onClick={() => void shrinkFiles(selFiles)} className={barBtn}>
+                    <Minimize2 size={16} aria-hidden /> Shrink
+                  </button>
+                )}
                 {view === 'photos' && openAlbum ? (
                   <button
                     onClick={() =>
@@ -1337,10 +1359,12 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
         <section ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto p-6 max-sm:p-3">
           {view === 'import' ? (
             <ImportView folders={folders} notify={notify} onStored={() => void loadJobs()} />
+          ) : view === 'shrink' ? (
+            <ShrinkView dropped={toShrink} onTaken={shrinkTaken} notify={notify} onStored={trackJob} files={files ?? []} />
           ) : view === 'music' ? (
             <MusicView tab={musicTab} tracks={tracks} pending={musicPending} notify={notify} onImport={() => setView('import')} />
           ) : view === 'videos' && files ? (
-            <VideosView files={files} onOpen={openFile} onImport={() => setView('import')} />
+            <VideosView files={files} onOpen={openFile} onImport={() => setView('import')} onShrink={isPhone ? undefined : () => setView('shrink')} />
           ) : view === 'security' ? (
             securityTab === 'activity' ? <ActivityView /> : <SecurityView notify={notify} />
           ) : view === 'sharing' ? (
@@ -1545,7 +1569,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
 
       {dragging && (
         <div className="pointer-events-none fixed inset-3 z-30 flex items-center justify-center rounded-2xl border-2 border-dashed border-accent bg-accent-soft">
-          <div className="rounded-xl bg-surface px-5 py-3 font-medium">Drop to upload to SharD</div>
+          <div className="rounded-xl bg-surface px-5 py-3 font-medium">{view === 'shrink' ? 'Drop to shrink' : 'Drop to upload to SharD'}</div>
         </div>
       )}
 
@@ -1690,6 +1714,7 @@ export default function App({ user, onSignOut }: { user: DiscordUser; onSignOut:
         { label: 'Upload files…', onSelect: () => inputRef.current?.click() },
         { label: 'New folder…', onSelect: newFolder },
         { label: 'Import from YouTube…', onSelect: go('import') },
+        ...(isPhone ? [] : [{ label: 'Shrink videos…', onSelect: go('shrink') }]),
         '-',
         { label: 'Sign out', onSelect: () => void signOut() },
         { label: 'Close', onSelect: () => (window as unknown as { pywebview?: { api: { window_close?: () => void } } }).pywebview?.api.window_close?.() },

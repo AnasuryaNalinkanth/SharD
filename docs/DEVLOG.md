@@ -1951,3 +1951,35 @@ app. So one of the person's own computers does it. No server, no cost.
 - A request waits for up to a day. A computer that goes quiet for three minutes
   counts as gone, and the phone says so.
 - Not tested: real Discord and real YouTube from a phone.
+
+## Next release: shrink videos (2026-12-26)
+
+### Decision
+Asked for by surya, after KingMrock's Video Shrink (MIT). Its way of working was
+studied and written anew in Rust for SharD: no code was copied, no second app or
+window, and it uses the FFmpeg that SharD already finds or downloads.
+
+### Built
+- `rust/src/media/shrink/plan.rs`: from a video's facts and the person's wishes to
+  picture size, frame rate and bitrates. Under a size limit it gives up frames
+  first and picture size next, so that each pixel keeps enough bits. A video that
+  fits already is only copied, without its tags.
+- `video.rs`: reads the facts, tries the graphics chips with a real short encode
+  (NVIDIA, Intel, AMD, Apple), encodes in two passes on the processor, turns HDR into
+  normal colors, weighs the result and tries again with less if it is too big. A chip
+  that fails halfway hands over to the processor.
+- `mod.rs`: the list on the page, one encoding at a time. Stored videos are rebuilt
+  from their pieces into a work folder, which goes when the video leaves the list,
+  on sign-out or after a day.
+- **Copy file** gives the file itself: CF_HDROP on Windows, NSPasteboard on a Mac.
+- FFmpeg reads only files, and only video formats: a playlist renamed to .mp4 can't
+  make it open other files or addresses.
+- The list lives in memory; only the last choices are kept (in the window's own
+  storage), so there is nothing to migrate.
+
+### Limits
+- The copies are unencrypted on this computer while they are on the list.
+- A video in SharD has to be downloaded whole before it can be shrunk.
+- GitHub's Windows computers have no graphics chip, so NVIDIA, Intel and AMD
+  encoding is not tested there; the processor is used when a chip fails.
+- Not on phones: there is no FFmpeg.

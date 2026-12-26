@@ -31,7 +31,7 @@ const BRIDGE: &str = r#"
     window.ipc.postMessage(JSON.stringify({ id, method, args }));
   });
   const api = {};
-  for (const m of ['save_file', 'save_zip', 'pick_folder', 'open_in_app', 'get_autostart', 'set_autostart', 'open_discord_link',
+  for (const m of ['save_file', 'save_zip', 'pick_folder', 'open_in_app', 'save_shrunk', 'copy_shrunk', 'get_autostart', 'set_autostart', 'open_discord_link',
                    'window_frame', 'window_min', 'window_max', 'window_close', 'window_drag', 'window_resize',
                    'window_fullscreen', 'window_exit', 'player_playing'])
     api[m] = (...args) => call(m, args);
@@ -55,6 +55,8 @@ enum UserEvent {
 struct Cfg {
     base: String,
     token: String,
+    /// Windows wants to know whose window fills the clipboard (its HWND)
+    window: isize,
 }
 
 /// A tiny HTTP/1.1 client for the local server (keeps this process small).
@@ -148,6 +150,25 @@ fn handle(cfg: &Cfg, method: &str, args: &[Value]) -> Value {
         }
         "pick_folder" => rfd::FileDialog::new().pick_folder().map(|p| json!(p.to_string_lossy())).unwrap_or(Value::Null),
         "open_in_app" => server(cfg, "POST", "/api/desktop/open", Some(&json!({"file_id": s(0)}))),
+        "save_shrunk" => {
+            let files = server(cfg, "POST", "/api/desktop/shrunk", Some(&json!({"ids": [s(0)]})));
+            let Some(name) = files["files"][0]["name"].as_str() else { return files };
+            match save_dialog(name) {
+                None => json!({"ok": false, "cancelled": true}),
+                Some(dest) => server(cfg, "POST", "/api/desktop/shrunk", Some(&json!({"ids": [s(0)], "dest": dest.to_string_lossy()}))),
+            }
+        }
+        "copy_shrunk" => {
+            let files = server(cfg, "POST", "/api/desktop/shrunk", Some(&json!({"ids": args.first().cloned().unwrap_or(json!([]))})));
+            let paths: Vec<PathBuf> = files["files"].as_array().into_iter().flatten().filter_map(|f| f["path"].as_str()).map(PathBuf::from).collect();
+            if paths.is_empty() {
+                return files;
+            }
+            match platform::copy_files(&paths, cfg.window) {
+                Ok(()) => json!({"ok": true}),
+                Err(e) => json!({"ok": false, "error": e}),
+            }
+        }
         "get_autostart" => json!(platform::get_autostart()),
         "set_autostart" => json!(platform::set_autostart(args.first().and_then(|v| v.as_bool()).unwrap_or(false))),
         "open_discord_link" => {
@@ -337,7 +358,7 @@ pub fn run() {
         .expect("window");
     let mut ctx = WebContext::new(Some(storage));
     let ipc_proxy = proxy.clone();
-    let ipc_cfg = std::sync::Arc::new(Cfg { base: base.clone(), token: token.clone() });
+    let ipc_cfg = std::sync::Arc::new(Cfg { base: base.clone(), token: token.clone(), window: platform::window_id(&window) });
     let builder = WebViewBuilder::new_with_web_context(&mut ctx);
     let (nav_base, ipc_base) = (base.clone(), base.clone());
     // WebKit would slow the page down while music plays with the window hidden

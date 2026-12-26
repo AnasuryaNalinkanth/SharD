@@ -201,6 +201,16 @@ pub fn router(api: Arc<Api>) -> Router {
         .route("/api/import/clear", post(clear_imports))
         .route("/api/import/{id}/cancel", post(cancel_import))
         .route("/api/import/tools/{key}", post(fetch_tool).delete(remove_tool))
+        .route("/api/shrink", get(shrink_status).post(shrink_add))
+        .route("/api/shrink/upload", post(shrink_upload))
+        .route("/api/shrink/chip", get(shrink_chip))
+        .route("/api/shrink/plan", post(shrink_plan))
+        .route("/api/shrink/start", post(shrink_start))
+        .route("/api/shrink/{id}", delete(shrink_remove))
+        .route("/api/shrink/{id}/stop", post(shrink_stop))
+        .route("/api/shrink/{id}/store", post(shrink_store))
+        .route("/api/shrink/{id}/picture", get(shrink_picture))
+        .route("/api/shrink/{id}/file", get(shrink_file))
         .route("/api/files/{id}/share", post(create_share))
         .route("/api/recent", get(recent))
         .route("/api/storage/usage", get(usage))
@@ -262,6 +272,7 @@ pub fn router(api: Arc<Api>) -> Router {
         .route("/api/desktop/download", post(desktop_download))
         .route("/api/desktop/zip", post(desktop_zip))
         .route("/api/desktop/open", post(desktop_open))
+        .route("/api/desktop/shrunk", post(desktop_shrunk))
         .fallback(spa);
     r.layer(middleware::from_fn_with_state(api.clone(), guard)).with_state(api)
 }
@@ -1760,6 +1771,114 @@ async fn desktop_open(State(api): S, b: Bytes) -> R {
         Ok(json!({"ok": true, "path": path.to_string_lossy()}))
     }
     .await)
+}
+
+#[derive(Deserialize, Default)]
+struct ShrunkIn {
+    #[serde(default)]
+    ids: Vec<String>,
+    dest: Option<String>,
+}
+
+/// Without `dest`: where the finished smaller copies are, for the clipboard
+/// and the Save dialog. With it: save the first one there.
+async fn desktop_shrunk(State(api): S, b: Bytes) -> R {
+    let b: ShrunkIn = need(&b)?;
+    desk(async {
+        let (lib, shrinker) = (api.state.library()?, &api.state.shrinker);
+        if let (Some(dest), Some(id)) = (&b.dest, b.ids.first()) {
+            shrinker.save(&lib, id, Path::new(dest)).await?;
+            return Ok(json!({"ok": true, "path": dest}));
+        }
+        let found = b.ids.iter().map(|id| shrinker.result(id)).collect::<crate::error::Result<Vec<_>>>()?;
+        let files: Vec<Value> = found.iter().map(|(p, n)| json!({"path": p.to_string_lossy(), "name": n})).collect();
+        Ok(json!({"ok": true, "files": files}))
+    }
+    .await)
+}
+
+// --- smaller copies of videos ------------------------------------------------------
+
+async fn shrink_status(State(api): S) -> R {
+    api.lib()?;
+    ok(api.state.shrinker.status().await)
+}
+
+#[derive(Deserialize)]
+struct ShrinkIn {
+    ids: Vec<String>,
+    #[serde(default)]
+    wishes: crate::media::shrink::plan::Wishes,
+}
+
+/// Put videos from SharD on the list.
+async fn shrink_add(State(api): S, b: Bytes) -> R {
+    let b: ShrinkIn = need(&b)?;
+    api.state.shrinker.add_stored(&api.lib()?, &b.ids)?;
+    status(202, json!({}))
+}
+
+/// Put a video from this computer on the list, without storing it in SharD.
+async fn shrink_upload(State(api): S, Query(q): Query<HashMap<String, String>>, headers: HeaderMap, req: Body) -> R {
+    let name = q.get("name").cloned().unwrap_or_default();
+    len_ok(&name, 1, 1024)?;
+    let (lib, shrinker) = (api.lib()?, &api.state.shrinker);
+    if let Some(size) = headers.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok()) {
+        lib.check_disk_space(size)?;
+    }
+    let (id, path) = shrinker.new_local(&lib)?;
+    let got = receive(req, &path, api.max_upload).await.and_then(|_| Ok(shrinker.add_local(&lib, id.clone(), &name)?));
+    if let Err(e) = got {
+        shrinker.drop_local(&lib, &id).await;
+        return Err(e);
+    }
+    status(202, json!({"id": id}))
+}
+
+async fn shrink_chip(State(api): S, Query(q): Query<HashMap<String, String>>) -> R {
+    api.lib()?;
+    let chip = api.state.shrinker.chip(q.get("codec").map_or("h264", String::as_str)).await?;
+    ok(json!({"label": chip.map(|c| c.label)}))
+}
+
+async fn shrink_plan(State(api): S, b: Bytes) -> R {
+    let b: ShrinkIn = need(&b)?;
+    api.lib()?;
+    ok(api.state.shrinker.plans(&b.ids, &b.wishes))
+}
+
+async fn shrink_start(State(api): S, b: Bytes) -> R {
+    let b: ShrinkIn = need(&b)?;
+    api.lib()?;
+    api.state.shrinker.start(&b.ids, &b.wishes);
+    status(202, json!({}))
+}
+
+async fn shrink_stop(State(api): S, P(id): P<String>) -> R {
+    api.state.shrinker.stop(&id)?;
+    no_content()
+}
+
+async fn shrink_remove(State(api): S, P(id): P<String>) -> R {
+    api.state.shrinker.remove(&id).await;
+    no_content()
+}
+
+async fn shrink_store(State(api): S, P(id): P<String>) -> R {
+    status(202, api.state.shrinker.store(&api.lib()?, &id).await?)
+}
+
+async fn shrink_picture(State(api): S, P(id): P<String>) -> R {
+    let b = tokio::fs::read(api.state.shrinker.picture(&id)?).await.map_err(|_| ApiError::new(404, "No picture"))?;
+    Ok(([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "no-store")], b).into_response())
+}
+
+/// The smaller copy as a download, for SharD in a browser.
+async fn shrink_file(State(api): S, P(id): P<String>) -> R {
+    let (path, name) = api.state.shrinker.result(&id)?;
+    let f = tokio::fs::File::open(&path).await.map_err(|e| ApiError::new(500, e.to_string()))?;
+    let disp = format!("attachment; filename*=utf-8''{}", super::oauth::urlencode(&name));
+    Ok(([(header::CONTENT_TYPE, "video/mp4".to_string()), (header::CONTENT_DISPOSITION, disp)], Body::from_stream(tokio_util::io::ReaderStream::with_capacity(f, 256 * 1024))).into_response())
 }
 
 // --- music, video and YouTube import ------------------------------------------------

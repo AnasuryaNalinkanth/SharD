@@ -31,6 +31,8 @@ pub struct AppState {
     pub start_services: bool,
     /// YouTube import (yt-dlp and helpers live in <data>/tools, shared by all users)
     pub importer: Arc<crate::media::ytdlp::Importer>,
+    /// The Shrink page: smaller copies of videos, with the same FFmpeg.
+    pub shrinker: Arc<crate::media::shrink::Shrinker>,
     /// On a phone: YouTube imports a computer does for it.
     pub errands: Arc<crate::peer::errand::Errands>,
     pub phone: std::sync::atomic::AtomicBool,
@@ -46,6 +48,7 @@ fn set_owner(lib: &Library, profile: &Value) {
 
 impl AppState {
     pub fn new(root: &Path, redirect_uri: &str, problem: &str, net: Net) -> AppState {
+        let tools = Arc::new(crate::media::ytdlp::Tools::new(&root.join("tools")));
         AppState {
             root: root.to_path_buf(),
             users_root: root.join("users"),
@@ -57,7 +60,8 @@ impl AppState {
             user: RwLock::new(None),
             lock: tokio::sync::Mutex::new(()),
             start_services: true,
-            importer: Arc::new(crate::media::ytdlp::Importer::new(Arc::new(crate::media::ytdlp::Tools::new(&root.join("tools"))))),
+            importer: Arc::new(crate::media::ytdlp::Importer::new(tools.clone())),
+            shrinker: Arc::new(crate::media::shrink::Shrinker::new(tools)),
             errands: Default::default(),
             phone: cfg!(any(target_os = "android", target_os = "ios")).into(),
             now_playing: std::sync::Mutex::new(None),
@@ -178,6 +182,7 @@ impl AppState {
 
     pub async fn close_library(&self) {
         self.errands.forget();
+        self.shrinker.clear().await;
         let lib = self.library.write().unwrap().take();
         if let Some(l) = lib {
             l.close().await; // pause transfers; they resume on next sign-in
@@ -189,6 +194,7 @@ impl AppState {
         let dir = self.user_dir(util::as_str(profile.get("id")))?;
         let lib = build_library(&dir, self.net.clone(), self.start_services).await?;
         set_owner(&lib, &profile);
+        crate::media::shrink::Shrinker::clean_up(&lib);
         if !self.is_phone() {
             *lib.peer.importer.lock().unwrap() = Some(Arc::downgrade(&self.importer));
         } else if self.start_services {
