@@ -233,7 +233,7 @@ try {
     await page.getByText(/^About .*MB/).waitFor()
     await shot('shrink')
     await button('Shrink to under 3 MB').click()
-    await button('Copy file').waitFor({ timeout: 180_000 })
+    await button('Copy file').waitFor({ timeout: 60_000 })
     await shot('shrunk')
     await button('Copy file').click()
     await page.getByText('Copied. Paste it').waitFor()

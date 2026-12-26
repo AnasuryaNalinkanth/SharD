@@ -61,7 +61,7 @@ enum Shrinker {
     private static let one = NSLock()
 
     /// iOS takes the video chip away from an app nobody sees.
-    static func wentToBackground() { shared.on { $2 = true } }
+    static func wentToBackground() { shared.on { _, _, away in away = true } }
 
     static func answer(_ what: String, _ a: Ask) throws -> [String: Any] {
         switch what {
@@ -70,7 +70,7 @@ enum Shrinker {
         case "picture": try picture(a)
         case "encode": try encode(a)
         case "progress": return ["part": shared.on { part, _, _ in part }]
-        case "cancel": shared.on { $1 = a.id ?? "" }
+        case "cancel": shared.on { _, stopped, _ in stopped = a.id ?? "" }
         default: throw Problem("Unknown")
         }
         return [:]
@@ -192,9 +192,9 @@ enum Shrinker {
             } catch {
                 try? FileManager.default.removeItem(atPath: a.output ?? "")
                 if stopped(a) { throw Problem("Stopped") }
-                guard shared.on({ $2 }) else { throw error }
+                guard shared.on({ _, _, away in away }) else { throw error }
                 // iOS stopped it while another app was in front: from the start once SharD is back
-                while !DispatchQueue.main.sync(execute: { UIApplication.shared.applicationState == .active }) {
+                while !DispatchQueue.main.sync(execute: { MainActor.assumeIsolated { UIApplication.shared.applicationState == .active } }) {
                     if stopped(a) { throw Problem("Stopped") }
                     Thread.sleep(forTimeInterval: 0.5)
                 }
@@ -202,7 +202,7 @@ enum Shrinker {
         }
     }
 
-    private static func stopped(_ a: Ask) -> Bool { shared.on { $1 == a.id } }
+    private static func stopped(_ a: Ask) -> Bool { shared.on { _, stopped, _ in stopped == a.id } }
 
     private static func settings(_ a: Ask) -> [String: Any] {
         let h265 = a.codec == "h265"

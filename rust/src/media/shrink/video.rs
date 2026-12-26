@@ -379,6 +379,7 @@ impl Engine {
             if p.most.is_none_or(|m| bytes <= m) {
                 return Ok(Made { file: to, bytes, plan: p, chip: chip.map(|c| c.label) });
             }
+            crate::log_info!("Try {attempt} came out at {bytes} of {} bytes ({} at {bps:.0} bits a second)", p.most.unwrap_or(0), chip.map_or("processor", |c| c.label));
             attempt += 1;
             misses += 1;
             if misses < TRIES {
@@ -504,7 +505,8 @@ fn software_options(c: &mut Command, encoder: &str, bps: f64, pass: u32, passes:
         }
     }
     if passes > 1 {
-        c.args(["-pass", &pass.to_string(), "-passlogfile", "notes"]);
+        // for the picture only: newer FFmpegs look for the sound's notes too
+        c.args(["-pass:v", &pass.to_string(), "-passlogfile:v", "notes"]);
     }
 }
 

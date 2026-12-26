@@ -127,7 +127,7 @@ final class Main: UIViewController {
         didSet { UIApplication.shared.isIdleTimerDisabled = awake.page || awake.video } // a sleeping phone would stop them
     }
 
-    static func stayAwake(for video: Bool) { DispatchQueue.main.async { awake.video = video } }
+    nonisolated static func stayAwake(for video: Bool) { DispatchQueue.main.async { awake.video = video } }
 
     // --- in and out of the background ---
 

@@ -192,19 +192,20 @@ if [ -x "$data/tools/ffmpeg" ]; then
   api() { curl -s -H "X-SharD-Token: $token" -H "Content-Type: application/json" "$@"; }
   shrinks() { api "$base/api/shrink" | python3 -c 'import json, sys; i = next(i for i in json.load(sys.stdin)["items"] if i["id"] == sys.argv[1]); i = {"source": i["source"] or {}, "smaller": i["smaller"] or {}, **{k: i[k] for k in ("state", "error")}}; print(eval(sys.argv[2], {}, i))' "$1" "$2"; }
   settled() { case $(shrinks "$1" state) in ready|done|failed) return 0 ;; *) return 1 ;; esac; }
-  "$ffmpeg" -v error -f lavfi -i testsrc2=s=1280x720:r=30:d=3 -vf format=yuv420p10le -c:v libx265 -preset ultrafast -x265-params log-level=none -tag:v hvc1 -color_primaries bt2020 -color_trc arib-std-b67 -colorspace bt2020nc "$media/HDR.mov"
   add() { api --data-binary "@$1" "$base/api/shrink/upload?name=$(basename "$1")" | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])'; }
-  sdr=$(add "$media/Clip.mp4") hdr=$(add "$media/HDR.mov")
+  sdr=$(add "$media/Clip.mp4") hdr=$(add installer/try/hdr.mov)
   until_ok 30 settled "$sdr"; until_ok 30 settled "$hdr"
   echo "      graphics chip: $(api "$base/api/shrink/chip?codec=h264") $(api "$base/api/shrink/chip?codec=h265")"
   check "HDR is noticed" test "$(shrinks "$hdr" 'source.get("hdr")')" = True
   for try in "$sdr h264 true" "$sdr h264 false" "$sdr h265 true" "$sdr h265 false" "$sdr av1 false" "$hdr h264 false" "$hdr h264 true"; do
     read -r which codec gpu <<< "$try"
-    api -d "{\"ids\": [\"$which\"], \"wishes\": {\"limit\": 400000, \"codec\": \"$codec\", \"gpu\": $gpu}}" "$base/api/shrink/start" > /dev/null
+    limit=$([ "$which" = "$hdr" ] && echo 400000 || echo 120000) # the plain one has more: it must be encoded
+    api -d "{\"ids\": [\"$which\"], \"wishes\": {\"limit\": $limit, \"codec\": \"$codec\", \"gpu\": $gpu}}" "$base/api/shrink/start" > /dev/null
     sleep 1; until_ok 120 settled "$which"
     echo "      $(shrinks "$which" '[state, error, smaller.get("bytes"), smaller.get("chip"), smaller.get("seconds")]')"
-    check "shrink to $codec, chip $gpu, $([ "$which" = "$hdr" ] && echo HDR || echo plain)" test "$(shrinks "$which" 'state == "done" and 0 < smaller["bytes"] <= 400000')" = True
+    check "shrink to $codec, chip $gpu, $([ "$which" = "$hdr" ] && echo HDR || echo plain)" test "$(shrinks "$which" "state == 'done' and 0 < smaller['bytes'] <= $limit")" = True
   done
+  grep -E "Try [0-9]+ came|Encoding with|left out|FFmpeg stopped" "$media/log"
 fi
 # Imports, with the real yt-dlp, FFmpeg and Deno. YouTube turns GitHub's
 # computers away, so a wrapper swaps the YouTube link for a description of a
@@ -308,14 +309,14 @@ if [ -x "$data/tools/ffmpeg" ]; then
   press New; press "Shrink videos"; press "Choose from SharD"
   press "Add Clip.mp4"; press Done
   check "focus the size" until_ok 6 does focus "Size in MB"
-  keys a; osascript -e 'tell application "System Events" to keystroke "0.5"'; sleep 1
+  keys a; osascript -e 'tell application "System Events" to keystroke "0.1"'; sleep 1
   shot 7-1-shrink
-  press "Shrink to under 0.5 MB"
+  press "Shrink to under 0.1 MB"
   check "it gets smaller and can be copied" until_ok 90 does press "Copy file"
-  sleep 2; shot 7-2-shrunk
+  check "it says so" until_ok 20 does sees "Copied. Paste it"; shot 7-2-shrunk
   pasted=$(osascript -e 'POSIX path of (the clipboard as «class furl»)')
-  check "the smaller file is on the clipboard ($(basename "$pasted"))" test "$(basename "$pasted")" = "Clip (0.5 MB).mp4"
-  check "it fits ($(stat -f %z "$pasted") bytes)" test "$(stat -f %z "$pasted")" -le 500000
+  check "the smaller file is on the clipboard ($(basename "$pasted"))" test "$(basename "$pasted")" = "Clip (0.1 MB).mp4"
+  check "it fits ($(stat -f %z "$pasted") bytes)" test "$(stat -f %z "$pasted")" -le 100000
   press "Remove Clip.mp4 from the list"
   check "off the list, its copy is deleted" test ! -e "$pasted"
 fi

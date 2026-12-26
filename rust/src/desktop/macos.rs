@@ -226,20 +226,16 @@ pub fn window_id(_: &tao::window::Window) -> isize {
 /// Copy the files themselves, so that pasting attaches them. Paths are
 /// arguments of the script, never part of it.
 pub fn copy_files(paths: &[PathBuf], _: isize) -> Result<(), String> {
-    const SCRIPT: &str = r#"ObjC.import("AppKit")
-function run(paths) {
-  const board = $.NSPasteboard.generalPasteboard
-  board.clearContents
-  if (!board.writeObjects($(paths.map((p) => $.NSURL.fileURLWithPath(p))))) throw new Error("refused")
-}"#;
-    let done = std::process::Command::new("/usr/bin/osascript").args(["-l", "JavaScript", "-e", SCRIPT]).args(paths).output();
-    match done {
-        Ok(o) if o.status.success() => Ok(()),
-        Ok(o) => {
-            crate::log_warn!("Copying a file to the clipboard failed: {}", String::from_utf8_lossy(&o.stderr).trim());
-            Err("macOS didn't take the file onto the clipboard. Try again.".into())
-        }
-        Err(e) => Err(e.to_string()),
+    use objc2::runtime::ProtocolObject;
+    use objc2_app_kit::{NSPasteboard, NSPasteboardWriting};
+    use objc2_foundation::{NSArray, NSString, NSURL};
+    let files: Vec<_> = paths.iter().map(|p| ProtocolObject::<dyn NSPasteboardWriting>::from_retained(NSURL::fileURLWithPath(&NSString::from_str(&p.to_string_lossy())))).collect();
+    let board = NSPasteboard::generalPasteboard();
+    board.clearContents();
+    if board.writeObjects(&NSArray::from_retained_slice(&files)) {
+        Ok(())
+    } else {
+        Err("macOS didn't take the file onto the clipboard. Try again.".into())
     }
 }
 
