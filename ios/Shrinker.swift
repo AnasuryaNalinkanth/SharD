@@ -273,6 +273,8 @@ enum Shrinker {
         let from = CMTime(seconds: a.cut == true ? a.start ?? 0 : 0, preferredTimescale: 60_000)
         let length = max(0.001, a.duration ?? 0)
         if a.cut == true { reader.timeRange = CMTimeRange(start: from, duration: CMTime(seconds: length, preferredTimescale: 60_000)) }
+        // the try before this one; the writer doesn't replace a file
+        try? FileManager.default.removeItem(atPath: a.output ?? "")
         let writer = try AVAssetWriter(url: URL(fileURLWithPath: a.output ?? ""), fileType: .mp4)
         writer.shouldOptimizeForNetworkUse = true
 
