@@ -475,12 +475,19 @@ final class Shrinker {
             }
         }
 
-        private MediaFormat wanted(String mime) throws JSONException {
+        /**
+         * What the encoder is asked for. At a steady rate where it can: with a
+         * varying one Android 12 and later give a video more bits than it was
+         * promised, to keep it from looking poor, and it misses its size.
+         */
+        private MediaFormat wanted(MediaCodec c, String mime) throws JSONException {
             MediaFormat f = MediaFormat.createVideoFormat(mime, a.getInt("width"), a.getInt("height"));
             f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
             f.setInteger(MediaFormat.KEY_BIT_RATE, (int) a.getDouble("video_bps"));
             f.setInteger(MediaFormat.KEY_FRAME_RATE, (int) Math.max(1, Math.round(a.getDouble("fps"))));
             f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 4);
+            int steady = MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR;
+            if (c.getCodecInfo().getCapabilitiesForType(mime).getEncoderCapabilities().isBitrateModeSupported(steady)) f.setInteger(MediaFormat.KEY_BITRATE_MODE, steady);
             f.setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709);
             f.setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED);
             f.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO);
@@ -493,10 +500,10 @@ final class Shrinker {
             if (name == null) throw new Problem("This phone can't make a video of this size. Choose a smaller picture.");
             if (mime.equals(MediaFormat.MIMETYPE_VIDEO_AVC)) {
                 // the better kind of H.264, where the encoder takes it
-                MediaFormat high = wanted(mime);
+                MediaCodec c = MediaCodec.createByCodecName(name);
+                MediaFormat high = wanted(c, mime);
                 high.setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileHigh);
                 high.setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel51);
-                MediaCodec c = MediaCodec.createByCodecName(name);
                 try {
                     c.configure(high, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
                     return c;
@@ -506,7 +513,7 @@ final class Shrinker {
             }
             MediaCodec c = MediaCodec.createByCodecName(name);
             try {
-                c.configure(wanted(mime), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                c.configure(wanted(c, mime), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
                 return c;
             } catch (RuntimeException e) {
                 c.release();
