@@ -248,14 +248,29 @@ impl Plan {
         self.width.min(self.height)
     }
 
+    /// The part of the limit left for the picture, by what it took at `got` bytes.
+    fn share(&self, got: u64) -> f64 {
+        let rest = self.audio_bps * self.duration / 8.0 + index_bytes(self.duration, self.fps, self.audio_bps > 0.0);
+        (self.most.unwrap_or(got) as f64 - rest) / (got as f64 - rest).max(1.0)
+    }
+
+    /// The next smaller picture when no bitrate gets this one under the limit.
+    /// Far over it, sizes that can't do it either are passed by: on a long
+    /// video each try takes minutes.
+    pub fn smaller(&self, got: u64) -> Option<u32> {
+        let wanted = self.side() as f64 * self.share(got).clamp(0.0, 1.0).powf(1.0 / 1.5) * 1.15;
+        let mut below = STEPS.into_iter().filter(|x| *x < self.side());
+        below.clone().find(|x| *x as f64 <= wanted).or(below.next_back())
+    }
+
     /// The video bitrate for another try after one came out at `got` bytes,
     /// over the limit: the picture's share shrinks by what was too much.
     pub fn lower(&self, asked: f64, got: u64) -> f64 {
-        let Some(most) = self.most else { return asked };
-        let rest = self.audio_bps * self.duration / 8.0 + index_bytes(self.duration, self.fps, self.audio_bps > 0.0);
-        let share = (most as f64 - rest) / (got as f64 - rest).max(1.0);
+        if self.most.is_none() {
+            return asked;
+        }
         // always a real step down, even when it missed by one byte
-        (asked * (share * 0.98).clamp(0.1, 0.97)).max(20_000.0)
+        (asked * (self.share(got) * 0.98).clamp(0.1, 0.97)).max(20_000.0)
     }
 }
 
@@ -358,5 +373,14 @@ mod tests {
         assert!(p.lower(p.video_bps, 10_000_001) <= p.video_bps * 0.97);
         let far = p.lower(p.video_bps, 20_000_000);
         assert!(far < p.video_bps * 0.55 && far > p.video_bps * 0.4);
+    }
+
+    #[test]
+    fn a_smaller_picture_by_how_far_over_it_was() {
+        let p = Plan { width: 720, height: 1280, fps: 30.0, duration: 60.0, video_bps: 1e6, most: Some(8_000_000), ..Default::default() };
+        assert_eq!(p.smaller(8_100_000), Some(540));
+        assert_eq!(p.smaller(20_000_000), Some(360));
+        assert_eq!(p.smaller(500_000_000), Some(240));
+        assert_eq!(Plan { width: 240, ..p }.smaller(9_000_000), None);
     }
 }

@@ -160,6 +160,44 @@ mod tests {
         assert_eq!(err.to_string(), "It stopped");
     }
 
+    /// An encoder like Apple's: it spends a least on each frame, whatever it is
+    /// asked for, and above that comes out 60% over.
+    fn stubborn(what: &str, argument: &str) -> String {
+        let a: Value = serde_json::from_str(argument).unwrap();
+        let n = |k: &str| a[k].as_f64().unwrap();
+        let v = match what {
+            "codecs" => json!({"codecs": ["h264"]}),
+            "facts" => json!({"duration": 4.0, "width": 720.0, "height": 1280.0, "fps": 30.0, "codec": "h264", "video_bps": 1e6, "simple": true, "audio": {"codec": "aac", "bps": 128_000}}),
+            "encode" => {
+                let least = (n("width") * n("height") / (720.0 * 1280.0)).powf(0.75) * n("fps") * 28_000.0;
+                let bytes = ((n("video_bps") * 1.6).max(least) + n("audio_bps")) * n("duration") / 8.0;
+                std::fs::write(a["output"].as_str().unwrap(), vec![0; bytes as usize]).unwrap();
+                json!({})
+            }
+            _ => json!({}),
+        };
+        v.to_string()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_tight_limit_with_an_encoder_that_has_a_least() {
+        let d = tempfile::tempdir().unwrap();
+        let film = d.path().join("film");
+        std::fs::write(&film, vec![1; 600_000]).unwrap();
+        let e = Engine::of_phone(Phone(stubborn)).await.unwrap();
+        let s = e.facts(&film).await.unwrap();
+        for limit in [80_000, 100_000, 120_000, 300_000] {
+            let mut tries = 0;
+            let w = Wishes { limit: Some(limit), ..Default::default() };
+            let made = e.shrink(&film, &s, &w, None, d.path(), |p| tries = tries.max(p.attempt)).await.unwrap();
+            println!("{limit}: {} bytes, {}x{} at {}", made.bytes, made.plan.width, made.plan.height, made.plan.fps);
+            assert!(made.bytes <= limit, "{} of {limit}", made.bytes);
+        }
+        // a picture and rate the person chose stay as they are
+        let w = Wishes { limit: Some(100_000), side: Some(720), fps: Some(30.0), ..Default::default() };
+        assert!(e.shrink(&film, &s, &w, None, d.path(), |_| ()).await.is_err());
+    }
+
     #[test]
     fn answers_that_make_no_sense() {
         assert!(read(1, &json!({"width": 10, "height": 10})).is_err());

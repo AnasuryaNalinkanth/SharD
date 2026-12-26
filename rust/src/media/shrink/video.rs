@@ -21,6 +21,8 @@ use crate::util;
 const FORMATS: &str = "mov,mp4,matroska,webm,avi,asf,flv,mpeg,mpegts,ogg,gif,mxf,dv,rm,ivf,wtv,nut";
 /// Encodings over the limit before SharD changes its approach.
 const TRIES: u32 = 3;
+/// The same when neither a smaller picture nor fewer frames are left.
+const LAST_TRIES: u32 = 8;
 
 /// An FFmpeg that starts here, and what it was built with.
 #[derive(Clone, Debug, Default)]
@@ -385,7 +387,11 @@ impl Engine {
             // a chip has a least it can do: asking it for less again is no use
             let moves = bytes as f64 <= last as f64 * 0.995;
             last = bytes;
-            if misses < TRIES && moves {
+            let side = p.smaller(bytes).filter(|_| w.side.is_none());
+            // an encoder at its least spends it on each frame
+            let fewer = side.is_none() && w.fps.is_none() && p.fps >= 24.0;
+            let tries = if chip.is_none() && side.is_none() && !fewer { LAST_TRIES } else { TRIES };
+            if misses < tries && moves {
                 bps = p.lower(bps, bytes);
                 continue;
             }
@@ -396,8 +402,11 @@ impl Engine {
             if chip.take().is_some() {
                 continue;
             }
-            let next = STEPS.into_iter().find(|x| *x < p.side()).filter(|_| w.side.is_none());
-            let Some(side) = next else {
+            if fewer {
+                p.fps /= 2.0;
+                continue;
+            }
+            let Some(side) = side else {
                 return Err(Error::User(format!("This video doesn't get under {}. Choose a smaller picture or a shorter part.", util::human_size(p.most.unwrap_or(0) as f64))));
             };
             (p.width, p.height) = s.scaled(side);
