@@ -358,7 +358,7 @@ impl Engine {
 
         let mut chip = chip.filter(|c| w.gpu && self.chip_encoder(*c, &p.codec).is_some());
         let mut bps = p.video_bps;
-        let (mut attempt, mut misses) = (1, 0);
+        let (mut attempt, mut misses, mut last) = (1, 0, u64::MAX);
         loop {
             let done = self.encode(file, s, &p, chip, bps, work, &to, attempt, &mut on).await;
             let bytes = match (done.and_then(|_| weigh()), chip) {
@@ -382,13 +382,16 @@ impl Engine {
             crate::log_info!("Try {attempt} came out at {bytes} of {} bytes ({} at {bps:.0} bits a second)", p.most.unwrap_or(0), chip.map_or("processor", |c| c.label));
             attempt += 1;
             misses += 1;
-            if misses < TRIES {
+            // a chip has a least it can do: asking it for less again is no use
+            let moves = bytes as f64 <= last as f64 * 0.995;
+            last = bytes;
+            if misses < TRIES && moves {
                 bps = p.lower(bps, bytes);
                 continue;
             }
             // the bitrate doesn't bring it down: the processor keeps to it
             // better, and a smaller picture needs less
-            misses = 0;
+            (misses, last) = (0, u64::MAX);
             bps = p.video_bps;
             if chip.take().is_some() {
                 continue;

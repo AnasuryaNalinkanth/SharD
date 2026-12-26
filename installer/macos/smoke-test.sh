@@ -199,8 +199,10 @@ if [ -x "$data/tools/ffmpeg" ]; then
   check "HDR is noticed" test "$(shrinks "$hdr" 'source.get("hdr")')" = True
   for try in "$sdr h264 true" "$sdr h264 false" "$sdr h265 true" "$sdr h265 false" "$sdr av1 false" "$hdr h264 false" "$hdr h264 true"; do
     read -r which codec gpu <<< "$try"
-    limit=$([ "$which" = "$hdr" ] && echo 400000 || echo 120000) # the plain one has more: it must be encoded
-    api -d "{\"ids\": [\"$which\"], \"wishes\": {\"limit\": $limit, \"codec\": \"$codec\", \"gpu\": $gpu}}" "$base/api/shrink/start" > /dev/null
+    # the plain one is larger than this, so it must be encoded; the HDR one is tiny and goes by quality
+    limit=120000 ask=120000
+    [ "$which" = "$hdr" ] && limit=400000 ask=null
+    api -d "{\"ids\": [\"$which\"], \"wishes\": {\"limit\": $ask, \"codec\": \"$codec\", \"gpu\": $gpu}}" "$base/api/shrink/start" > /dev/null
     sleep 1; until_ok 120 settled "$which"
     echo "      $(shrinks "$which" '[state, error, smaller.get("bytes"), smaller.get("chip"), smaller.get("seconds")]')"
     check "shrink to $codec, chip $gpu, $([ "$which" = "$hdr" ] && echo HDR || echo plain)" test "$(shrinks "$which" "state == 'done' and 0 < smaller['bytes'] <= $limit")" = True
