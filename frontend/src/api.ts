@@ -268,6 +268,12 @@ interface DesktopBridge {
   save_zip(file_ids: string[], folder_ids: string[], name: string): Promise<{ ok: boolean; cancelled?: boolean; path?: string; job?: Job; error?: string }>
   pick_folder?(): Promise<string | null>
   open_in_app(id: string): Promise<{ ok: boolean; path?: string; error?: string }>
+  /** the Save dialog for a video's smaller copy */
+  save_shrunk?(id: string): Promise<{ ok: boolean; cancelled?: boolean; path?: string; error?: string }>
+  /** put the smaller copies themselves on the clipboard, to paste into a chat */
+  copy_shrunk?(ids: string[]): Promise<{ ok: boolean; error?: string }>
+  /** the phone's list of apps to send the smaller copy to */
+  share_shrunk?(id: string): Promise<{ ok: boolean; error?: string }>
   open_discord_link(url: string): Promise<boolean>
   /** null when SharD runs from source (there is no .exe to start) */
   get_autostart?(): Promise<boolean | null>
@@ -367,6 +373,62 @@ export interface ImportJob {
   created_at: number
 }
 
+/** What a smaller copy should be. */
+export interface ShrinkWishes {
+  /** the most bytes it may have; null: go by `quality` */
+  limit: number | null
+  quality: 'high' | 'medium' | 'low'
+  /** the shorter side in pixels; null: SharD chooses */
+  side: number | null
+  fps: number | null
+  codec: 'h264' | 'h265' | 'av1'
+  sound: boolean
+  gpu: boolean
+  /** seconds */
+  start: number | null
+  end: number | null
+}
+
+export interface ShrinkPlan {
+  /** it fits already: only its tags are taken out */
+  copy: boolean
+  codec: string
+  width: number
+  height: number
+  fps: number
+  estimate: number
+  look: 'good' | 'ok' | 'soft' | 'blocky'
+  /** it would not get smaller */
+  pointless: boolean
+}
+
+/** A video on the Shrink page. */
+export interface ShrinkItem {
+  id: string
+  name: string
+  /** "" for a video that isn't in SharD */
+  file_id: string
+  state: 'preparing' | 'ready' | 'waiting' | 'working' | 'done' | 'failed'
+  stage: string
+  progress: number
+  /** seconds */
+  left: number | null
+  error: string | null
+  /** null until SharD has read it */
+  source: { bytes: number; duration: number; width: number; height: number; fps: number; codec: string; audio: { codec: string } | null; hdr: boolean } | null
+  smaller: { name: string; bytes: number; plan: ShrinkPlan; chip: string | null; seconds: number; stored: boolean } | null
+  picture: boolean
+}
+
+export interface ShrinkState {
+  /** FFmpeg is here and starts */
+  ready: boolean
+  problem: string | null
+  codecs: ShrinkWishes['codec'][]
+  fetching: ImportTools['fetching']
+  items: ShrinkItem[]
+}
+
 declare global {
   interface Window {
     pywebview?: { api: DesktopBridge }
@@ -408,6 +470,31 @@ const send = <T,>(method: string, path: string, body?: unknown) =>
     body: body === undefined ? undefined : JSON.stringify(body),
   })
 export const post = <T,>(path: string, body?: unknown) => send<T>('POST', path, body)
+
+/** POST a file with byte-level progress (fetch can't report that). */
+function sendFile<T>(path: string, file: File, onProgress: (sent: number) => void, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', path)
+    xhr.setRequestHeader('X-SharD-Token', token)
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream')
+    xhr.upload.onprogress = (e) => onProgress(e.loaded)
+    xhr.onload = () => {
+      let body: { detail?: string } = {}
+      try {
+        body = JSON.parse(xhr.responseText)
+      } catch {
+        /* non-JSON error */
+      }
+      if (xhr.status === 202) resolve(body as T)
+      else reject(new Error(body.detail ?? `Upload failed (${xhr.status})`))
+    }
+    xhr.onerror = () => reject(new Error('Connection to SharD was lost'))
+    xhr.onabort = () => reject(new DOMException('Cancelled', 'AbortError'))
+    signal.addEventListener('abort', () => xhr.abort())
+    xhr.send(file)
+  })
+}
 
 function query(p: SearchParams): string {
   const u = new URLSearchParams()
@@ -529,29 +616,8 @@ export const api = {
 
   /** Hand a file to SharD with byte-level progress (fetch cannot report
    * upload progress). Resolves with the backend job that then stores it. */
-  upload(file: File, onProgress: (sent: number) => void, signal: AbortSignal, folder = ''): Promise<Job> {
-    return new Promise((resolve, reject) => {
-      const xhr = new XMLHttpRequest()
-      xhr.open('POST', `/api/files?name=${encodeURIComponent(file.name)}&background=1&folder=${encodeURIComponent(folder)}`)
-      xhr.setRequestHeader('X-SharD-Token', token)
-      xhr.setRequestHeader('Content-Type', 'application/octet-stream')
-      xhr.upload.onprogress = (e) => onProgress(e.loaded)
-      xhr.onload = () => {
-        let body: { detail?: string } & Partial<Job> = {}
-        try {
-          body = JSON.parse(xhr.responseText)
-        } catch {
-          /* non-JSON error */
-        }
-        if (xhr.status === 202) resolve(body as Job)
-        else reject(new Error(body.detail ?? `Upload failed (${xhr.status})`))
-      }
-      xhr.onerror = () => reject(new Error('Connection to SharD was lost'))
-      xhr.onabort = () => reject(new DOMException('Cancelled', 'AbortError'))
-      signal.addEventListener('abort', () => xhr.abort())
-      xhr.send(file)
-    })
-  },
+  upload: (file: File, onProgress: (sent: number) => void, signal: AbortSignal, folder = '') =>
+    sendFile<Job>(`/api/files?name=${encodeURIComponent(file.name)}&background=1&folder=${encodeURIComponent(folder)}`, file, onProgress, signal),
 
   /** Save a verified copy: native Save dialog in the desktop app (returns the
    * download job), browser download otherwise. */
@@ -683,6 +749,48 @@ export const sharing = {
   contacts: () => request<Contact[]>('/api/contacts'),
   addContact: (id: string, name = '') => post<Contact>('/api/contacts', { id, name }),
   removeContact: (id: string) => send<void>('DELETE', `/api/contacts?id=${encodeURIComponent(id)}`),
+}
+
+export const shrink = {
+  state: () => request<ShrinkState>('/api/shrink'),
+  /** videos stored in SharD */
+  add: (ids: string[]) => post<object>('/api/shrink', { ids }),
+  /** a video from this computer, which isn't stored in SharD */
+  send: (file: File, onProgress: (sent: number) => void, signal: AbortSignal) =>
+    sendFile<{ id: string }>(`/api/shrink/upload?name=${encodeURIComponent(file.name)}`, file, onProgress, signal),
+  /** the graphics chip that can do it, or null */
+  chip: (codec: string) => request<{ label: string | null }>(`/api/shrink/chip?codec=${codec}`),
+  plan: (ids: string[], wishes: ShrinkWishes) => post<Record<string, { plan?: ShrinkPlan; error?: string }>>('/api/shrink/plan', { ids, wishes }),
+  start: (ids: string[], wishes: ShrinkWishes) => post<object>('/api/shrink/start', { ids, wishes }),
+  stop: (id: string) => post<void>(`/api/shrink/${id}/stop`),
+  remove: (id: string) => send<void>('DELETE', `/api/shrink/${id}`),
+  /** add the smaller copy to SharD */
+  store: (id: string) => post<Job>(`/api/shrink/${id}/store`),
+  pictureUrl: (id: string) => `/api/shrink/${id}/picture?t=${encodeURIComponent(token)}`,
+  canCopy: () => !!window.pywebview?.api?.copy_shrunk,
+  async copy(ids: string[]) {
+    const r = await window.pywebview!.api.copy_shrunk!(ids)
+    if (!r.ok) throw new Error(r.error ?? "The file couldn't be copied")
+  },
+  canSend: () => !!window.pywebview?.api?.share_shrunk,
+  async sendTo(id: string) {
+    const r = await window.pywebview!.api.share_shrunk!(id)
+    if (!r.ok) throw new Error(r.error ?? "The video couldn't be handed over")
+  },
+  /** The Save dialog, or a browser download. Where it went, or null. */
+  async save(item: ShrinkItem): Promise<string | null> {
+    if (window.pywebview?.api?.save_shrunk) {
+      const r = await window.pywebview.api.save_shrunk(item.id)
+      if (r.cancelled) return null
+      if (!r.ok) throw new Error(r.error ?? 'Save failed')
+      return r.path ?? null
+    }
+    const a = document.createElement('a')
+    a.href = `/api/shrink/${item.id}/file?t=${encodeURIComponent(token)}`
+    a.download = item.smaller?.name ?? item.name
+    a.click()
+    return null
+  },
 }
 
 export const receive = {

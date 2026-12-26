@@ -20,6 +20,8 @@ iPhone and iPad, and it's free.
 
 Everything in each release is in the [changelog](CHANGELOG.md).
 
+- **Shrink videos (next release):** make a video small enough for Discord,
+  WhatsApp or email on your own computer, then paste the file into the chat.
 - **Android and iPhone apps (0.15.0):** the same SharD on phones and tablets,
   with the same encryption and the same bot, made for touch. They have been
   tried on emulated phones, but not yet on real ones, so save your recovery key
@@ -76,6 +78,13 @@ Everything in each release is in the [changelog](CHANGELOG.md).
   album, up to 300 items. Songs are filed into `Music/Artist/Album` with their tags
   and cover. The work is done by yt-dlp, with FFmpeg and Deno: separate programs
   that SharD finds on your computer or downloads when you ask, checked by SHA-256.
+- **Shrink videos:** smaller copies that fit where you send them (Discord,
+  WhatsApp, Messenger, email or any size), or by quality. Several at once, with
+  trimming, picture size, frame rate, H.264, H.265 or AV1, and your graphics chip
+  where it has a video encoder. **Copy file** puts the result on the clipboard to
+  paste into a chat. It works on videos in SharD and on your computer, with FFmpeg;
+  phones do it with their own video chip and **Send** the result to any app. Nothing
+  is uploaded and the originals aren't touched.
 - **No hidden metadata:** location, camera, author, dates and editing details are
   removed before a photo or video is encrypted, without compressing it again. The
   date taken stays in your own file list, so sorting still works, and the originals
@@ -125,8 +134,8 @@ user adds to their own server.
   and Apple; and a Discord-style one.
 - **The sidebar** has your files (Drive, Recent, Starred), media (Photos, Videos,
   Music), Sharing and Folder sync, then Transfers and Trash.
-- **New** holds Upload files, New folder and Import from YouTube. You can also drop
-  files anywhere in the window.
+- **New** holds Upload files, New folder, Import from YouTube and Shrink videos. You
+  can also drop files anywhere in the window.
 - **Your name** at the bottom opens Settings, Security, themes, Check for updates and
   Sign out.
 
@@ -159,6 +168,7 @@ Speed and memory measurements are in [rust/BENCHMARKS.md](rust/BENCHMARKS.md).
 | Share links and link keys | `rust/src/sharing/` |
 | Direct PC-to-PC transfers | `rust/src/peer/` |
 | Music tags, playlists, YouTube import (yt-dlp) | `rust/src/media/` |
+| Smaller copies of videos (FFmpeg) | `rust/src/media/shrink/`, on phones `Shrinker.java` and `ios/Shrinker.swift` |
 | Sign in with Discord, local HTTP API | `rust/src/app/` |
 | Updates | `rust/src/updates.rs` |
 | Metadata removal | `rust/src/media/strip/` |
@@ -446,6 +456,8 @@ release lists the SHA-256 of its files (GitHub shows it next to each asset).
   [AnasuryaNalinkanth](https://github.com/AnasuryaNalinkanth)
 - SharD's own code is MIT. yt-dlp, FFmpeg and Deno are never bundled: they are optional, downloaded from
   their own projects' GitHub releases on request.
+- Shrink videos is modelled on [Video Shrink](https://github.com/KingMrock/video-shrink)
+  by KingMrock (MIT), written anew for SharD.
 
 ### Privacy
 

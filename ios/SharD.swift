@@ -2,7 +2,7 @@
 // desktop, from the Rust core's server inside this app (rust/ios). What the
 // page can't do by itself (saving files, opening other apps) goes through the
 // "shard" message handler, which frontend/src/phone.ts uses.
-// Only Apple's own frameworks; build-ios.sh compiles this one file.
+// Only Apple's own frameworks; build-ios.sh compiles this file and Shrinker.swift.
 
 import AVFoundation
 import SafariServices
@@ -25,7 +25,10 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneWillEnterForeground(_ scene: UIScene) { main.wake() }
-    func sceneDidEnterBackground(_ scene: UIScene) { main.finishInBackground() }
+    func sceneDidEnterBackground(_ scene: UIScene) {
+        Shrinker.wentToBackground()
+        main.finishInBackground()
+    }
 }
 
 /// What the Rust core answers.
@@ -118,6 +121,13 @@ final class Main: UIViewController {
         barColor.getWhite(&white, alpha: nil)
         return white > 0.5 ? .darkContent : .lightContent
     }
+
+    /// Why the screen stays on: transfers the page told about, and a video being shrunk.
+    private static var awake = (page: false, video: false) {
+        didSet { UIApplication.shared.isIdleTimerDisabled = awake.page || awake.video } // a sleeping phone would stop them
+    }
+
+    nonisolated static func stayAwake(for video: Bool) { DispatchQueue.main.async { awake.video = video } }
 
     // --- in and out of the background ---
 
@@ -240,7 +250,7 @@ extension Main: WKScriptMessageHandlerWithReply {
             }
             replyHandler(nil, nil)
         case "working":
-            UIApplication.shared.isIdleTimerDisabled = on // a sleeping phone would stop the transfer
+            Main.awake.page = on
             replyHandler(nil, nil)
         case "barColor":
             paintBars(text)
