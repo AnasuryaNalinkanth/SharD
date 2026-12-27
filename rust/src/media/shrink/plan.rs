@@ -144,9 +144,10 @@ fn weight(w: u32, h: u32, fps: f64, codec: &str) -> f64 {
 }
 
 /// Bytes an .mp4 needs besides the picture and sound: its index has an entry
-/// for each frame and each piece of sound.
+/// for each frame, each piece of sound (47 a second), and each change from one
+/// to the other. A little above what FFmpeg's files take.
 fn index_bytes(seconds: f64, fps: f64, sound: bool) -> f64 {
-    6_000.0 + seconds * (fps * 14.0 + if sound { 470.0 } else { 0.0 })
+    6_000.0 + seconds * (fps * 14.0 + if sound { 250.0 + 16.0 * fps.min(47.0) } else { 0.0 })
 }
 
 struct Fit {
@@ -246,6 +247,15 @@ pub fn plan(s: &Source, w: &Wishes) -> Result<Plan, String> {
 impl Plan {
     pub fn side(&self) -> u32 {
         self.width.min(self.height)
+    }
+
+    /// The sound is made and took this many bits a second: when that is more
+    /// than planned, the picture gets less.
+    pub fn heard(&mut self, bps: f64) {
+        if self.most.is_some() {
+            self.video_bps = (self.video_bps - (bps - self.audio_bps).max(0.0)).max(LEAST_VIDEO / 2.0);
+        }
+        self.audio_bps = bps;
     }
 
     /// The part of the limit left for the picture, by what it took at `got` bytes.

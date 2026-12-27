@@ -207,6 +207,16 @@ if [ -x "$data/tools/ffmpeg" ]; then
     echo "      $(shrinks "$which" '[state, error, smaller.get("bytes"), smaller.get("chip"), smaller.get("seconds")]')"
     check "shrink to $codec, chip $gpu, $([ "$which" = "$hdr" ] && echo HDR || echo plain)" test "$(shrinks "$which" "state == 'done' and 0 < smaller['bytes'] <= $limit")" = True
   done
+  # as people use it: a longer video, calm and busy, for a size it can well have
+  long=$(add installer/try/longer.mp4); until_ok 30 settled "$long"
+  for try in "h264 true 60" "h264 true 35" "h265 true 60" "h265 true 35" "h264 false 35"; do
+    read -r codec gpu share <<< "$try"
+    limit=$(($(stat -f %z installer/try/longer.mp4) * share / 100))
+    api -d "{\"ids\": [\"$long\"], \"wishes\": {\"limit\": $limit, \"codec\": \"$codec\", \"gpu\": $gpu}}" "$base/api/shrink/start" > /dev/null
+    sleep 1; until_ok 120 settled "$long"
+    echo "      $limit: $(shrinks "$long" '[state, error, smaller.get("bytes"), smaller.get("tries"), smaller.get("chip"), smaller.get("plan", {}).get("height")]')"
+    check "a longer video fits at the first try, $codec, chip $gpu, $share%" test "$(shrinks "$long" "state == 'done' and smaller['bytes'] <= $limit and smaller['tries'] == 1")" = True
+  done
   grep -E "Try [0-9]+ came|Encoding with|left out|FFmpeg stopped" "$media/log"
 fi
 # Imports, with the real yt-dlp, FFmpeg and Deno. YouTube turns GitHub's

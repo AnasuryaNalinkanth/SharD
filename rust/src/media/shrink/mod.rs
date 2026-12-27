@@ -46,6 +46,8 @@ pub struct Smaller {
     pub plan: Plan,
     pub chip: Option<&'static str>,
     pub seconds: f64,
+    /// how often it was encoded to get under the limit
+    pub tries: u32,
     /// it was added to SharD
     pub stored: bool,
     #[serde(skip)]
@@ -462,7 +464,11 @@ impl Shrinker {
                 self.update(id, |i| {
                     i.progress = p.part;
                     i.left = p.left;
-                    i.stage = if p.attempt > 1 { format!("Shrinking, try {}: the last one was still too large", p.attempt) } else { "Shrinking".into() };
+                    // another round is part of keeping to the limit, not a problem
+                    i.stage = match w.limit {
+                        Some(limit) if p.attempt > 1 => format!("Adjusting to fit under {}", util::human_size(limit as f64)),
+                        _ => "Shrinking".into(),
+                    };
                 })
             })
             .await?;
@@ -472,7 +478,7 @@ impl Shrinker {
         if item.shared_by.is_some() {
             crate::guard::mark(&path);
         }
-        Ok(Smaller { name, bytes: made.bytes, plan: made.plan, chip: made.chip, seconds: began.elapsed().as_secs_f64(), stored: false, path })
+        Ok(Smaller { name, bytes: made.bytes, plan: made.plan, chip: made.chip, seconds: began.elapsed().as_secs_f64(), tries: made.tries, stored: false, path })
     }
 
     /// Stop an encoding; the video stays on the list.

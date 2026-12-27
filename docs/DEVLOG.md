@@ -1991,3 +1991,27 @@ window, and it uses the FFmpeg that SharD already finds or downloads.
   exact than FFmpeg, so a tight limit can take more tries. No AV1.
 - An iPhone stops the chip when another app is in front: SharD starts that video
   again when it is back.
+
+## 0.16.1: shrinking fits the first time (2026-12-27)
+
+A 22-minute video for 20 MB came out at 21.2 MB on an RTX 5060 Ti and was made
+again; an Android phone did the same. Four things took more than planned:
+- **NVENC.** With `-maxrate` at 1.5 times the average it spends the peak: 10% over
+  at 86 kbit/s, 6% at 4 Mbit/s. At 1.0 it is within 1%, with the same SSIM. So it
+  gets no peak when there is a limit, and every chip is asked for 3% less.
+- **Sound.** FFmpeg's AAC gave 33 to 39 kbit/s for 24. `Engine::sound` makes it
+  first and `Plan::heard` gives the picture the rest; a retry reuses it.
+- **The .mp4 index.** With picture and sound taking turns it is about 1100 bytes a
+  second, not 890 (`index_bytes`).
+
+- **A chip's least.** Apple's spends a minimum on each picture (480p with noise: over
+  twice what was asked). Two 8 second pieces now show that first, and the
+  processor takes over (`goes_that_low`).
+
+Phones: `Keeper` (Shrinker.java, Shrinker.swift) looks at the size every few
+seconds and changes the encoder's bitrate for the rest. When even its least is far
+too much it stops after a tenth and SharD takes a smaller picture. On iPhone this
+needs a VTCompressionSession: AVAssetWriter's own encoder can't be changed on the way.
+
+`tries` in the API says how often a video was encoded; the try-outs check it is 1
+with a 20 second video (`installer/try/longer.mp4`). Not measured: Intel and AMD.

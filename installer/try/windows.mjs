@@ -241,6 +241,11 @@ try {
     check(`the smaller file is on the clipboard (${pasted.split('\\').pop()})`, pasted.endsWith('Beach day (3 MB).mp4') && existsSync(pasted))
     const small = existsSync(pasted) ? readFileSync(pasted) : Buffer.alloc(0)
     check(`it fits: ${readFileSync(big).length} to ${small.length} bytes`, small.length > 100_000 && small.length <= 3_000_000)
+    const tries = await page.evaluate(async () => {
+      const headers = { 'X-SharD-Token': sessionStorage.getItem('shard-token') }
+      return (await (await fetch('/api/shrink', { headers })).json()).items[0].smaller.tries
+    })
+    check(`it fitted at the first try (${tries})`, tries === 1)
     check('its tags are gone', !small.includes('SECRETplace'))
     await button('Add to SharD').click()
     await button('Added to SharD').waitFor()

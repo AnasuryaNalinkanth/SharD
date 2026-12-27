@@ -2,9 +2,10 @@
  * Shrinks a video in SharD's page on a phone and looks at the result. Used by
  * android.mjs and ios.mjs; `clip` and `hdr` are the files beside this one as
  * base64 (sideways.mp4: filmed sideways, red and green above blue and white,
- * with a tone and a title in its tags).
+ * with a tone and a title in its tags), and `long` is longer.mp4: 20 seconds,
+ * calm and busy.
  */
-export const shrinkInPage = (clip, hdr) => `(async () => {
+export const shrinkInPage = (clip, hdr, long) => `(async () => {
   const headers = { 'X-SharD-Token': sessionStorage.getItem('shard-token'), 'Content-Type': 'application/json' }
   const api = async (method, path, body) => {
     const r = await fetch('/api/shrink' + path, { method, headers, body: body instanceof Uint8Array ? body : body && JSON.stringify(body) })
@@ -52,6 +53,18 @@ export const shrinkInPage = (clip, hdr) => `(async () => {
     out.runs.push({ w, state: item.state, error: item.error, plan: item.smaller?.plan, seconds: item.smaller?.seconds, seen })
   }
   await api('DELETE', '/' + film)
+  // as people use it: a longer video for a size it can well have
+  const longer = (await api('POST', '/upload?name=longer.mp4', bytes('${long}'))).id
+  const { source } = await settled(longer)
+  out.longer = []
+  for (const share of [0.6, 0.35]) {
+    const limit = Math.round(source.bytes * share)
+    await api('POST', '/start', { ids: [longer], wishes: { limit } })
+    await new Promise((r) => setTimeout(r, 200))
+    const item = await settled(longer)
+    out.longer.push({ limit, state: item.state, error: item.error, bytes: item.smaller?.bytes, tries: item.smaller?.tries, size: item.smaller?.plan.width + 'x' + item.smaller?.plan.height, seconds: item.smaller?.seconds })
+  }
+  await api('DELETE', '/' + longer)
   const bright = (await api('POST', '/upload?name=hdr.mov', bytes('${hdr}'))).id
   out.hdr = await settled(bright)
   if (out.hdr.state === 'ready') {
@@ -82,6 +95,10 @@ export function judge(out, check) {
     }
     check('  upright, in the right colors', seen.height > seen.width && seen.corners.every((c, i) => near(c, colors[i])))
     check('  the planned size and length', Math.abs(seen.width - plan.width) <= 2 && Math.abs(seen.seconds - plan.duration) < 0.4)
+  }
+  for (const l of out.longer) {
+    console.log('      ' + JSON.stringify(l))
+    check(`a longer video fits in ${l.limit} bytes at the first try`, l.state === 'done' && l.bytes <= l.limit && l.tries === 1)
   }
   console.log('      HDR: ' + JSON.stringify({ state: out.hdr.state, error: out.hdr.error, source: out.hdr.source }))
 }

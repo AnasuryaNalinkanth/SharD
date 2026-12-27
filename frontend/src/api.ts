@@ -416,7 +416,7 @@ export interface ShrinkItem {
   error: string | null
   /** null until SharD has read it */
   source: { bytes: number; duration: number; width: number; height: number; fps: number; codec: string; audio: { codec: string } | null; hdr: boolean } | null
-  smaller: { name: string; bytes: number; plan: ShrinkPlan; chip: string | null; seconds: number; stored: boolean } | null
+  smaller: { name: string; bytes: number; plan: ShrinkPlan; chip: string | null; seconds: number; tries: number; stored: boolean } | null
   picture: boolean
 }
 

@@ -18,6 +18,7 @@ import android.opengl.EGLSurface;
 import android.opengl.GLES11Ext;
 import android.opengl.GLES20;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.SystemClock;
@@ -68,7 +69,13 @@ final class Shrinker {
                 case "codecs": return codecs().toString();
                 case "facts": return facts(a.getString("input")).toString();
                 case "picture": picture(a); break;
-                case "encode": encode(a); break;
+                case "encode":
+                    try {
+                        encode(a);
+                    } catch (Over o) {
+                        return new JSONObject().put("over", o.bytes).toString();
+                    }
+                    break;
                 case "progress": return new JSONObject().put("part", progress).toString();
                 case "cancel": cancelled = a.getString("id"); break;
                 default: throw new Problem("Unknown");
@@ -221,6 +228,56 @@ final class Shrinker {
     }
 
     // --- the smaller copy ---
+
+    /** Even the least this encoder does is far too much; {@code bytes} is what the video would have been. */
+    private static final class Over extends Exception {
+        final long bytes;
+        Over(long bytes) {
+            super("Too large");
+            this.bytes = bytes;
+        }
+    }
+
+    /**
+     * Keeps the picture to its bytes while it is encoded. Encoders miss the
+     * bitrate they are asked for by a tenth and more; this looks at what came
+     * out so far and asks for what the rest may take. ios/Shrinker.swift has
+     * the same.
+     */
+    static final class Keeper {
+        private final double room, seconds, planned, window;
+        private double ask, gain = 1, since;
+        private long spent, before;
+
+        Keeper(double room, double seconds, double planned) {
+            this.room = room;
+            this.seconds = seconds;
+            this.planned = ask = planned;
+            window = Math.max(0.5, Math.min(5, seconds / 50));
+        }
+
+        /** After {@code bytes} for a frame at {@code t} seconds: the bitrate to ask for from here, 0 to leave it. */
+        double after(double t, int bytes) {
+            spent += bytes;
+            double left = seconds - t;
+            if (t - since < window || left < 0.3) return 0;
+            double got = (spent - before) * 8 / (t - since);
+            gain = Math.max(0.5, Math.min(8, 0.5 * gain + 0.5 * got / ask));
+            since = t;
+            before = spent;
+            double next = Math.max(planned * 0.15, Math.min(planned * 1.5, (room - spent) * 8 / left / gain));
+            if (Math.abs(next - ask) < ask * 0.03) return 0;
+            return ask = next;
+        }
+
+        /** How large the picture will be when asking for less no longer helps and it is far over; 0 otherwise. */
+        long hopeless(double t) {
+            if (t < Math.max(3, Math.min(60, seconds * 0.1)) || ask > planned * 0.16) return 0;
+            double all = spent / t * seconds;
+            // early on it has to be clearly too much: the rest can be calmer
+            return all > room * (1.25 - 0.4 * Math.min(0.5, t / seconds)) ? (long) all : 0;
+        }
+    }
 
     /** One at a time; a stopped one that is still on its way out is waited for. */
     private static synchronized void encode(JSONObject a) throws Exception {
@@ -521,6 +578,18 @@ final class Shrinker {
             }
         }
 
+        private void keep(Keeper k, MediaCodec encoder, double t, int bytes, double heard) throws Over {
+            double bps = k.after(t, bytes);
+            if (bps > 0) {
+                Bundle b = new Bundle();
+                b.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, (int) bps);
+                Log.d("SharD", String.format(java.util.Locale.ROOT, "Shrinking: %.1f s, %d of %.0f bytes, now %.0f bits a second", t, k.spent, k.room, bps));
+                encoder.setParameters(b);
+            }
+            long all = k.hopeless(t);
+            if (all > 0) throw new Over(all + (long) heard);
+        }
+
         void picture(File out, File sound) throws Exception {
             MediaExtractor x = open(input);
             MediaCodec decoder = null, encoder = null;
@@ -542,6 +611,7 @@ final class Shrinker {
                 encoder = videoEncoder();
                 paint = new Painter(encoder.createInputSurface(), a.getInt("width"), a.getInt("height"), turned);
                 encoder.start();
+                Log.d("SharD", "Shrinking with " + encoder.getName() + ", " + encoder.getOutputFormat());
                 decoder = MediaCodec.createDecoderByType(f.getString(MediaFormat.KEY_MIME));
                 decoder.configure(f, paint.surface, null, 0);
                 if (hdr && (Build.VERSION.SDK_INT < 31 || number(decoder.getInputFormat(), MediaFormat.KEY_COLOR_TRANSFER_REQUEST, 0) != MediaFormat.COLOR_TRANSFER_SDR_VIDEO)) {
@@ -549,6 +619,8 @@ final class Shrinker {
                 }
                 decoder.start();
 
+                double seconds = a.getDouble("duration"), heard = sound == null ? 0 : sound.length();
+                Keeper keeper = a.has("room") ? new Keeper(a.getDouble("room") - heard, seconds, a.getDouble("video_bps")) : null;
                 double gap = 1e6 / a.getDouble("fps"), next = 0; // when the next frame is due
                 double first = sound == null ? 0 : 0.1;
                 boolean fed = false, decoded = false, done = false;
@@ -564,6 +636,7 @@ final class Shrinker {
                         if (i.size > 0 && (i.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
                             w.frame(encoder.getOutputBuffer(o), i);
                             at(first, 1 - first, i.presentationTimeUs);
+                            if (keeper != null) keep(keeper, encoder, i.presentationTimeUs / 1e6, i.size, heard);
                         }
                         done = (i.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
                         encoder.releaseOutputBuffer(o, false);
