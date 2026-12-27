@@ -1992,7 +1992,7 @@ window, and it uses the FFmpeg that SharD already finds or downloads.
 - An iPhone stops the chip when another app is in front: SharD starts that video
   again when it is back.
 
-## Next release: shrinking fits the first time (2026-12-27)
+## 0.16.1: shrinking fits the first time (2026-12-27)
 
 A 22-minute video for 20 MB came out at 21.2 MB on an RTX 5060 Ti and was made
 again; an Android phone did the same. Four things took more than planned:

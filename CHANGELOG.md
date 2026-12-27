@@ -3,7 +3,7 @@
 What changed in each SharD release. The full story, with test results, is in
 [docs/DEVLOG.md](docs/DEVLOG.md); what's next is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
-## Next release
+## 0.16.1 (2026-12-27)
 
 - **Shrink videos: fits the first time.** SharD often made a video twice because
   the first one came out a little over the limit. Now the sound is made first and

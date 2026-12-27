@@ -32,8 +32,8 @@ fn processor_spare(seconds: f64) -> f64 {
     if seconds < 60.0 { 0.95 } else { 0.99 }
 }
 /// Up to this part of a video, stopping for a smaller picture is still looking
-/// for the right one and not another try.
-const LOOKING: f64 = 0.25;
+/// for the right one and not another try. (On Android the sound is the first tenth.)
+const LOOKING: f64 = 0.35;
 
 /// An FFmpeg that starts here, and what it was built with.
 #[derive(Clone, Debug, Default)]
