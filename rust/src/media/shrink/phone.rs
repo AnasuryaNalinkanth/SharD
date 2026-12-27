@@ -5,7 +5,10 @@
 //!
 //! codecs {} -> {codecs}; facts {input} -> what `read_facts` reads; picture
 //! {input, output, at}; encode {id, input, output, hdr, and the plan's own
-//! fields}; progress {} -> {part}; cancel {id}. A failure is {error}.
+//! fields} -> {} or {over}; progress {} -> {part}; cancel {id}. A failure is
+//! {error}. `room` in encode is what picture and sound may take together: the
+//! app watches the size and corrects the encoder on the way. When even its least
+//! is far too much it stops, and `over` is how many bytes it would have been.
 
 use std::path::Path;
 use std::sync::OnceLock;
@@ -67,7 +70,7 @@ impl Phone {
         self.ask("picture", json!({"input": file.to_string_lossy(), "output": to.to_string_lossy(), "at": at})).await.map(|_| ())
     }
 
-    pub async fn encode(self, file: &Path, s: &Source, p: &Plan, bps: f64, to: &Path, mut on: impl FnMut(f64)) -> Result<()> {
+    pub async fn encode(self, file: &Path, s: &Source, p: &Plan, bps: f64, to: &Path, mut on: impl FnMut(f64)) -> Result<Option<u64>> {
         let id = util::new_id();
         let mut job = serde_json::to_value(p)?;
         job["id"] = json!(id);
@@ -75,13 +78,16 @@ impl Phone {
         job["output"] = json!(to.to_string_lossy());
         job["video_bps"] = json!(bps.round());
         job["audio_bps"] = json!(p.audio_bps.round());
+        if p.most.is_some() {
+            job["room"] = json!(((bps + p.audio_bps) * p.duration / 8.0).round());
+        }
         job["hdr"] = json!(s.hdr);
         let _running = Running(self.0, id);
         let work = self.ask("encode", job);
         tokio::pin!(work);
         loop {
             tokio::select! {
-                r = &mut work => return r.map(|_| ()),
+                r = &mut work => return r.map(|v| v["over"].as_f64().map(|n| n as u64)),
                 _ = tokio::time::sleep(Duration::from_millis(500)) => {
                     let now: Value = serde_json::from_str(&(self.0)("progress", "{}")).unwrap_or_default();
                     on(now["part"].as_f64().unwrap_or(0.0).clamp(0.0, 1.0));

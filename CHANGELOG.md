@@ -5,11 +5,13 @@ What changed in each SharD release. The full story, with test results, is in
 
 ## Next release
 
-- **Shrink videos: fits the first time with NVIDIA cards.** At small sizes the
-  card used up to 10% more than SharD asked for, so the video was made twice. It
-  now keeps to the size, and the other graphics chips get a little spare room.
-- When another round is needed, SharD says "Adjusting to fit under 20 MB" instead
-  of something that sounds like an error.
+- **Shrink videos: fits the first time.** SharD often made a video twice because
+  the first one came out a little over the limit. Now the sound is made first and
+  the picture gets exactly what is left, NVIDIA cards keep to the size they are
+  asked for, and phones correct the size while they work. A second round is still
+  possible with very tight limits.
+- When that happens, SharD says "Adjusting to fit under 20 MB" instead of
+  something that sounds like an error.
 
 ## 0.16.0 (2026-12-27)
 

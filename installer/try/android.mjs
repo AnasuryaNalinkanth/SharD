@@ -236,8 +236,8 @@ try {
     start()
   })
   await part('shrinking videos', async () => {
-    const [clip, hdr] = ['sideways.mp4', 'hdr.mov'].map((f) => readFileSync(`installer/try/${f}`))
-    judge(await page.evaluate(shrinkInPage(clip.toString('base64'), hdr.toString('base64'))), check)
+    const [clip, hdr, long] = ['sideways.mp4', 'hdr.mov', 'longer.mp4'].map((f) => readFileSync(`installer/try/${f}`))
+    judge(await page.evaluate(shrinkInPage(clip.toString('base64'), hdr.toString('base64'), long.toString('base64'))), check)
     // the same through the page
     await button('New').click()
     await page.getByRole('menuitem', { name: 'Shrink videos' }).click()

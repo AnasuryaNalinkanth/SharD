@@ -1995,9 +1995,19 @@ window, and it uses the FFmpeg that SharD already finds or downloads.
 ## Next release: shrinking fits the first time (2026-12-27)
 
 A 22-minute video for 20 MB came out at 21.2 MB on an RTX 5060 Ti and was made
-again. The plan's sound and index were right; the card's own bitrate was 10% over.
-With `-maxrate` at 1.5 times the average NVENC spends the peak at low bitrates;
-at 1.0 it was 0.8% over (240p, 86 kbit/s). So NVENC gets no peak when there is a
-limit, and every chip is asked for 3% less (`CHIP_SPARE`). Intel and AMD are not
-measured. Below a chip's least (360p and up at 86 kbit/s) a peak changes nothing:
-there the retries and the processor still do the work.
+again; an Android phone did the same. Three things took more than planned:
+- **NVENC.** With `-maxrate` at 1.5 times the average it spends the peak: 10% over
+  at 86 kbit/s, 6% at 4 Mbit/s. At 1.0 it is within 1%, with the same SSIM. So it
+  gets no peak when there is a limit, and every chip is asked for 3% less.
+- **Sound.** FFmpeg's AAC gave 33 to 39 kbit/s for 24. `Engine::sound` makes it
+  first and `Plan::heard` gives the picture the rest; a retry reuses it.
+- **The .mp4 index.** With picture and sound taking turns it is about 1100 bytes a
+  second, not 890 (`index_bytes`).
+
+Phones: `Keeper` (Shrinker.java, Shrinker.swift) looks at the size every few
+seconds and changes the encoder's bitrate for the rest. When even its least is far
+too much it stops after a tenth and SharD takes a smaller picture. On iPhone this
+needs a VTCompressionSession: AVAssetWriter's own encoder can't be changed on the way.
+
+`tries` in the API says how often a video was encoded; the try-outs check it is 1
+with a 20 second video (`installer/try/longer.mp4`). Not measured: Intel and AMD.

@@ -23,8 +23,9 @@ const FORMATS: &str = "mov,mp4,matroska,webm,avi,asf,flv,mpeg,mpegts,ogg,gif,mxf
 const TRIES: u32 = 3;
 /// The same when neither a smaller picture nor fewer frames are left.
 const LAST_TRIES: u32 = 8;
-/// A chip hits a bitrate less exactly than the processor. Asked for a little
-/// less, its first try fits, which saves encoding a long video twice.
+/// A chip hits a bitrate less exactly than the processor (a phone's too, though
+/// it is corrected on the way). Asked for a little less, its first try fits,
+/// which saves encoding a long video twice.
 const CHIP_SPARE: f64 = 0.97;
 
 /// An FFmpeg that starts here, and what it was built with.
@@ -205,9 +206,9 @@ fn filters(s: &Source, p: &Plan) -> String {
 
 /// What is taken along: one picture, one sound, and nothing about where,
 /// when or with what it was filmed.
-fn streams(c: &mut Command, s: &Source, p: &Plan) {
+fn streams(c: &mut Command, s: &Source, sound: bool) {
     c.arg("-map").arg(format!("0:{}", s.video_stream));
-    if let Some(a) = s.audio.as_ref().filter(|_| p.audio_bps > 0.0) {
+    if let Some(a) = s.audio.as_ref().filter(|_| sound) {
         c.arg("-map").arg(format!("0:{}", a.stream));
     }
     c.args(["-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1", "-sn", "-dn"]);
@@ -230,6 +231,8 @@ pub struct Made {
     pub plan: Plan,
     /// the graphics chip that did it
     pub chip: Option<&'static str>,
+    /// how often it was encoded: 1 when the first one fitted
+    pub tries: u32,
 }
 
 impl Engine {
@@ -349,24 +352,27 @@ impl Engine {
                 phone.encode(file, s, &p, p.video_bps, &to, |_| ()).await?;
             } else {
                 let mut c = self.start(work, file, &p);
-                streams(&mut c, s, &p);
+                streams(&mut c, s, p.audio_bps > 0.0);
                 c.args(["-c", "copy", "-movflags", "+faststart"]).arg(&to);
                 run(c, |_| ()).await?;
             }
             let bytes = weigh()?;
             if p.most.is_none_or(|m| bytes <= m) {
-                return Ok(Made { file: to, bytes, plan: p, chip: None });
+                return Ok(Made { file: to, bytes, plan: p, chip: None, tries: 1 });
             }
             // the new wrapping pushed it over: leave a little of the limit unused
             p = plan(&Source { pixels: String::new(), ..s.clone() }, w).map_err(Error::User)?;
         }
 
         let mut chip = chip.filter(|c| w.gpu && self.chip_encoder(*c, &p.codec).is_some());
-        let mut bps = p.video_bps * if chip.is_some() && p.most.is_some() { CHIP_SPARE } else { 1.0 };
+        let sound = self.sound(file, s, &mut p, work).await?;
+        let mut bps = p.video_bps * if (chip.is_some() || self.phone.is_some()) && p.most.is_some() { CHIP_SPARE } else { 1.0 };
         let (mut attempt, mut misses, mut last) = (1, 0, u64::MAX);
         loop {
-            let done = self.encode(file, s, &p, chip, bps, work, &to, attempt, &mut on).await;
-            let bytes = match (done.and_then(|_| weigh()), chip) {
+            let done = self.encode(file, s, &p, chip, bps, work, sound.as_deref(), &to, attempt, &mut on).await;
+            // a phone stops early when even its least is far too much
+            let hopeless = matches!(done, Ok(Some(_)));
+            let bytes = match (done.and_then(|n| n.map_or_else(&weigh, Ok)), chip) {
                 (Ok(n), Some(_)) if !self.complete(&to, &p).await => {
                     crate::log_warn!("The graphics chip left out part of a video ({n} bytes); using the processor");
                     chip = None;
@@ -381,14 +387,14 @@ impl Engine {
                 }
                 (Err(e), None) => return Err(e),
             };
-            if p.most.is_none_or(|m| bytes <= m) {
-                return Ok(Made { file: to, bytes, plan: p, chip: chip.map(|c| c.label) });
+            if !hopeless && p.most.is_none_or(|m| bytes <= m) {
+                return Ok(Made { file: to, bytes, plan: p, chip: chip.map(|c| c.label), tries: attempt });
             }
             crate::log_info!("Try {attempt} came out at {bytes} of {} bytes ({} at {bps:.0} bits a second)", p.most.unwrap_or(0), chip.map_or("processor", |c| c.label));
             attempt += 1;
             misses += 1;
             // a chip has a least it can do: asking it for less again is no use
-            let moves = bytes as f64 <= last as f64 * 0.995;
+            let moves = !hopeless && bytes as f64 <= last as f64 * 0.995;
             last = bytes;
             let side = p.smaller(bytes).filter(|_| w.side.is_none());
             // an encoder at its least spends it on each frame
@@ -421,19 +427,40 @@ impl Engine {
         self.facts(made).await.is_ok_and(|f| (f.duration - p.duration).abs() <= (p.duration * 0.03).max(1.0))
     }
 
+    /// The sound alone, first: encoders can take a third more than they are
+    /// asked for, and once its size is known the picture gets exactly the rest.
+    /// (A phone's app does the same by itself.)
+    async fn sound(&self, file: &Path, s: &Source, p: &mut Plan, work: &Path) -> Result<Option<PathBuf>> {
+        let Some(a) = s.audio.as_ref().filter(|_| p.audio_bps > 0.0 && self.phone.is_none()) else { return Ok(None) };
+        let to = work.join("sound.m4a");
+        let mut c = self.start(work, file, p);
+        c.arg("-map").arg(format!("0:{}", a.stream)).args(["-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1", "-vn", "-sn", "-dn"]);
+        // silence where the sound starts late, so that it stays with the picture
+        c.args(["-af", "aresample=async=1:first_pts=0", "-c:a", "aac", "-ar", "48000", "-ac", if p.audio_bps < 48_000.0 { "1" } else { "2" }]);
+        c.args(["-b:a", &(p.audio_bps as u64).to_string()]).arg(&to);
+        run(c, |_| ()).await?;
+        // without this file's own index, 4 bytes for each of 47 pieces a second
+        p.heard((std::fs::metadata(&to)?.len() as f64 - p.duration * 188.0).max(0.0) * 8.0 / p.duration);
+        Ok(Some(to))
+    }
+
+    /// Some(bytes): it was stopped because it was going to be that large.
     #[allow(clippy::too_many_arguments)]
-    async fn encode(&self, file: &Path, s: &Source, p: &Plan, chip: Option<Chip>, bps: f64, work: &Path, to: &Path, attempt: u32, on: &mut impl FnMut(Progress)) -> Result<()> {
+    async fn encode(&self, file: &Path, s: &Source, p: &Plan, chip: Option<Chip>, bps: f64, work: &Path, sound: Option<&Path>, to: &Path, attempt: u32, on: &mut impl FnMut(Progress)) -> Result<Option<u64>> {
         let began = Instant::now();
         let mut tell = |part: f64| {
             let spent = began.elapsed().as_secs_f64();
             on(Progress { part, attempt, left: (part > 0.04 && spent > 1.5).then(|| spent / part * (1.0 - part)) });
         };
         if let Some(phone) = self.phone {
-            phone.encode(file, s, p, bps, to, tell).await?;
+            let over = phone.encode(file, s, p, bps, to, tell).await?;
+            if over.is_some() {
+                return Ok(over);
+            }
             if !self.complete(to, p).await {
                 return Err(Error::User(format!("This {} left out part of the video. Try again, or choose a smaller picture.", util::PC)));
             }
-            return Ok(());
+            return Ok(None);
         }
         let software = self.software(&p.codec).ok_or_else(|| Error::User(format!("The FFmpeg on this {} can't make this kind of video. Get FFmpeg again.", util::PC)))?;
         // SVT-AV1 has no second pass inside FFmpeg
@@ -442,11 +469,14 @@ impl Engine {
             let mut c = self.start(work, file, p);
             // the first of two passes only looks: no sound, no file
             let look = pass < passes;
-            let mut wanted = p.clone();
-            if look {
-                wanted.audio_bps = 0.0;
+            let sound = sound.filter(|_| !look);
+            if let Some(sound) = sound {
+                c.arg("-i").arg(sound);
             }
-            streams(&mut c, s, &wanted);
+            streams(&mut c, s, false); // the picture first: the notes are named after its place
+            if sound.is_some() {
+                c.args(["-map", "1:a", "-c:a", "copy"]);
+            }
             c.arg("-vf").arg(filters(s, p)).args(["-fps_mode", "vfr"]);
             match chip {
                 Some(chip) => chip_options(&mut c, chip, &self.chip_encoder(chip, &p.codec).unwrap_or_default(), bps, p.most.is_some()),
@@ -455,9 +485,6 @@ impl Engine {
             if look {
                 c.args(["-f", "null", "-"]);
             } else {
-                if p.audio_bps > 0.0 {
-                    c.args(["-c:a", "aac", "-ar", "48000", "-ac", if p.audio_bps < 48_000.0 { "1" } else { "2" }, "-b:a", &(p.audio_bps as u64).to_string()]);
-                }
                 if p.codec == "h265" {
                     c.args(["-tag:v", "hvc1"]); // Apple's players want this name
                 }
@@ -475,7 +502,7 @@ impl Engine {
             })
             .await?;
         }
-        Ok(())
+        Ok(None)
     }
 }
 
@@ -613,6 +640,25 @@ mod tests {
             assert!(parts.windows(2).all(|p| p[0] <= p[1]), "never goes back");
             let raw = std::fs::read(&m.file).unwrap();
             assert!(!raw.windows(6).any(|b| b == b"SECRET") && !raw.windows(5).any(|b| b == b"+15.0"));
+        }
+
+        // a long, low one fits the first time, and sound that starts late still does
+        let long = d.path().join("long.mkv");
+        let made = std::process::Command::new(&ffmpeg)
+            .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=60", "-itsoffset", "5", "-f", "lavfi", "-i", "anoisesrc=d=55:c=pink:a=0.3"])
+            .args(["-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "20", "-c:a", "aac", "-b:a", "128k"])
+            .arg(&long)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let ls = e.facts(&long).await.unwrap();
+        for limit in [900_000, 2_000_000] {
+            let m = e.shrink(&long, &ls, &Wishes { limit: Some(limit), ..Default::default() }, None, d.path(), |_| ()).await.unwrap();
+            assert!(m.tries == 1 && m.bytes <= limit && m.bytes > limit * 85 / 100, "{} of {limit} in {} tries", m.bytes, m.tries);
+            let quiet = std::process::Command::new(&ffmpeg).args(["-v", "info", "-i"]).arg(&m.file).args(["-map", "0:a", "-af", "silencedetect=n=-50dB:d=1", "-f", "null", "-"]).output().unwrap();
+            let said = String::from_utf8_lossy(&quiet.stderr).into_owned();
+            let until: f64 = said.split("silence_end: ").nth(1).and_then(|t| t.split(' ').next()?.parse().ok()).unwrap_or_else(|| panic!("no silence: {said}"));
+            assert!((until - 5.0).abs() < 0.1, "the sound starts at {until}");
         }
 
         // it fits already: the same picture, only cleaned

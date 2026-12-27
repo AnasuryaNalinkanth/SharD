@@ -4,6 +4,7 @@
 
 import AVFoundation
 import UIKit
+import VideoToolbox
 
 /// From Rust: a question and its argument as JSON; the answer as JSON, with
 /// "error" when it went wrong. Never called on the main thread.
@@ -44,6 +45,7 @@ enum Shrinker {
         var cut: Bool?
         var video_bps: Double?
         var audio_bps: Double?
+        var room: Double?
     }
 
     /// Shared between Rust's threads and AVFoundation's.
@@ -68,7 +70,8 @@ enum Shrinker {
         case "codecs": return ["codecs": codecs()]
         case "facts": return try facts(a)
         case "picture": try picture(a)
-        case "encode": try encode(a)
+        case "encode":
+            do { try encode(a) } catch let over as Over { return ["over": over.bytes] }
         case "progress": return ["part": shared.on { part, _, _ in part }]
         case "cancel": shared.on { _, stopped, _ in stopped = a.id ?? "" }
         default: throw Problem("Unknown")
@@ -204,6 +207,118 @@ enum Shrinker {
 
     private static func stopped(_ a: Ask) -> Bool { shared.on { _, stopped, _ in stopped == a.id } }
 
+    /// Even the least this encoder does is far too much; `bytes` is what the video would have been.
+    private struct Over: Error { var bytes: Int }
+
+    /// Keeps the picture to its bytes while it is encoded. Encoders miss the
+    /// bitrate they are asked for by a tenth and more; this looks at what came
+    /// out so far and asks for what the rest may take. Shrinker.java has the same.
+    private struct Keeper {
+        let room, seconds, planned, window: Double
+        var ask: Double, gain = 1.0, since = 0.0, spent = 0.0, before = 0.0
+
+        init(room: Double, seconds: Double, planned: Double) {
+            (self.room, self.seconds, self.planned, ask) = (room, seconds, planned, planned)
+            window = max(0.5, min(5, seconds / 50))
+        }
+
+        /// After `bytes` for a frame at `t` seconds: the bitrate to ask for from here, nil to leave it.
+        mutating func after(_ t: Double, _ bytes: Int) -> Double? {
+            spent += Double(bytes)
+            let left = seconds - t
+            guard t - since >= window, left >= 0.3 else { return nil }
+            let got = (spent - before) * 8 / (t - since)
+            gain = max(0.5, min(8, 0.5 * gain + 0.5 * got / ask))
+            (since, before) = (t, spent)
+            let next = max(planned * 0.15, min(planned * 1.5, (room - spent) * 8 / left / gain))
+            guard abs(next - ask) >= ask * 0.03 else { return nil }
+            ask = next
+            return next
+        }
+
+        /// How large the picture will be when asking for less no longer helps and it is far over.
+        func hopeless(_ t: Double) -> Int? {
+            guard t >= max(5, seconds * 0.1), ask <= planned * 0.16 else { return nil }
+            let all = spent / t * seconds
+            return all > room * 1.25 ? Int(all) : nil
+        }
+    }
+
+    /// What went wrong on the queue, for the one who waits.
+    private final class Trouble {
+        private let lock = NSLock()
+        private var kept: Error?
+        var error: Error? {
+            get { lock.withLock { kept } }
+            set { lock.withLock { kept = newValue } }
+        }
+    }
+
+    /// The picture's encoder. AVAssetWriter has one too, but its bitrate can't
+    /// be changed on the way.
+    private final class Encoder {
+        private var session: VTCompressionSession?
+        private let lock = NSCondition()
+        private var ready: [CMSampleBuffer] = [], inside = 0, failed: OSStatus = noErr
+
+        init(_ a: Ask) throws {
+            let h265 = a.codec == "h265"
+            let made = VTCompressionSessionCreate(
+                allocator: nil, width: Int32(a.width ?? 0), height: Int32(a.height ?? 0), codecType: h265 ? kCMVideoCodecType_HEVC : kCMVideoCodecType_H264,
+                encoderSpecification: nil, imageBufferAttributes: nil, compressedDataAllocator: nil, outputCallback: nil, refcon: nil, compressionSessionOut: &session)
+            guard made == noErr, let session else { throw Problem("This phone can't make a video of this size. Choose a smaller picture.") }
+            // what a phone doesn't know it leaves out
+            for (key, value) in [
+                kVTCompressionPropertyKey_RealTime: false as CFBoolean,
+                kVTCompressionPropertyKey_ProfileLevel: h265 ? kVTProfileLevel_HEVC_Main_AutoLevel : kVTProfileLevel_H264_High_AutoLevel,
+                kVTCompressionPropertyKey_ExpectedFrameRate: (a.fps ?? 30) as CFNumber,
+                kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration: 4 as CFNumber,
+                kVTCompressionPropertyKey_ColorPrimaries: kCMFormatDescriptionColorPrimaries_ITU_R_709_2,
+                kVTCompressionPropertyKey_TransferFunction: kCMFormatDescriptionTransferFunction_ITU_R_709_2,
+                kVTCompressionPropertyKey_YCbCrMatrix: kCMFormatDescriptionYCbCrMatrix_ITU_R_709_2,
+            ] as [CFString: CFTypeRef] { VTSessionSetProperty(session, key: key, value: value) }
+            ask(a.video_bps ?? 1e6)
+        }
+
+        deinit { if let session { VTCompressionSessionInvalidate(session) } }
+
+        func ask(_ bps: Double) {
+            if let session { VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: Int(bps) as CFNumber) }
+        }
+
+        func put(_ frame: CMSampleBuffer) throws {
+            guard let session, let image = CMSampleBufferGetImageBuffer(frame) else { return }
+            lock.lock()
+            // it gets on with what it has before it takes more pictures into memory
+            if inside > 24 { lock.wait(until: Date().addingTimeInterval(0.2)) }
+            inside += 1
+            lock.unlock()
+            let took = VTCompressionSessionEncodeFrame(session, imageBuffer: image, presentationTimeStamp: CMSampleBufferGetPresentationTimeStamp(frame), duration: CMSampleBufferGetDuration(frame), frameProperties: nil, infoFlagsOut: nil) { [weak self] status, _, sample in
+                guard let self else { return }
+                self.lock.lock()
+                self.inside -= 1
+                if status != noErr { self.failed = status } else if let sample { self.ready.append(sample) }
+                self.lock.broadcast()
+                self.lock.unlock()
+            }
+            guard took == noErr else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(took)) }
+        }
+
+        func finish() throws {
+            guard let session else { return }
+            let done = VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: .invalid)
+            guard done == noErr else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(done)) }
+        }
+
+        /// The next encoded frame, if one is ready.
+        func take() throws -> CMSampleBuffer? {
+            lock.lock()
+            defer { lock.unlock() }
+            guard failed == noErr else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(failed)) }
+            return ready.isEmpty ? nil : ready.removeFirst()
+        }
+    }
+
     private static func settings(_ a: Ask) -> [String: Any] {
         let h265 = a.codec == "h265"
         var how: [String: Any] = [
@@ -278,7 +393,9 @@ enum Shrinker {
         let writer = try AVAssetWriter(url: URL(fileURLWithPath: a.output ?? ""), fileType: .mp4)
         writer.shouldOptimizeForNetworkUse = true
 
+        // where each input's samples come from
         var ways: [(AVAssetReaderOutput, AVAssetWriterInput)] = []
+        var picture: AVAssetReaderOutput?
         if a.copy == true {
             // the same picture in a new file, which leaves out where and when it was filmed
             let (formats, turn) = try wait { try await film.video.load(.formatDescriptions, .preferredTransform) }
@@ -289,7 +406,10 @@ enum Shrinker {
             let output = AVAssetReaderVideoCompositionOutput(videoTracks: [film.video], videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange])
             output.videoComposition = try composition(a, film)
             guard writer.canApply(outputSettings: settings(a), forMediaType: .video) else { throw Problem("This phone can't make a video of this size. Choose a smaller picture.") }
-            ways.append((output, AVAssetWriterInput(mediaType: .video, outputSettings: settings(a))))
+            output.alwaysCopiesSampleData = false
+            guard reader.canAdd(output) else { throw Problem("This phone can't shrink this kind of video. A computer with SharD may.") }
+            reader.add(output)
+            picture = output
         }
         if let track = film.audio, let way = try sound(a, track, writer) { ways.append(way) }
         for (output, input) in ways {
@@ -297,9 +417,30 @@ enum Shrinker {
             input.expectsMediaDataInRealTime = false
             guard reader.canAdd(output), writer.canAdd(input) else { throw Problem("This phone can't shrink this kind of video. A computer with SharD may.") }
             reader.add(output)
-            writer.add(input)
         }
         guard reader.startReading() else { throw reader.error ?? Problem("This phone can't read this video.") }
+
+        // the writer wants to know what the encoder makes before it starts: one frame tells
+        var encoder: Encoder?, waiting: CMSampleBuffer?, pictures: AVAssetWriterInput?
+        if let picture {
+            let e = try Encoder(a)
+            while waiting == nil {
+                guard let frame = picture.copyNextSampleBuffer() else {
+                    let why = reader.error
+                    reader.cancelReading()
+                    throw why ?? Problem("This phone can't read this video.")
+                }
+                try e.put(frame)
+                try e.finish()
+                waiting = try e.take()
+            }
+            let input = AVAssetWriterInput(mediaType: .video, outputSettings: nil, sourceFormatHint: waiting.flatMap(CMSampleBufferGetFormatDescription))
+            input.expectsMediaDataInRealTime = false
+            guard writer.canAdd(input) else { throw Problem("This phone can't shrink this kind of video. A computer with SharD may.") }
+            writer.add(input)
+            (encoder, pictures) = (e, input)
+        }
+        for (_, input) in ways { writer.add(input) }
         guard writer.startWriting() else {
             reader.cancelReading()
             throw writer.error ?? Problem("This phone couldn't write the smaller copy.")
@@ -309,14 +450,58 @@ enum Shrinker {
         let queue = DispatchQueue(label: "shard-shrink", qos: .userInitiated)
         let all = DispatchGroup()
         var over = false // used on the queue only
-        for (n, (output, input)) in ways.enumerated() {
+        let trouble = Trouble()
+        if let encoder, let input = pictures, let picture {
+            // the sound keeps to its bitrate; what is left is the picture's
+            var keeper = a.room.map { Keeper(room: $0 - (film.audio == nil ? 0 : (a.audio_bps ?? 0) * length / 8 * 1.02), seconds: length, planned: a.video_bps ?? 1e6) }
+            var (finished, read) = (false, false)
+            /// The next encoded frame, feeding the encoder until it gives one; nil at the end.
+            func next() throws -> CMSampleBuffer? {
+                if let first = waiting {
+                    waiting = nil
+                    return first
+                }
+                while true {
+                    if let sample = try encoder.take() { return sample }
+                    if read { return nil }
+                    if let frame = picture.copyNextSampleBuffer() { try encoder.put(frame) } else {
+                        read = true
+                        try encoder.finish()
+                    }
+                }
+            }
+            all.enter()
+            input.requestMediaDataWhenReady(on: queue) {
+                while !over, !finished, input.isReadyForMoreMediaData {
+                    do {
+                        if let sample = try next(), input.append(sample) {
+                            let at = CMSampleBufferGetPresentationTimeStamp(sample).seconds - from.seconds
+                            guard at.isFinite else { continue }
+                            shared.on { part, _, _ in part = max(part, min(1, at / length)) }
+                            if let bps = keeper?.after(at, CMSampleBufferGetTotalSampleSize(sample)) { encoder.ask(bps) }
+                            if let bytes = keeper?.hopeless(at) { throw Over(bytes: bytes + Int((a.audio_bps ?? 0) * length / 8)) }
+                            continue
+                        }
+                    } catch {
+                        // the sound stops too: the wait below ends it all
+                        trouble.error = error
+                        over = true
+                        return
+                    }
+                    finished = true
+                    if writer.status == .writing { input.markAsFinished() }
+                    all.leave()
+                }
+            }
+        }
+        for (output, input) in ways {
             all.enter()
             var finished = false
             input.requestMediaDataWhenReady(on: queue) {
                 while !over, !finished, input.isReadyForMoreMediaData {
                     if let sample = output.copyNextSampleBuffer(), input.append(sample) {
                         let at = CMSampleBufferGetPresentationTimeStamp(sample).seconds - from.seconds
-                        if n == 0, at.isFinite { shared.on { part, _, _ in part = max(part, min(1, at / length)) } }
+                        if encoder == nil, input.mediaType == .video, at.isFinite { shared.on { part, _, _ in part = max(part, min(1, at / length)) } }
                     } else {
                         finished = true
                         if writer.status == .writing { input.markAsFinished() }
@@ -330,16 +515,16 @@ enum Shrinker {
             let now = shared.on { part, _, _ in part }
             if now != last { (last, since) = (now, Date()) }
             let stuck = Date().timeIntervalSince(since) > 45
-            if stopped(a) || stuck || reader.status == .failed || writer.status == .failed {
+            if stopped(a) || stuck || trouble.error != nil || reader.status == .failed || writer.status == .failed {
                 reader.cancelReading()
                 queue.sync { over = true }
-                let why = reader.error ?? writer.error
+                let why = trouble.error ?? reader.error ?? writer.error
                 if writer.status == .writing { writer.cancelWriting() }
                 throw why ?? Problem(stuck ? "This phone's video encoder stopped answering. Try again, or choose a smaller picture." : "Stopped")
             }
         }
-        guard reader.status == .completed, writer.status == .writing else {
-            let why = reader.error ?? writer.error
+        guard trouble.error == nil, reader.status == .completed, writer.status == .writing else {
+            let why = trouble.error ?? reader.error ?? writer.error
             reader.cancelReading()
             if writer.status == .writing { writer.cancelWriting() }
             throw why ?? Problem("This phone couldn't read all of the video.")

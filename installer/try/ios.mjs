@@ -234,8 +234,8 @@ try {
     await shot('share-sheet')
   })
   await part('shrinking videos', async () => {
-    const [clip, hdr] = ['sideways.mp4', 'hdr.mov'].map((f) => readFileSync(`installer/try/${f}`).toString('base64'))
-    const out = await run(`return await ${shrinkInPage(clip, hdr)}`, 400)
+    const [clip, hdr, long] = ['sideways.mp4', 'hdr.mov', 'longer.mp4'].map((f) => readFileSync(`installer/try/${f}`).toString('base64'))
+    const out = await run(`return await ${shrinkInPage(clip, hdr, long)}`, 400)
     judge(out, check)
     check('HDR becomes a normal video', out.hdr.state === 'done')
     // the same through the page
