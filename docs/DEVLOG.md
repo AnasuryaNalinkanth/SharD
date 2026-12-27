@@ -2016,7 +2016,12 @@ needs a VTCompressionSession: AVAssetWriter's own encoder can't be changed on th
 `tries` in the API says how often a video was encoded; the try-outs check it is 1
 with a 20 second video (`installer/try/longer.mp4`). Not measured: Intel and AMD.
 
-After the 0.16.1 build: at the tightest limit the Android try-out needed another
-try in one of two runs. The smallest picture only just fitted, so whether it was
-stopped early or late was chance. When a phone stops early and the smallest
-picture would only just do, SharD now halves the frame rate at once.
+## 0.16.2: a very tight limit on Android (2026-12-27)
+
+In the 0.16.1 release build the Android try-out needed another try at its
+tightest limit, so 0.16.1 was not published. The estimate of what 240p saves over
+360p was too hopeful: measured, 240p takes 0.64 of it, not 0.54. So SharD tried
+240p at 30 frames a second, which came out just over (300,434 of 298,950 bytes),
+and found that out at 7.5 of 20 seconds. Now it uses the measured value, and
+halves the frame rate at once when the smallest picture would only just do. A
+test repeats the sizes measured there. Android and iPhone: 1 try at both limits.
