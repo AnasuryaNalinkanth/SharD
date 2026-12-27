@@ -229,7 +229,8 @@ pub fn plan(s: &Source, w: &Wishes) -> Result<Plan, String> {
                 return Err("This video is already under that size and can't get much smaller.".into());
             }
             let least = least_megabytes(duration, fps, sound);
-            return Err(format!("This video needs at least {least} MB. Choose a bigger size, or a shorter part of it."));
+            let asked = crate::util::human_size(limit as f64);
+            return Err(format!("This video can't get under {asked}. It needs at least {least} MB: choose a bigger size, or a shorter part of it."));
         }
         p.most = Some(most);
         p.video_bps = f.video.min(s.carried_over(f.size, fps, codec).max(LEAST_VIDEO));
@@ -395,8 +396,8 @@ mod tests {
         // and the size it names works, the one below doesn't
         for w in [limit(5.0), Wishes { sound: false, ..limit(5.0) }, Wishes { fps: Some(59.8), ..limit(5.0) }] {
             let why = plan(&long, &w).unwrap_err();
-            let mb: u64 = why.split(' ').find_map(|x| x.parse().ok()).unwrap();
-            println!("{why}");
+            assert!(why.contains("under 5 MB"), "{why}");
+            let mb: u64 = why.split("at least ").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap();
             let at = |mb: u64| Wishes { limit: Some(mb * 1_000_000), ..w.clone() };
             assert!(plan(&long, &at(mb)).is_ok() && plan(&long, &at(mb - 1)).is_err(), "{why}");
         }
