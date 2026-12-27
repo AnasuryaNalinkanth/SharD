@@ -446,7 +446,15 @@ impl Engine {
             let Some(side) = side else {
                 return Err(Error::User(format!("This video doesn't get under {}. Choose a smaller picture or a shorter part.", util::human_size(p.most.unwrap_or(0) as f64))));
             };
+            // the smallest picture, and only just enough by what this one took:
+            // half the frames at once, rather than finding out halfway.
+            // (At its least, an encoder saves about in step with the side: 240p
+            // took 0.64 of 360p.)
+            let relief = (p.side() as f64 / side as f64).powf(1.1);
             (p.width, p.height) = s.scaled(side);
+            if hopeless && p.smaller(bytes).is_none() && w.fps.is_none() && p.fps >= 24.0 && p.share(bytes) * relief < 1.1 {
+                p.fps /= 2.0;
+            }
         }
     }
 

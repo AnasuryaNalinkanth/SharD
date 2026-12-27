@@ -3,15 +3,17 @@
 What changed in each SharD release. The full story, with test results, is in
 [docs/DEVLOG.md](docs/DEVLOG.md); what's next is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
-## 0.16.1 (2026-12-27)
+## 0.16.2 (2026-12-27)
 
 - **Shrink videos: fits the first time.** SharD often made a video twice because
   the first one came out a little over the limit. Now the sound is made first and
   the picture gets exactly what is left, NVIDIA cards keep to the size they are
-  asked for, and phones correct the size while they work. A second round is still
-  possible with very tight limits.
+  asked for, and phones correct the size while they work, and find a picture that
+  fits a very tight limit in the first seconds. A second round is still possible
+  with very tight limits.
 - When that happens, SharD says "Adjusting to fit under 20 MB" instead of
   something that sounds like an error.
+- (0.16.1 was built but not published; everything in it is here.)
 
 ## 0.16.0 (2026-12-27)
 

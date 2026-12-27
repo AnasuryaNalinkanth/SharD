@@ -204,6 +204,43 @@ mod tests {
         assert!(e.shrink(&film, &s, &w, None, d.path(), |_| ()).await.is_err());
     }
 
+    static ASKED: std::sync::Mutex<Vec<(f64, f64)>> = std::sync::Mutex::new(Vec::new());
+
+    /// An encoder with a least that is stopped early when that is too much, as the apps do it.
+    fn stopped(what: &str, argument: &str) -> String {
+        let a: Value = serde_json::from_str(argument).unwrap();
+        let n = |k: &str| a[k].as_f64().unwrap();
+        let v = match what {
+            "codecs" => json!({"codecs": ["h264"]}),
+            "facts" => json!({"duration": 20.0, "width": 854.0, "height": 480.0, "fps": 30.0, "codec": "h264", "video_bps": 280_000, "simple": true, "audio": {"codec": "aac", "bps": 64_000}}),
+            "encode" => {
+                ASKED.lock().unwrap().push((n("height"), n("fps")));
+                // Android's emulator: 413,946 bytes at 360p and 300,434 at 240p, of which 101,800 aren't picture
+                let least = (n("height") / 360.0).powf(1.1) * n("fps") / 30.0 * 312_100.0;
+                let bytes = least.max(191_209.0) + 101_800.0;
+                if bytes > 298_950.0 {
+                    return json!({"over": bytes}).to_string();
+                }
+                std::fs::write(a["output"].as_str().unwrap(), vec![0; bytes as usize]).unwrap();
+                json!({})
+            }
+            _ => json!({}),
+        };
+        v.to_string()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn finds_a_picture_that_fits_without_another_try() {
+        let d = tempfile::tempdir().unwrap();
+        let film = d.path().join("film");
+        std::fs::write(&film, vec![1; 854_143]).unwrap();
+        let e = Engine::of_phone(Phone(stopped)).await.unwrap();
+        let s = e.facts(&film).await.unwrap();
+        let made = e.shrink(&film, &s, &Wishes { limit: Some(298_950), ..Default::default() }, None, d.path(), |_| ()).await.unwrap();
+        assert!(made.tries == 1 && made.bytes <= 298_950);
+        assert_eq!(*ASKED.lock().unwrap(), [(360.0, 30.0), (240.0, 15.0)]);
+    }
+
     #[test]
     fn answers_that_make_no_sense() {
         assert!(read(1, &json!({"width": 10, "height": 10})).is_err());
