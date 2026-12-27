@@ -57,12 +57,12 @@ export const shrinkInPage = (clip, hdr, long) => `(async () => {
   const longer = (await api('POST', '/upload?name=longer.mp4', bytes('${long}'))).id
   const { source } = await settled(longer)
   out.longer = []
-  for (const share of [0.6, 0.35]) {
+  for (const share of [0.6, 0.35, 0.25]) {
     const limit = Math.round(source.bytes * share)
     await api('POST', '/start', { ids: [longer], wishes: { limit } })
     await new Promise((r) => setTimeout(r, 200))
     const item = await settled(longer)
-    out.longer.push({ limit, state: item.state, error: item.error, bytes: item.smaller?.bytes, tries: item.smaller?.tries, size: item.smaller?.plan.width + 'x' + item.smaller?.plan.height, seconds: item.smaller?.seconds })
+    out.longer.push({ limit, state: item.state, error: item.error, bytes: item.smaller?.bytes, tries: item.smaller?.tries, fps: item.smaller?.plan.fps, size: item.smaller?.plan.width + 'x' + item.smaller?.plan.height, seconds: item.smaller?.seconds })
   }
   await api('DELETE', '/' + longer)
   const bright = (await api('POST', '/upload?name=hdr.mov', bytes('${hdr}'))).id
@@ -98,7 +98,9 @@ export function judge(out, check) {
   }
   for (const l of out.longer) {
     console.log('      ' + JSON.stringify(l))
-    check(`a longer video fits in ${l.limit} bytes at the first try`, l.state === 'done' && l.bytes <= l.limit && l.tries === 1)
+    check(`a longer video fits in ${l.limit} bytes`, l.state === 'done' && l.bytes <= l.limit)
+    // the last one is about as tight as SharD takes: getting there counts
+    if (l !== out.longer.at(-1)) check('  at the first try', l.tries === 1)
   }
   console.log('      HDR: ' + JSON.stringify({ state: out.hdr.state, error: out.hdr.error, source: out.hdr.source }))
 }

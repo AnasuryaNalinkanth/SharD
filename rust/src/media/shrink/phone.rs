@@ -5,10 +5,12 @@
 //!
 //! codecs {} -> {codecs}; facts {input} -> what `read_facts` reads; picture
 //! {input, output, at}; encode {id, input, output, hdr, and the plan's own
-//! fields} -> {} or {over}; progress {} -> {part}; cancel {id}. A failure is
+//! fields} -> {frames, with} or {over}; progress {} -> {part}; cancel {id}. A failure is
 //! {error}. `room` in encode is what picture and sound may take together: the
 //! app watches the size and corrects the encoder on the way. When even its least
 //! is far too much it stops, and `over` is how many bytes it would have been.
+//! Before that it may leave out frames, down to one in `thin`. `soft` asks for
+//! the encoder that isn't the video chip's (Android). `with` names the encoder.
 
 use std::path::Path;
 use std::sync::OnceLock;
@@ -35,6 +37,22 @@ pub fn installed() -> Option<Phone> {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Phone(pub Ask);
+
+/// What an encoder may do to get under a limit.
+#[derive(Clone, Copy, Debug)]
+pub struct How {
+    pub soft: bool,
+    /// it may leave out all but one of so many frames
+    pub thin: u32,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Encoded {
+    /// it was stopped because it was going to be that large
+    pub over: Option<u64>,
+    /// frames a second it really has, where the encoder may leave some out
+    pub fps: Option<f64>,
+}
 
 /// Tells the app to stop, when the task that waits for it is dropped.
 struct Running(Ask, String);
@@ -70,7 +88,7 @@ impl Phone {
         self.ask("picture", json!({"input": file.to_string_lossy(), "output": to.to_string_lossy(), "at": at})).await.map(|_| ())
     }
 
-    pub async fn encode(self, file: &Path, s: &Source, p: &Plan, bps: f64, to: &Path, mut on: impl FnMut(f64)) -> Result<Option<u64>> {
+    pub async fn encode(self, file: &Path, s: &Source, p: &Plan, bps: f64, how: How, to: &Path, mut on: impl FnMut(f64)) -> Result<Encoded> {
         let id = util::new_id();
         let mut job = serde_json::to_value(p)?;
         job["id"] = json!(id);
@@ -82,12 +100,20 @@ impl Phone {
             job["room"] = json!(((bps + p.audio_bps) * p.duration / 8.0).round());
         }
         job["hdr"] = json!(s.hdr);
+        job["soft"] = json!(how.soft);
+        job["thin"] = json!(how.thin);
         let _running = Running(self.0, id);
         let work = self.ask("encode", job);
         tokio::pin!(work);
         loop {
             tokio::select! {
-                r = &mut work => return r.map(|v| v["over"].as_f64().map(|n| n as u64)),
+                r = &mut work => return r.map(|v| {
+                    let with = v["with"].as_str().unwrap_or("");
+                    if !with.is_empty() {
+                        crate::log_info!("Shrunk with {with}, {} frames in {:.0} seconds", v["frames"], p.duration);
+                    }
+                    Encoded { over: v["over"].as_f64().map(|n| n as u64), fps: v["frames"].as_f64().map(|n| n / p.duration) }
+                }),
                 _ = tokio::time::sleep(Duration::from_millis(500)) => {
                     let now: Value = serde_json::from_str(&(self.0)("progress", "{}")).unwrap_or_default();
                     on(now["part"].as_f64().unwrap_or(0.0).clamp(0.0, 1.0));
@@ -239,6 +265,44 @@ mod tests {
         let made = e.shrink(&film, &s, &Wishes { limit: Some(298_950), ..Default::default() }, None, d.path(), |_| ()).await.unwrap();
         assert!(made.tries == 1 && made.bytes <= 298_950);
         assert_eq!(*ASKED.lock().unwrap(), [(360.0, 30.0), (240.0, 15.0)]);
+    }
+
+    static WAYS: std::sync::Mutex<Vec<(bool, f64)>> = std::sync::Mutex::new(Vec::new());
+
+    /// A chip that doesn't go low enough, and Android's own encoder, which leaves out frames.
+    fn coarse(what: &str, argument: &str) -> String {
+        let a: Value = serde_json::from_str(argument).unwrap();
+        let v = match what {
+            "encode" => {
+                WAYS.lock().unwrap().push((a["soft"] == true, a["thin"].as_f64().unwrap()));
+                if a["soft"] == true {
+                    std::fs::write(a["output"].as_str().unwrap(), vec![0; 19_500_000]).unwrap();
+                    json!({"frames": 13_420, "with": "c2.android.avc.encoder"})
+                } else {
+                    json!({"over": 30_000_000})
+                }
+            }
+            "facts" => json!({"duration": 1342.0, "width": 1920.0, "height": 1080.0, "fps": 59.8, "codec": "h264", "video_bps": 3_930_000, "simple": true, "audio": {"codec": "aac", "bps": 128_000}}),
+            _ => return stopped(what, argument),
+        };
+        v.to_string()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn goes_on_with_the_other_encoder() {
+        let d = tempfile::tempdir().unwrap();
+        let film = d.path().join("film");
+        std::fs::File::create(&film).unwrap().set_len(681_000_000).unwrap();
+        let e = Engine::of_phone(Phone(coarse)).await.unwrap();
+        let s = e.facts(&film).await.unwrap();
+        let w = Wishes { limit: Some(20_000_000), ..Default::default() };
+        let made = e.shrink(&film, &s, &w, None, d.path(), |_| ()).await.unwrap();
+        assert_eq!((made.tries, made.plan.side(), made.plan.fps), (1, 240, 10.0));
+        assert_eq!(*WAYS.lock().unwrap(), [(false, 2.0), (true, 9.0)]);
+        // a rate the person chose stays
+        WAYS.lock().unwrap().clear();
+        e.shrink(&film, &s, &Wishes { fps: Some(30.0), ..w }, None, d.path(), |_| ()).await.unwrap();
+        assert!(WAYS.lock().unwrap().iter().all(|(_, thin)| *thin == 1.0));
     }
 
     #[test]

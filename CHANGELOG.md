@@ -8,6 +8,10 @@ What changed in each SharD release. The full story, with test results, is in
 - **Shrink videos:** long videos get smaller than before: SharD lowers the frame
   rate before it says a size can't be done, and then it names the smallest size
   that can. (0.16.2 refused some sizes that 0.16.0 accepted.)
+- **On phones** a long video now fits where the phone's video chip doesn't go low
+  enough: SharD leaves out frames where it has to, and goes on with Android's own
+  encoder when that isn't enough. It used to end with "This video doesn't get
+  under 20 MB" after a long wait.
 - **On phones** the button that hands a finished video to another app is now
   called **Share** instead of Send.
 

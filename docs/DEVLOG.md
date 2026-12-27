@@ -2035,3 +2035,13 @@ the least for a picture is 45 kbit/s instead of 50, SharD halves the frame rate
 once more before refusing, and the message names the smallest whole number of
 megabytes that works: 13 MB for that video. Below that phones' encoders can't
 follow.
+
+The same video then failed at 20 MB on surya's Moto G40 (Snapdragon 732G) after
+about 20 minutes: "This video doesn't get under 20 MB". Its chip has a least per
+frame that is too much at 240p and 15 frames a second. Now the apps leave out
+frames while encoding when a lower bitrate no longer helps (`Keeper.every`: the
+chip down to 10 a second), judge by the last seconds instead of the average, and
+don't pass the limit in the last moments. When that isn't enough, Android's own
+encoder does it, down to 3 a second. SharD's log names the encoder and the frames.
+Checked with a model of such an encoder and on GitHub's emulated phones; the Moto
+itself has to show it.
