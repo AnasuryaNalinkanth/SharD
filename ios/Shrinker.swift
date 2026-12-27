@@ -238,9 +238,10 @@ enum Shrinker {
 
         /// How large the picture will be when asking for less no longer helps and it is far over.
         func hopeless(_ t: Double) -> Int? {
-            guard t >= max(5, seconds * 0.1), ask <= planned * 0.16 else { return nil }
+            guard t >= max(3, min(60, seconds * 0.1)), ask <= planned * 0.16 else { return nil }
             let all = spent / t * seconds
-            return all > room * 1.25 ? Int(all) : nil
+            // early on it has to be clearly too much: the rest can be calmer
+            return all > room * (1.25 - 0.4 * min(0.5, t / seconds)) ? Int(all) : nil
         }
     }
 

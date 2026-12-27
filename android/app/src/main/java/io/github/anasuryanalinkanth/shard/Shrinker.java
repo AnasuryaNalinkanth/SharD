@@ -272,9 +272,10 @@ final class Shrinker {
 
         /** How large the picture will be when asking for less no longer helps and it is far over; 0 otherwise. */
         long hopeless(double t) {
-            if (t < Math.max(5, seconds * 0.1) || ask > planned * 0.16) return 0;
+            if (t < Math.max(3, Math.min(60, seconds * 0.1)) || ask > planned * 0.16) return 0;
             double all = spent / t * seconds;
-            return all > room * 1.25 ? (long) all : 0;
+            // early on it has to be clearly too much: the rest can be calmer
+            return all > room * (1.25 - 0.4 * Math.min(0.5, t / seconds)) ? (long) all : 0;
         }
     }
 

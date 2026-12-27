@@ -27,6 +27,13 @@ const LAST_TRIES: u32 = 8;
 /// it is corrected on the way). Asked for a little less, its first try fits,
 /// which saves encoding a long video twice.
 const CHIP_SPARE: f64 = 0.97;
+/// The same for the processor: it needs some length to even its bitrate out.
+fn processor_spare(seconds: f64) -> f64 {
+    if seconds < 60.0 { 0.95 } else { 0.99 }
+}
+/// Up to this part of a video, stopping for a smaller picture is still looking
+/// for the right one and not another try.
+const LOOKING: f64 = 0.25;
 
 /// An FFmpeg that starts here, and what it was built with.
 #[derive(Clone, Debug, Default)]
@@ -366,10 +373,28 @@ impl Engine {
 
         let mut chip = chip.filter(|c| w.gpu && self.chip_encoder(*c, &p.codec).is_some());
         let sound = self.sound(file, s, &mut p, work).await?;
-        let mut bps = p.video_bps * if (chip.is_some() || self.phone.is_some()) && p.most.is_some() { CHIP_SPARE } else { 1.0 };
+        let spare = |chip: Option<Chip>| match p.most {
+            None => 1.0,
+            _ if chip.is_some() || self.phone.is_some() => CHIP_SPARE,
+            _ => processor_spare(p.duration),
+        };
+        let mut bps = p.video_bps * spare(chip);
+        if let Some(c) = chip.filter(|_| p.most.is_some()) {
+            if !self.goes_that_low(file, s, &p, c, bps, work).await {
+                crate::log_info!("{} doesn't get a {}p picture down to {bps:.0} bits a second; using the processor", c.label, p.side());
+                chip = None;
+                bps = p.video_bps * spare(None);
+            }
+        }
         let (mut attempt, mut misses, mut last) = (1, 0, u64::MAX);
         loop {
-            let done = self.encode(file, s, &p, chip, bps, work, sound.as_deref(), &to, attempt, &mut on).await;
+            let mut part = 0.0;
+            let done = self
+                .encode(file, s, &p, chip, bps, work, sound.as_deref(), &to, attempt, &mut |p| {
+                    part = p.part;
+                    on(p)
+                })
+                .await;
             // a phone stops early when even its least is far too much
             let hopeless = matches!(done, Ok(Some(_)));
             let bytes = match (done.and_then(|n| n.map_or_else(&weigh, Ok)), chip) {
@@ -391,7 +416,9 @@ impl Engine {
                 return Ok(Made { file: to, bytes, plan: p, chip: chip.map(|c| c.label), tries: attempt });
             }
             crate::log_info!("Try {attempt} came out at {bytes} of {} bytes ({} at {bps:.0} bits a second)", p.most.unwrap_or(0), chip.map_or("processor", |c| c.label));
-            attempt += 1;
+            if !hopeless || part > LOOKING {
+                attempt += 1;
+            }
             misses += 1;
             // a chip has a least it can do: asking it for less again is no use
             let moves = !hopeless && bytes as f64 <= last as f64 * 0.995;
@@ -407,8 +434,9 @@ impl Engine {
             // the bitrate doesn't bring it down: the processor keeps to it
             // better, and a smaller picture needs less
             (misses, last) = (0, u64::MAX);
-            bps = p.video_bps;
-            if chip.take().is_some() {
+            let had_chip = chip.take().is_some();
+            bps = p.video_bps * if self.phone.is_some() { CHIP_SPARE } else { processor_spare(p.duration) };
+            if had_chip {
                 continue;
             }
             if fewer {
@@ -420,6 +448,28 @@ impl Engine {
             };
             (p.width, p.height) = s.scaled(side);
         }
+    }
+
+    /// Chips have a least they spend on a picture, whatever they are asked for.
+    /// Two short pieces tell, instead of a whole encoding that is too large.
+    async fn goes_that_low(&self, file: &Path, s: &Source, p: &Plan, chip: Chip, bps: f64, work: &Path) -> bool {
+        let seconds = 8f64.min(p.duration / 2.0);
+        let to = work.join("piece");
+        let mut bytes = 0;
+        for at in [0.2, 0.6] {
+            let piece = Plan { cut: true, start: p.start + (p.duration - seconds) * at, duration: seconds, ..p.clone() };
+            let mut c = self.start(work, file, &piece);
+            streams(&mut c, s, false);
+            c.arg("-vf").arg(filters(s, p)).args(["-fps_mode", "vfr"]);
+            chip_options(&mut c, chip, &self.chip_encoder(chip, &p.codec).unwrap_or_default(), bps, true);
+            c.args(["-f", if p.codec == "h265" { "hevc" } else { "h264" }]).arg(&to);
+            if run(c, |_| ()).await.is_err() {
+                return true; // the encoding itself deals with a chip that fails
+            }
+            bytes += std::fs::metadata(&to).map_or(0, |m| m.len());
+        }
+        let _ = std::fs::remove_file(&to);
+        bytes as f64 * 8.0 / (seconds * 2.0) <= bps * 1.2
     }
 
     /// Some drivers stop early and still report success.
