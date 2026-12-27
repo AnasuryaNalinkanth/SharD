@@ -1952,7 +1952,7 @@ app. So one of the person's own computers does it. No server, no cost.
   counts as gone, and the phone says so.
 - Not tested: real Discord and real YouTube from a phone.
 
-## Next release: shrink videos (2026-12-26)
+## 0.16.0: shrink videos (2026-12-27)
 
 ### Decision
 Asked for by surya, after KingMrock's Video Shrink (MIT). Its way of working was

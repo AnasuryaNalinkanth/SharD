@@ -3,7 +3,7 @@
 What changed in each SharD release. The full story, with test results, is in
 [docs/DEVLOG.md](docs/DEVLOG.md); what's next is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
-## Next release
+## 0.16.0 (2026-12-27)
 
 ### Shrink videos (Windows, Mac, Android and iPhone)
 - **Make a video small enough to send.** Choose where it goes (Discord 20 MB,

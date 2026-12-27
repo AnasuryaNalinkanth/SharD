@@ -9,7 +9,7 @@ iPhone and iPad, and it's free.
 
 ![SharD's Drive in the Monochrome look](screenshots/themes/mono-drive.png)
 
-> **SharD is in maintenance mode.** 0.15.0 (December 2026) is the last version
+> **SharD is in maintenance mode.** 0.16.0 (December 2026) is the last version
 > with new features. From here on there are only bug fixes. Found a bug?
 > [Open an issue](https://github.com/AnasuryaNalinkanth/SharD/issues).
 
@@ -20,8 +20,8 @@ iPhone and iPad, and it's free.
 
 Everything in each release is in the [changelog](CHANGELOG.md).
 
-- **Shrink videos (next release):** make a video small enough for Discord,
-  WhatsApp or email on your own computer, then paste the file into the chat.
+- **Shrink videos (0.16.0):** make a video small enough for Discord, WhatsApp or
+  email on your own computer or phone, then paste or send it into the chat.
 - **Android and iPhone apps (0.15.0):** the same SharD on phones and tablets,
   with the same encryption and the same bot, made for touch. They have been
   tried on emulated phones, but not yet on real ones, so save your recovery key
