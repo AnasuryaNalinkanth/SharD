@@ -9,7 +9,7 @@ pub const STEPS: [u32; 8] = [2160, 1440, 1080, 720, 540, 480, 360, 240];
 /// Aim a little under the limit: encoders don't hit a bitrate exactly.
 const AIM: f64 = 0.985;
 /// Below this a picture isn't worth looking at (bits per second).
-const LEAST_VIDEO: f64 = 50_000.0;
+const LEAST_VIDEO: f64 = 45_000.0;
 const LEAST_AUDIO: f64 = 24_000.0;
 const MOST_AUDIO: f64 = 128_000.0;
 
@@ -175,6 +175,12 @@ fn fit(s: &Source, w: &Wishes, codec: &str, most: u64, seconds: f64, fps: f64) -
     Fit { size: s.scaled(side), video, audio, ratio: ratio(side) }
 }
 
+/// The smallest limit, in whole megabytes, that `fit` leaves enough of for a picture.
+fn least_megabytes(seconds: f64, fps: f64, sound: bool) -> u64 {
+    let bits = LEAST_VIDEO + if sound { LEAST_AUDIO } else { 0.0 };
+    ((bits * seconds / 8.0 + index_bytes(seconds, fps, sound)) / AIM / 1e6).ceil() as u64
+}
+
 /// A tenth of the bits, within what sounds decent, and no more than there was.
 fn audio_bps(total: f64, original: f64) -> f64 {
     (total * 0.09).clamp(48_000.0, MOST_AUDIO).min(total * 0.15).min(original).max(LEAST_AUDIO)
@@ -213,8 +219,17 @@ pub fn plan(s: &Source, w: &Wishes) -> Result<Plan, String> {
             fps /= 2.0;
             f = fit(s, w, codec, most, duration, fps);
         }
+        // a choppy copy beats none
+        if f.video < LEAST_VIDEO && w.fps.is_none() && fps >= 24.0 {
+            fps /= 2.0;
+            f = fit(s, w, codec, most, duration, fps);
+        }
         if f.video < LEAST_VIDEO {
-            return Err(if fits { "This video is already under that size and can't get much smaller.".into() } else { "This video is too long for that size. Choose a bigger size, or a shorter part of it.".into() });
+            if fits {
+                return Err("This video is already under that size and can't get much smaller.".into());
+            }
+            let least = least_megabytes(duration, fps, sound);
+            return Err(format!("This video needs at least {least} MB. Choose a bigger size, or a shorter part of it."));
         }
         p.most = Some(most);
         p.video_bps = f.video.min(s.carried_over(f.size, fps, codec).max(LEAST_VIDEO));
@@ -361,12 +376,30 @@ mod tests {
     #[test]
     fn says_what_cannot_be_done() {
         assert!(plan(&game(), &limit(0.0)).is_err());
-        assert!(plan(&Source { duration: 7200.0, ..game() }, &limit(10.0)).unwrap_err().contains("too long"));
+        assert!(plan(&Source { duration: 7200.0, ..game() }, &limit(10.0)).unwrap_err().contains("at least"));
         for (start, end) in [(5.0, 5.0), (9.0, 3.0), (25.0, 30.0), (f64::NAN, 3.0), (0.0, f64::NAN)] {
             let w = Wishes { start: Some(start), end: Some(end), ..limit(10.0) };
             assert!(plan(&game(), &w).is_err() || start.is_nan() || end.is_nan(), "{start} to {end}");
         }
         assert!(plan(&Source { video_bps: 300_000.0, bytes: 800_000, ..game() }, &Wishes { quality: "high".into(), ..Default::default() }).is_ok());
+    }
+
+    /// 22 minutes at 60 a second.
+    #[test]
+    fn a_long_video_gets_as_small_as_it_can() {
+        let long = Source { bytes: 681_000_000, duration: 1342.0, fps: 59.8, video_bps: 3_930_000.0, ..game() };
+        // the index was counted too small before 0.16.2, so these were allowed
+        assert!(plan(&long, &limit(13.9)).is_ok());
+        assert!(plan(&long, &Wishes { fps: Some(59.8), ..limit(14.4) }).is_ok());
+        assert_eq!(plan(&long, &limit(20.0)).unwrap().fps, 29.9);
+        // and the size it names works, the one below doesn't
+        for w in [limit(5.0), Wishes { sound: false, ..limit(5.0) }, Wishes { fps: Some(59.8), ..limit(5.0) }] {
+            let why = plan(&long, &w).unwrap_err();
+            let mb: u64 = why.split(' ').find_map(|x| x.parse().ok()).unwrap();
+            println!("{why}");
+            let at = |mb: u64| Wishes { limit: Some(mb * 1_000_000), ..w.clone() };
+            assert!(plan(&long, &at(mb)).is_ok() && plan(&long, &at(mb - 1)).is_err(), "{why}");
+        }
     }
 
     #[test]

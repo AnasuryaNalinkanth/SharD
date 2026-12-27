@@ -2025,3 +2025,13 @@ tightest limit, so 0.16.1 was not published. The estimate of what 240p saves ove
 and found that out at 7.5 of 20 seconds. Now it uses the measured value, and
 halves the frame rate at once when the smallest picture would only just do. A
 test repeats the sizes measured there. Android and iPhone: 1 try at both limits.
+
+## After 0.16.2: the smallest size for a long video (2026-12-27)
+
+surya's 22 minute video was refused with "too long for that size". The corrected
+index size in 0.16.2 left less for the picture, so limits from about 13.9 to
+14.3 MB (14.4 to 15.1 at 60 frames a second) were refused that 0.16.0 took. Now
+the least for a picture is 45 kbit/s instead of 50, SharD halves the frame rate
+once more before refusing, and the message names the smallest whole number of
+megabytes that works: 13 MB for that video. Below that phones' encoders can't
+follow.
