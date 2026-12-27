@@ -2015,3 +2015,8 @@ needs a VTCompressionSession: AVAssetWriter's own encoder can't be changed on th
 
 `tries` in the API says how often a video was encoded; the try-outs check it is 1
 with a 20 second video (`installer/try/longer.mp4`). Not measured: Intel and AMD.
+
+After the 0.16.1 build: at the tightest limit the Android try-out needed another
+try in one of two runs. The smallest picture only just fitted, so whether it was
+stopped early or late was chance. When a phone stops early and the smallest
+picture would only just do, SharD now halves the frame rate at once.

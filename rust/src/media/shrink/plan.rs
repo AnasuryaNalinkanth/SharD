@@ -259,7 +259,7 @@ impl Plan {
     }
 
     /// The part of the limit left for the picture, by what it took at `got` bytes.
-    fn share(&self, got: u64) -> f64 {
+    pub fn share(&self, got: u64) -> f64 {
         let rest = self.audio_bps * self.duration / 8.0 + index_bytes(self.duration, self.fps, self.audio_bps > 0.0);
         (self.most.unwrap_or(got) as f64 - rest) / (got as f64 - rest).max(1.0)
     }
