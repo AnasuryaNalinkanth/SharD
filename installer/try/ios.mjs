@@ -252,12 +252,12 @@ try {
       if (wide) throw new Error('wider than the screen: ' + wide.outerHTML.slice(0, 120))
       await fill('Size in MB', '0.1')
       await press('Shrink to under 0.1 MB')
-      await button('Send…')`, 200)
+      await button('Share…')`, 200)
     await shot('shrunk')
     await run(`await press('Save…'); await text('Saved to SharD in your Files app: party')`)
     const documents = `${simctl('get_app_container', phone, id, 'data').trim()}/Documents`
     check('the smaller video is in the Files app', readdirSync(documents).includes('party (0.1 MB).mp4'))
-    await run(`await press('Send…'); await wait(2500)`)
+    await run(`await press('Share…'); await wait(2500)`)
     await shot('send')
   })
   await part('restart', async () => {

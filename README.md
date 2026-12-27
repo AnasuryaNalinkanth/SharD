@@ -83,7 +83,7 @@ Everything in each release is in the [changelog](CHANGELOG.md).
   trimming, picture size, frame rate, H.264, H.265 or AV1, and your graphics chip
   where it has a video encoder. **Copy file** puts the result on the clipboard to
   paste into a chat. It works on videos in SharD and on your computer, with FFmpeg;
-  phones do it with their own video chip and **Send** the result to any app. Nothing
+  phones do it with their own video chip and **Share** the result with any app. Nothing
   is uploaded and the originals aren't touched.
 - **No hidden metadata:** location, camera, author, dates and editing details are
   removed before a photo or video is encrypted, without compressing it again. The

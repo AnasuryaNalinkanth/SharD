@@ -71,11 +71,10 @@ final class Shrinker {
                 case "picture": picture(a); break;
                 case "encode":
                     try {
-                        encode(a);
+                        return encode(a).toString();
                     } catch (Over o) {
                         return new JSONObject().put("over", o.bytes).toString();
                     }
-                    break;
                 case "progress": return new JSONObject().put("part", progress).toString();
                 case "cancel": cancelled = a.getString("id"); break;
                 default: throw new Problem("Unknown");
@@ -102,6 +101,17 @@ final class Shrinker {
 
     private static String encoderFor(MediaFormat f) {
         return new MediaCodecList(MediaCodecList.REGULAR_CODECS).findEncoderForFormat(f);
+    }
+
+    /** Android's own encoder, which every phone has beside its video chip's. */
+    private static String softEncoderFor(MediaFormat f) {
+        String mime = f.getString(MediaFormat.KEY_MIME);
+        for (MediaCodecInfo c : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
+            String name = c.getName();
+            boolean own = name.startsWith("c2.android.") || name.startsWith("OMX.google.");
+            if (c.isEncoder() && own && java.util.Arrays.asList(c.getSupportedTypes()).contains(mime) && c.getCapabilitiesForType(mime).isFormatSupported(f)) return name;
+        }
+        return null;
     }
 
     // --- facts ---
@@ -241,15 +251,23 @@ final class Shrinker {
     /**
      * Keeps the picture to its bytes while it is encoded. Encoders miss the
      * bitrate they are asked for by a tenth and more; this looks at what came
-     * out so far and asks for what the rest may take. ios/Shrinker.swift has
-     * the same.
+     * out so far and asks for what the rest may take. Chips have a least they
+     * spend on a frame: when that is too much, {@link #every} second or third
+     * frame is all they get, up to {@code most}. ios/Shrinker.swift has the same.
      */
     static final class Keeper {
         private final double room, seconds, planned, window;
-        private double ask, gain = 1, since;
+        private final int most;
+        private final boolean last;
+        private double ask, gain = 1, since, heavy, rate, now;
         private long spent, before;
+        private int steady;
+        /** of so many frames, the encoder gets one */
+        int every = 1;
 
-        Keeper(double room, double seconds, double planned) {
+        Keeper(double room, double seconds, double planned, int most, boolean last) {
+            this.most = most;
+            this.last = last;
             this.room = room;
             this.seconds = seconds;
             this.planned = ask = planned;
@@ -259,28 +277,50 @@ final class Shrinker {
         /** After {@code bytes} for a frame at {@code t} seconds: the bitrate to ask for from here, 0 to leave it. */
         double after(double t, int bytes) {
             spent += bytes;
+            now = t;
             double left = seconds - t;
             if (t - since < window || left < 0.3) return 0;
             double got = (spent - before) * 8 / (t - since);
             gain = Math.max(0.5, Math.min(8, 0.5 * gain + 0.5 * got / ask));
             since = t;
             before = spent;
-            double next = Math.max(planned * 0.15, Math.min(planned * 1.5, (room - spent) * 8 / left / gain));
+            rate = rate == 0 ? got : 0.6 * rate + 0.4 * got;
+            double target = Math.max(1, (room * 0.995 - spent) * 8 / left);
+            thin(got, target);
+            double next = Math.max(planned * 0.15, Math.min(planned * 1.5, target / gain));
             if (Math.abs(next - ask) < ask * 0.03) return 0;
             return ask = next;
         }
 
+        private void thin(double got, double target) {
+            steady++;
+            heavy *= 0.98; // what was too much may have been one busy scene
+            if (every < most && steady > 1 && got > target * 1.1 && ask < planned * 0.4) {
+                every = Math.min(most, Math.max(every + 1, (int) (every * Math.min(3, got / target) * 0.8)));
+                heavy = got;
+                steady = 0;
+            } else if (every > 1 && steady > 5 && heavy < target * 0.9) {
+                every--;
+                steady = 0;
+            }
+        }
+
+        /** Whether the last moments have to do with the frame before: it is all used up. */
+        boolean full() {
+            return most > 1 && seconds - now < Math.max(0.8, seconds * 0.02) && spent > room * 0.997;
+        }
+
         /** How large the picture will be when asking for less no longer helps and it is far over; 0 otherwise. */
         long hopeless(double t) {
-            if (t < Math.max(3, Math.min(60, seconds * 0.1)) || ask > planned * 0.16) return 0;
-            double all = spent / t * seconds;
-            // early on it has to be clearly too much: the rest can be calmer
-            return all > room * (1.25 - 0.4 * Math.min(0.5, t / seconds)) ? (long) all : 0;
+            if (t < Math.max(3, Math.min(60, seconds * 0.1)) || ask > planned * 0.16 || every < most || most > 1 && steady < 4) return 0;
+            double all = spent + rate * (seconds - t) / 8;
+            // early on it has to be clearly too much, the rest can be calmer: more so with no other way left
+            return all > room * (1.05 + (last ? 1.9 : 0.4) * Math.max(0, 0.5 - t / seconds)) ? (long) all : 0;
         }
     }
 
     /** One at a time; a stopped one that is still on its way out is waited for. */
-    private static synchronized void encode(JSONObject a) throws Exception {
+    private static synchronized JSONObject encode(JSONObject a) throws Exception {
         progress = 0;
         File out = new File(a.getString("output"));
         File sound = new File(out.getPath() + ".sound");
@@ -291,6 +331,7 @@ final class Shrinker {
             if (a.getBoolean("copy")) job.copyPicture(out, heard ? sound : null);
             else job.picture(out, heard ? sound : null);
             whole = true;
+            return new JSONObject().put("frames", job.frames).put("with", job.with);
         } finally {
             sound.delete();
             if (!whole) out.delete();
@@ -301,6 +342,8 @@ final class Shrinker {
         final String id, input;
         final long from, to;
         final JSONObject a;
+        int frames;
+        String with = "";
         private long lastStep = SystemClock.elapsedRealtime();
 
         Job(JSONObject a) throws JSONException {
@@ -542,9 +585,12 @@ final class Shrinker {
             f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
             f.setInteger(MediaFormat.KEY_BIT_RATE, (int) a.getDouble("video_bps"));
             f.setInteger(MediaFormat.KEY_FRAME_RATE, (int) Math.max(1, Math.round(a.getDouble("fps"))));
-            f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 4);
+            // whole pictures are the largest: fewer where every byte counts
+            f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, a.optInt("thin", 1) > 1 ? 10 : 4);
             int steady = MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR;
             if (c.getCodecInfo().getCapabilitiesForType(mime).getEncoderCapabilities().isBitrateModeSupported(steady)) f.setInteger(MediaFormat.KEY_BITRATE_MODE, steady);
+            // as coarse as it takes: some chips stop earlier by themselves
+            if (Build.VERSION.SDK_INT >= 31) f.setInteger(MediaFormat.KEY_VIDEO_QP_MAX, 51);
             f.setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709);
             f.setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED);
             f.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO);
@@ -553,7 +599,9 @@ final class Shrinker {
 
         private MediaCodec videoEncoder() throws Exception {
             String mime = "h265".equals(a.getString("codec")) ? MediaFormat.MIMETYPE_VIDEO_HEVC : MediaFormat.MIMETYPE_VIDEO_AVC;
-            String name = encoderFor(MediaFormat.createVideoFormat(mime, a.getInt("width"), a.getInt("height")));
+            MediaFormat size = MediaFormat.createVideoFormat(mime, a.getInt("width"), a.getInt("height"));
+            String name = a.optBoolean("soft") ? softEncoderFor(size) : null;
+            if (name == null) name = encoderFor(size);
             if (name == null) throw new Problem("This phone can't make a video of this size. Choose a smaller picture.");
             if (mime.equals(MediaFormat.MIMETYPE_VIDEO_AVC)) {
                 // the better kind of H.264, where the encoder takes it
@@ -583,7 +631,7 @@ final class Shrinker {
             if (bps > 0) {
                 Bundle b = new Bundle();
                 b.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, (int) bps);
-                Log.d("SharD", String.format(java.util.Locale.ROOT, "Shrinking: %.1f s, %d of %.0f bytes, now %.0f bits a second", t, k.spent, k.room, bps));
+                Log.d("SharD", String.format(java.util.Locale.ROOT, "Shrinking: %.1f s, %d of %.0f bytes, now %.0f bits a second, 1 of %d frames", t, k.spent, k.room, bps, k.every));
                 encoder.setParameters(b);
             }
             long all = k.hopeless(t);
@@ -611,7 +659,8 @@ final class Shrinker {
                 encoder = videoEncoder();
                 paint = new Painter(encoder.createInputSurface(), a.getInt("width"), a.getInt("height"), turned);
                 encoder.start();
-                Log.d("SharD", "Shrinking with " + encoder.getName() + ", " + encoder.getOutputFormat());
+                with = encoder.getName();
+                Log.d("SharD", "Shrinking with " + with + ", " + encoder.getOutputFormat());
                 decoder = MediaCodec.createDecoderByType(f.getString(MediaFormat.KEY_MIME));
                 decoder.configure(f, paint.surface, null, 0);
                 if (hdr && (Build.VERSION.SDK_INT < 31 || number(decoder.getInputFormat(), MediaFormat.KEY_COLOR_TRANSFER_REQUEST, 0) != MediaFormat.COLOR_TRANSFER_SDR_VIDEO)) {
@@ -620,7 +669,7 @@ final class Shrinker {
                 decoder.start();
 
                 double seconds = a.getDouble("duration"), heard = sound == null ? 0 : sound.length();
-                Keeper keeper = a.has("room") ? new Keeper(a.getDouble("room") - heard, seconds, a.getDouble("video_bps")) : null;
+                Keeper keeper = a.has("room") ? new Keeper(a.getDouble("room") - heard, seconds, a.getDouble("video_bps"), a.optInt("thin", 1), a.optBoolean("soft")) : null;
                 double gap = 1e6 / a.getDouble("fps"), next = 0; // when the next frame is due
                 double first = sound == null ? 0 : 0.1;
                 boolean fed = false, decoded = false, done = false;
@@ -659,11 +708,12 @@ final class Shrinker {
                             long at = i.presentationTimeUs - from;
                             decoded = (i.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0 || i.presentationTimeUs >= to;
                             // frames come a little early or late: half a gap is still on time
-                            boolean wanted = i.size > 0 && at >= 0 && i.presentationTimeUs < to && at >= next - gap / 2;
+                            boolean wanted = i.size > 0 && at >= 0 && i.presentationTimeUs < to && at >= next - gap / 2 && (keeper == null || !keeper.full());
                             decoder.releaseOutputBuffer(o, wanted);
                             if (wanted) {
                                 paint.frame(at);
-                                next = Math.max(next + gap, at - gap / 2);
+                                frames++;
+                                next = Math.max(next + gap, at - gap / 2) + (keeper == null ? 0 : gap * (keeper.every - 1));
                             }
                             if (decoded) encoder.signalEndOfInputStream();
                             moved = true;

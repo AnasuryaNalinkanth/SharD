@@ -13,7 +13,7 @@ use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
 
-use super::phone::Phone;
+use super::phone::{Encoded, How, Phone};
 use super::plan::{plan, Audio, Plan, Source, Wishes, STEPS};
 use crate::error::{Error, Result};
 use crate::util;
@@ -356,7 +356,7 @@ impl Engine {
         let weigh = || std::fs::metadata(&to).map(|m| m.len()).map_err(Error::from).and_then(|n| if n > 0 { Ok(n) } else { Err(Error::User("FFmpeg made an empty file.".into())) });
         if p.copy {
             if let Some(phone) = self.phone {
-                phone.encode(file, s, &p, p.video_bps, &to, |_| ()).await?;
+                phone.encode(file, s, &p, p.video_bps, How { soft: false, thin: 1 }, &to, |_| ()).await?;
             } else {
                 let mut c = self.start(work, file, &p);
                 streams(&mut c, s, p.audio_bps > 0.0);
@@ -387,17 +387,24 @@ impl Engine {
             }
         }
         let (mut attempt, mut misses, mut last) = (1, 0, u64::MAX);
+        let mut soft = false;
         loop {
+            // a phone's encoder can leave out frames on the way, when there is
+            // no smaller picture to go to: the chip down to 10 a second, the
+            // other one to 3
+            let smallest = w.side.is_some() || p.side() <= STEPS[STEPS.len() - 1];
+            let thin = if smallest && w.fps.is_none() { (p.fps / if soft { 3.0 } else { 10.0 }).max(1.0) as u32 } else { 1 };
             let mut part = 0.0;
             let done = self
-                .encode(file, s, &p, chip, bps, work, sound.as_deref(), &to, attempt, &mut |p| {
+                .encode(file, s, &p, chip, bps, How { soft, thin }, work, sound.as_deref(), &to, attempt, &mut |p| {
                     part = p.part;
                     on(p)
                 })
                 .await;
             // a phone stops early when even its least is far too much
-            let hopeless = matches!(done, Ok(Some(_)));
-            let bytes = match (done.and_then(|n| n.map_or_else(&weigh, Ok)), chip) {
+            let hopeless = matches!(done, Ok(Encoded { over: Some(_), .. }));
+            let real = done.as_ref().ok().and_then(|d| d.fps);
+            let bytes = match (done.and_then(|d| d.over.map_or_else(&weigh, Ok)), chip) {
                 (Ok(n), Some(_)) if !self.complete(&to, &p).await => {
                     crate::log_warn!("The graphics chip left out part of a video ({n} bytes); using the processor");
                     chip = None;
@@ -413,6 +420,9 @@ impl Engine {
                 (Err(e), None) => return Err(e),
             };
             if !hopeless && p.most.is_none_or(|m| bytes <= m) {
+                if let Some(fps) = real.filter(|f| *f < p.fps * 0.9) {
+                    p.fps = fps;
+                }
                 return Ok(Made { file: to, bytes, plan: p, chip: chip.map(|c| c.label), tries: attempt });
             }
             crate::log_info!("Try {attempt} came out at {bytes} of {} bytes ({} at {bps:.0} bits a second)", p.most.unwrap_or(0), chip.map_or("processor", |c| c.label));
@@ -424,6 +434,12 @@ impl Engine {
             let moves = !hopeless && bytes as f64 <= last as f64 * 0.995;
             last = bytes;
             let side = p.smaller(bytes).filter(|_| w.side.is_none());
+            if self.phone.is_some() && side.is_none() && !soft {
+                crate::log_info!("The video chip doesn't get that low; using the phone's other encoder");
+                (soft, misses, last) = (true, 0, u64::MAX);
+                bps = p.video_bps * CHIP_SPARE;
+                continue;
+            }
             // an encoder at its least spends it on each frame
             let fewer = side.is_none() && w.fps.is_none() && p.fps >= 24.0;
             let tries = if chip.is_none() && side.is_none() && !fewer { LAST_TRIES } else { TRIES };
@@ -502,23 +518,22 @@ impl Engine {
         Ok(Some(to))
     }
 
-    /// Some(bytes): it was stopped because it was going to be that large.
     #[allow(clippy::too_many_arguments)]
-    async fn encode(&self, file: &Path, s: &Source, p: &Plan, chip: Option<Chip>, bps: f64, work: &Path, sound: Option<&Path>, to: &Path, attempt: u32, on: &mut impl FnMut(Progress)) -> Result<Option<u64>> {
+    async fn encode(&self, file: &Path, s: &Source, p: &Plan, chip: Option<Chip>, bps: f64, how: How, work: &Path, sound: Option<&Path>, to: &Path, attempt: u32, on: &mut impl FnMut(Progress)) -> Result<Encoded> {
         let began = Instant::now();
         let mut tell = |part: f64| {
             let spent = began.elapsed().as_secs_f64();
             on(Progress { part, attempt, left: (part > 0.04 && spent > 1.5).then(|| spent / part * (1.0 - part)) });
         };
         if let Some(phone) = self.phone {
-            let over = phone.encode(file, s, p, bps, to, tell).await?;
-            if over.is_some() {
-                return Ok(over);
+            let done = phone.encode(file, s, p, bps, how, to, tell).await?;
+            if done.over.is_some() {
+                return Ok(done);
             }
             if !self.complete(to, p).await {
                 return Err(Error::User(format!("This {} left out part of the video. Try again, or choose a smaller picture.", util::PC)));
             }
-            return Ok(None);
+            return Ok(done);
         }
         let software = self.software(&p.codec).ok_or_else(|| Error::User(format!("The FFmpeg on this {} can't make this kind of video. Get FFmpeg again.", util::PC)))?;
         // SVT-AV1 has no second pass inside FFmpeg
@@ -560,7 +575,7 @@ impl Engine {
             })
             .await?;
         }
-        Ok(None)
+        Ok(Encoded::default())
     }
 }
 

@@ -46,6 +46,8 @@ enum Shrinker {
         var video_bps: Double?
         var audio_bps: Double?
         var room: Double?
+        var thin: Int?
+        var soft: Bool?
     }
 
     /// Shared between Rust's threads and AVFoundation's.
@@ -71,7 +73,7 @@ enum Shrinker {
         case "facts": return try facts(a)
         case "picture": try picture(a)
         case "encode":
-            do { try encode(a) } catch let over as Over { return ["over": over.bytes] }
+            do { return try ["frames": encode(a), "with": "VideoToolbox"] } catch let over as Over { return ["over": over.bytes] }
         case "progress": return ["part": shared.on { part, _, _ in part }]
         case "cancel": shared.on { _, stopped, _ in stopped = a.id ?? "" }
         default: throw Problem("Unknown")
@@ -175,7 +177,7 @@ enum Shrinker {
 
     // --- the smaller copy ---
 
-    private static func encode(_ a: Ask) throws {
+    private static func encode(_ a: Ask) throws -> Int {
         // one at a time; a stopped one that is still on its way out is waited for
         one.lock()
         defer { one.unlock() }
@@ -212,12 +214,18 @@ enum Shrinker {
 
     /// Keeps the picture to its bytes while it is encoded. Encoders miss the
     /// bitrate they are asked for by a tenth and more; this looks at what came
-    /// out so far and asks for what the rest may take. Shrinker.java has the same.
+    /// out so far and asks for what the rest may take. Chips have a least they
+    /// spend on a frame: when that is too much, `every` second or third frame is
+    /// all they get, up to `most`. Shrinker.java has the same.
     private struct Keeper {
-        let room, seconds, planned, window: Double
+        let room, seconds, planned, window: Double, most: Int, last: Bool
         var ask: Double, gain = 1.0, since = 0.0, spent = 0.0, before = 0.0
+        var heavy = 0.0, rate = 0.0, now = 0.0, steady = 0
+        /// of so many frames, the encoder gets one
+        var every = 1
 
-        init(room: Double, seconds: Double, planned: Double) {
+        init(room: Double, seconds: Double, planned: Double, most: Int, last: Bool) {
+            (self.most, self.last) = (most, last)
             (self.room, self.seconds, self.planned, ask) = (room, seconds, planned, planned)
             window = max(0.5, min(5, seconds / 50))
         }
@@ -225,23 +233,40 @@ enum Shrinker {
         /// After `bytes` for a frame at `t` seconds: the bitrate to ask for from here, nil to leave it.
         mutating func after(_ t: Double, _ bytes: Int) -> Double? {
             spent += Double(bytes)
+            now = t
             let left = seconds - t
             guard t - since >= window, left >= 0.3 else { return nil }
             let got = (spent - before) * 8 / (t - since)
             gain = max(0.5, min(8, 0.5 * gain + 0.5 * got / ask))
             (since, before) = (t, spent)
-            let next = max(planned * 0.15, min(planned * 1.5, (room - spent) * 8 / left / gain))
+            rate = rate == 0 ? got : 0.6 * rate + 0.4 * got
+            let target = max(1, (room * 0.995 - spent) * 8 / left)
+            thin(got, target)
+            let next = max(planned * 0.15, min(planned * 1.5, target / gain))
             guard abs(next - ask) >= ask * 0.03 else { return nil }
             ask = next
             return next
         }
 
+        private mutating func thin(_ got: Double, _ target: Double) {
+            steady += 1
+            heavy *= 0.98 // what was too much may have been one busy scene
+            if every < most, steady > 1, got > target * 1.1, ask < planned * 0.4 {
+                (every, heavy, steady) = (min(most, max(every + 1, Int(Double(every) * min(3, got / target) * 0.8))), got, 0)
+            } else if every > 1, steady > 5, heavy < target * 0.9 {
+                (every, steady) = (every - 1, 0)
+            }
+        }
+
+        /// Whether the last moments have to do with the frame before: it is all used up.
+        var full: Bool { most > 1 && seconds - now < max(0.8, seconds * 0.02) && spent > room * 0.997 }
+
         /// How large the picture will be when asking for less no longer helps and it is far over.
         func hopeless(_ t: Double) -> Int? {
-            guard t >= max(3, min(60, seconds * 0.1)), ask <= planned * 0.16 else { return nil }
-            let all = spent / t * seconds
-            // early on it has to be clearly too much: the rest can be calmer
-            return all > room * (1.25 - 0.4 * min(0.5, t / seconds)) ? Int(all) : nil
+            guard t >= max(3, min(60, seconds * 0.1)), ask <= planned * 0.16, every >= most, most == 1 || steady > 3 else { return nil }
+            let all = spent + rate * (seconds - t) / 8
+            // early on it has to be clearly too much, the rest can be calmer: more so with no other way left
+            return all > room * (1.05 + (last ? 1.9 : 0.4) * max(0, 0.5 - t / seconds)) ? Int(all) : nil
         }
     }
 
@@ -273,7 +298,7 @@ enum Shrinker {
                 kVTCompressionPropertyKey_RealTime: false as CFBoolean,
                 kVTCompressionPropertyKey_ProfileLevel: h265 ? kVTProfileLevel_HEVC_Main_AutoLevel : kVTProfileLevel_H264_High_AutoLevel,
                 kVTCompressionPropertyKey_ExpectedFrameRate: (a.fps ?? 30) as CFNumber,
-                kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration: 4 as CFNumber,
+                kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration: ((a.thin ?? 1) > 1 ? 10 : 4) as CFNumber,
                 kVTCompressionPropertyKey_ColorPrimaries: kCMFormatDescriptionColorPrimaries_ITU_R_709_2,
                 kVTCompressionPropertyKey_TransferFunction: kCMFormatDescriptionTransferFunction_ITU_R_709_2,
                 kVTCompressionPropertyKey_YCbCrMatrix: kCMFormatDescriptionYCbCrMatrix_ITU_R_709_2,
@@ -384,7 +409,8 @@ enum Shrinker {
         return (AVAssetReaderAudioMixOutput(audioTracks: [track], audioSettings: plain), AVAssetWriterInput(mediaType: .audio, outputSettings: small))
     }
 
-    private static func once(_ a: Ask, _ film: Film) throws {
+    /// How many frames it gave the encoder.
+    private static func once(_ a: Ask, _ film: Film) throws -> Int {
         let reader = try AVAssetReader(asset: film.asset)
         let from = CMTime(seconds: a.cut == true ? a.start ?? 0 : 0, preferredTimescale: 60_000)
         let length = max(0.001, a.duration ?? 0)
@@ -451,11 +477,13 @@ enum Shrinker {
         let queue = DispatchQueue(label: "shard-shrink", qos: .userInitiated)
         let all = DispatchGroup()
         var over = false // used on the queue only
+        var frames = 1 // the first one is in already
         let trouble = Trouble()
         if let encoder, let input = pictures, let picture {
             // the sound keeps to its bitrate; what is left is the picture's
-            var keeper = a.room.map { Keeper(room: $0 - (film.audio == nil ? 0 : (a.audio_bps ?? 0) * length / 8 * 1.02), seconds: length, planned: a.video_bps ?? 1e6) }
+            var keeper = a.room.map { Keeper(room: $0 - (film.audio == nil ? 0 : (a.audio_bps ?? 0) * length / 8 * 1.02), seconds: length, planned: a.video_bps ?? 1e6, most: a.thin ?? 1, last: a.soft ?? false) }
             var (finished, read) = (false, false)
+            var skip = 0 // frames to leave out before the next one
             /// The next encoded frame, feeding the encoder until it gives one; nil at the end.
             func next() throws -> CMSampleBuffer? {
                 if let first = waiting {
@@ -465,7 +493,16 @@ enum Shrinker {
                 while true {
                     if let sample = try encoder.take() { return sample }
                     if read { return nil }
-                    if let frame = picture.copyNextSampleBuffer() { try encoder.put(frame) } else {
+                    if let frame = picture.copyNextSampleBuffer() {
+                        if skip > 0 {
+                            skip -= 1
+                            continue
+                        }
+                        if keeper?.full == true { continue }
+                        try encoder.put(frame)
+                        frames += 1
+                        skip = (keeper?.every ?? 1) - 1
+                    } else {
                         read = true
                         try encoder.finish()
                     }
@@ -534,5 +571,6 @@ enum Shrinker {
         writer.finishWriting { written.signal() }
         written.wait()
         guard writer.status == .completed else { throw writer.error ?? Problem("This phone couldn't write the smaller copy.") }
+        return frames
     }
 }
