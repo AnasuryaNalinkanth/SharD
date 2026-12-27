@@ -2026,7 +2026,7 @@ and found that out at 7.5 of 20 seconds. Now it uses the measured value, and
 halves the frame rate at once when the smallest picture would only just do. A
 test repeats the sizes measured there. Android and iPhone: 1 try at both limits.
 
-## After 0.16.2: the smallest size for a long video (2026-12-27)
+## 0.16.3: the smallest size for a long video (2026-12-27)
 
 surya's 22 minute video was refused with "too long for that size". The corrected
 index size in 0.16.2 left less for the picture, so limits from about 13.9 to

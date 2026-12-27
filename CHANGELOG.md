@@ -3,11 +3,13 @@
 What changed in each SharD release. The full story, with test results, is in
 [docs/DEVLOG.md](docs/DEVLOG.md); what's next is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
-## Next release
+## 0.16.3 (2026-12-27)
 
 - **Shrink videos:** long videos get smaller than before: SharD lowers the frame
   rate before it says a size can't be done, and then it names the smallest size
   that can. (0.16.2 refused some sizes that 0.16.0 accepted.)
+- **On phones** the button that hands a finished video to another app is now
+  called **Share** instead of Send.
 
 ## 0.16.2 (2026-12-27)
 

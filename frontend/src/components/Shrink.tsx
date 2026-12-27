@@ -1,4 +1,4 @@
-import { Check, ClipboardCopy, Download, Film, FolderPlus, LoaderCircle, Minimize2, Plus, Save, Send, Square, X } from 'lucide-react'
+import { Check, ClipboardCopy, Download, Film, FolderPlus, LoaderCircle, Minimize2, Plus, Save, Share2, Square, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api, formatBytes, formatTime, shrink, type FileInfo, type Job, type ShrinkItem, type ShrinkPlan, type ShrinkState, type ShrinkWishes } from '../api'
 import { MENU_CLICK, PC, isMac, isPhone, place as shown } from '../platform'
@@ -341,7 +341,7 @@ export function ShrinkView({ dropped, onTaken, notify, onStored, files }: { drop
                 <>
                   {shrink.canSend() && (
                     <button onClick={() => void act(() => shrink.sendTo(i.id))} className={primary}>
-                      <Send size={15} aria-hidden /> Send…
+                      <Share2 size={15} aria-hidden /> Share…
                     </button>
                   )}
                   {shrink.canCopy() && (
