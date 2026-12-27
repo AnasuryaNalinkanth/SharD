@@ -1991,3 +1991,13 @@ window, and it uses the FFmpeg that SharD already finds or downloads.
   exact than FFmpeg, so a tight limit can take more tries. No AV1.
 - An iPhone stops the chip when another app is in front: SharD starts that video
   again when it is back.
+
+## Next release: shrinking fits the first time (2026-12-27)
+
+A 22-minute video for 20 MB came out at 21.2 MB on an RTX 5060 Ti and was made
+again. The plan's sound and index were right; the card's own bitrate was 10% over.
+With `-maxrate` at 1.5 times the average NVENC spends the peak at low bitrates;
+at 1.0 it was 0.8% over (240p, 86 kbit/s). So NVENC gets no peak when there is a
+limit, and every chip is asked for 3% less (`CHIP_SPARE`). Intel and AMD are not
+measured. Below a chip's least (360p and up at 86 kbit/s) a peak changes nothing:
+there the retries and the processor still do the work.

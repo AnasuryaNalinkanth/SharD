@@ -3,6 +3,14 @@
 What changed in each SharD release. The full story, with test results, is in
 [docs/DEVLOG.md](docs/DEVLOG.md); what's next is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
+## Next release
+
+- **Shrink videos: fits the first time with NVIDIA cards.** At small sizes the
+  card used up to 10% more than SharD asked for, so the video was made twice. It
+  now keeps to the size, and the other graphics chips get a little spare room.
+- When another round is needed, SharD says "Adjusting to fit under 20 MB" instead
+  of something that sounds like an error.
+
 ## 0.16.0 (2026-12-27)
 
 ### Shrink videos (Windows, Mac, Android and iPhone)

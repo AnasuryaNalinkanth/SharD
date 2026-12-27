@@ -23,6 +23,9 @@ const FORMATS: &str = "mov,mp4,matroska,webm,avi,asf,flv,mpeg,mpegts,ogg,gif,mxf
 const TRIES: u32 = 3;
 /// The same when neither a smaller picture nor fewer frames are left.
 const LAST_TRIES: u32 = 8;
+/// A chip hits a bitrate less exactly than the processor. Asked for a little
+/// less, its first try fits, which saves encoding a long video twice.
+const CHIP_SPARE: f64 = 0.97;
 
 /// An FFmpeg that starts here, and what it was built with.
 #[derive(Clone, Debug, Default)]
@@ -306,7 +309,7 @@ impl Engine {
             let Some(encoder) = self.chip_encoder(chip, codec) else { continue };
             let mut c = command(&self.ffmpeg);
             c.args(["-v", "error", "-f", "lavfi", "-i", "color=gray:s=640x360:r=30:d=0.4", "-vf", "format=yuv420p"]);
-            chip_options(&mut c, chip, &encoder, 1e6);
+            chip_options(&mut c, chip, &encoder, 1e6, false);
             c.args(["-f", "null", "-"]);
             if output(c, Duration::from_secs(20)).await.is_ok() {
                 return Some(chip);
@@ -359,7 +362,7 @@ impl Engine {
         }
 
         let mut chip = chip.filter(|c| w.gpu && self.chip_encoder(*c, &p.codec).is_some());
-        let mut bps = p.video_bps;
+        let mut bps = p.video_bps * if chip.is_some() && p.most.is_some() { CHIP_SPARE } else { 1.0 };
         let (mut attempt, mut misses, mut last) = (1, 0, u64::MAX);
         loop {
             let done = self.encode(file, s, &p, chip, bps, work, &to, attempt, &mut on).await;
@@ -446,7 +449,7 @@ impl Engine {
             streams(&mut c, s, &wanted);
             c.arg("-vf").arg(filters(s, p)).args(["-fps_mode", "vfr"]);
             match chip {
-                Some(chip) => chip_options(&mut c, chip, &self.chip_encoder(chip, &p.codec).unwrap_or_default(), bps),
+                Some(chip) => chip_options(&mut c, chip, &self.chip_encoder(chip, &p.codec).unwrap_or_default(), bps, p.most.is_some()),
                 None => software_options(&mut c, software, bps, pass, passes),
             }
             if look {
@@ -481,7 +484,7 @@ fn rates(c: &mut Command, bps: f64, peak: f64) {
     c.args(["-b:v", &whole(bps), "-maxrate", &whole(bps * peak), "-bufsize", &whole(bps * 2.0)]);
 }
 
-fn chip_options(c: &mut Command, chip: Chip, encoder: &str, bps: f64) {
+fn chip_options(c: &mut Command, chip: Chip, encoder: &str, bps: f64, limited: bool) {
     c.args(["-c:v", encoder]);
     match chip.kind {
         "nvenc" => c.args(["-preset", "p5", "-rc", "vbr", "-multipass", "fullres", "-spatial-aq", "1"]),
@@ -493,7 +496,9 @@ fn chip_options(c: &mut Command, chip: Chip, encoder: &str, bps: f64) {
             return;
         }
     };
-    rates(c, bps, 1.5);
+    // NVIDIA's spends what a peak allows and ends up to 10% over the average
+    // at low bitrates (measured on an RTX 5060 Ti); without one it is within 1%
+    rates(c, bps, if limited && chip.kind == "nvenc" { 1.0 } else { 1.5 });
 }
 
 fn software_options(c: &mut Command, encoder: &str, bps: f64, pass: u32, passes: u32) {
@@ -558,6 +563,17 @@ mod tests {
         assert!(one(json!({"width": 0})).is_err());
         assert!(read_facts(1, &json!({"format": {"duration": "4"}, "streams": [{"codec_type": "audio"}]})).unwrap_err().to_string().contains("no video"));
         assert!(read_facts(1, &json!({"streams": [{"codec_type": "video", "width": 2, "height": 2}]})).is_err());
+    }
+
+    #[test]
+    fn nvidia_gets_no_peak_under_a_limit() {
+        let peak = |kind, limited| {
+            let mut c = Command::new("ffmpeg");
+            chip_options(&mut c, Chip { kind, label: "" }, "h264", 80_000.0, limited);
+            let args: Vec<_> = c.as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+            args[args.iter().position(|a| a == "-maxrate").unwrap() + 1].clone()
+        };
+        assert_eq!((peak("nvenc", true), peak("nvenc", false), peak("amf", true)), ("80000".into(), "120000".into(), "120000".into()));
     }
 
     fn installed() -> Option<PathBuf> {

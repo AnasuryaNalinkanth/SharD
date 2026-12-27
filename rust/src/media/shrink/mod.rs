@@ -462,7 +462,11 @@ impl Shrinker {
                 self.update(id, |i| {
                     i.progress = p.part;
                     i.left = p.left;
-                    i.stage = if p.attempt > 1 { format!("Shrinking, try {}: the last one was still too large", p.attempt) } else { "Shrinking".into() };
+                    // another round is part of keeping to the limit, not a problem
+                    i.stage = match w.limit {
+                        Some(limit) if p.attempt > 1 => format!("Adjusting to fit under {}", util::human_size(limit as f64)),
+                        _ => "Shrinking".into(),
+                    };
                 })
             })
             .await?;
