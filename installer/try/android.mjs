@@ -111,6 +111,8 @@ try {
   adb('reverse', 'tcp:9911', 'tcp:9911')
   adb('forward', 'tcp:53134', 'tcp:53134') // the browser on the phone, coming back from Discord
   adb('push', 'installer/macos/icon.png', '/sdcard/Download/picture.png')
+  // the picker lists what Android has indexed, which can take longer than this try-out
+  sh('content call --uri content://media --method scan_volume --arg external_primary')
   sh('logcat -c')
   start()
 
@@ -319,7 +321,7 @@ try {
 }
 if (process.exitCode) {
   console.log(sh(`run-as ${pkg} tail -n 40 files/SharD/logs/shard.log`))
-  console.log(sh("logcat -d -v brief | grep -E 'AndroidRuntime|F/DEBUG|F/libc|E/chromium' | tail -n 60"))
+  console.log(sh("logcat -d -v brief | grep -E 'AndroidRuntime|SharD|F/DEBUG|F/libc|E/chromium' | tail -n 150"))
 }
 fake.kill()
 process.exit()

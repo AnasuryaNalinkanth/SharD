@@ -582,6 +582,7 @@ final class Shrinker {
             if (bps > 0) {
                 Bundle b = new Bundle();
                 b.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, (int) bps);
+                Log.d("SharD", String.format(java.util.Locale.ROOT, "Shrinking: %.1f s, %d of %.0f bytes, now %.0f bits a second", t, k.spent, k.room, bps));
                 encoder.setParameters(b);
             }
             long all = k.hopeless(t);
@@ -609,6 +610,7 @@ final class Shrinker {
                 encoder = videoEncoder();
                 paint = new Painter(encoder.createInputSurface(), a.getInt("width"), a.getInt("height"), turned);
                 encoder.start();
+                Log.d("SharD", "Shrinking with " + encoder.getName() + ", " + encoder.getOutputFormat());
                 decoder = MediaCodec.createDecoderByType(f.getString(MediaFormat.KEY_MIME));
                 decoder.configure(f, paint.surface, null, 0);
                 if (hdr && (Build.VERSION.SDK_INT < 31 || number(decoder.getInputFormat(), MediaFormat.KEY_COLOR_TRANSFER_REQUEST, 0) != MediaFormat.COLOR_TRANSFER_SDR_VIDEO)) {
