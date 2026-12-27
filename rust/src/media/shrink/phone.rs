@@ -215,9 +215,10 @@ mod tests {
             "facts" => json!({"duration": 20.0, "width": 854.0, "height": 480.0, "fps": 30.0, "codec": "h264", "video_bps": 280_000, "simple": true, "audio": {"codec": "aac", "bps": 64_000}}),
             "encode" => {
                 ASKED.lock().unwrap().push((n("height"), n("fps")));
-                let least = (n("width") * n("height") / (854.0 * 480.0)).powf(0.75) * n("fps") * 7_600.0;
-                let bytes = (least.max(n("video_bps")) + n("audio_bps")) * n("duration") / 8.0;
-                if bytes > n("room") * 1.1 {
+                // Android's emulator: 413,946 bytes at 360p and 300,434 at 240p, of which 101,800 aren't picture
+                let least = (n("height") / 360.0).powf(1.1) * n("fps") / 30.0 * 312_100.0;
+                let bytes = least.max(191_209.0) + 101_800.0;
+                if bytes > 298_950.0 {
                     return json!({"over": bytes}).to_string();
                 }
                 std::fs::write(a["output"].as_str().unwrap(), vec![0; bytes as usize]).unwrap();
