@@ -13,6 +13,8 @@ interface Host {
   /** where to save `name`, or "" if not allowed */
   savePath(name: string): Promise<string>
   openFile(path: string): Promise<boolean>
+  /** the phone's list of apps to send a file to */
+  shareFile(path: string): Promise<boolean>
   openLink(url: string): Promise<boolean>
   playing(on: boolean): void
   /** uploads or downloads are running: keep going in the background, as far as the phone allows */
@@ -25,6 +27,7 @@ interface Host {
 interface AndroidBridge {
   savePath(call: number, name: string): void
   openFile(path: string): boolean
+  shareFile(path: string): boolean
   openLink(url: string): boolean
   playing(on: boolean): void
   working(on: boolean): void
@@ -57,6 +60,7 @@ function androidHost(app: AndroidBridge): Host {
         app.savePath(next++, name)
       }),
     openFile: async (path) => app.openFile(path),
+    shareFile: async (path) => app.shareFile(path),
     openLink: async (url) => app.openLink(url),
     playing: (on) => app.playing(on),
     working: (on) => app.working(on),
@@ -70,6 +74,8 @@ function iosHost(): Host {
   return {
     savePath: async (name) => String((await app.postMessage(['savePath', name])) ?? ''),
     openFile: async (path) => (await app.postMessage(['openFile', path])) === true,
+    // the same list: iOS has only one
+    shareFile: async (path) => (await app.postMessage(['openFile', path])) === true,
     openLink: async (url) => (await app.postMessage(['openLink', url])) === true,
     playing: (on) => tell('playing', on),
     working: (on) => tell('working', on),
@@ -114,6 +120,17 @@ if (host) {
       open_in_app: async (id) => {
         const r = await post<Saved>('/api/desktop/open', { file_id: id })
         if (r.ok && !(await host.openFile(r.path!))) return { ok: false, error: 'No app on this phone opens this kind of file' }
+        return r
+      },
+      save_shrunk: async (id) => {
+        const r = await post<Saved & { files?: { name: string }[] }>('/api/desktop/shrunk', { ids: [id] })
+        if (!r.ok || !r.files) return r
+        const dest = await host.savePath(r.files[0].name)
+        return dest ? post<Saved>('/api/desktop/shrunk', { ids: [id], dest }) : noPlace
+      },
+      share_shrunk: async (id) => {
+        const r = await post<Saved>('/api/desktop/shrunk', { ids: [id], share: true })
+        if (r.ok && !(await host.shareFile(r.path!))) return { ok: false, error: "The phone's list of apps didn't open" }
         return r
       },
       open_discord_link: async (url) => host.openLink(url),

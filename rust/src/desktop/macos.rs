@@ -218,6 +218,27 @@ pub fn hand_over_focus(pid: u32) {
 
 // --- window ------------------------------------------------------------------------
 
+/// Only Windows needs the window for its clipboard.
+pub fn window_id(_: &tao::window::Window) -> isize {
+    0
+}
+
+/// Copy the files themselves, so that pasting attaches them. Paths are
+/// arguments of the script, never part of it.
+pub fn copy_files(paths: &[PathBuf], _: isize) -> Result<(), String> {
+    use objc2::runtime::ProtocolObject;
+    use objc2_app_kit::{NSPasteboard, NSPasteboardWriting};
+    use objc2_foundation::{NSArray, NSString, NSURL};
+    let files: Vec<_> = paths.iter().map(|p| ProtocolObject::<dyn NSPasteboardWriting>::from_retained(NSURL::fileURLWithPath(&NSString::from_str(&p.to_string_lossy())))).collect();
+    let board = NSPasteboard::generalPasteboard();
+    board.clearContents();
+    if board.writeObjects(&NSArray::from_retained_slice(&files)) {
+        Ok(())
+    } else {
+        Err("macOS didn't take the file onto the clipboard. Try again.".into())
+    }
+}
+
 /// tao's frameless window can't be minimised; put that back.
 pub fn frame_changed(window: &tao::window::Window, native: bool) {
     use objc2_app_kit::{NSWindow, NSWindowStyleMask};

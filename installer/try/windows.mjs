@@ -21,6 +21,14 @@ const check = (what, ok) => {
   if (!ok) process.exitCode = 1
 }
 
+const powershell = (command) => {
+  try {
+    return execFileSync('powershell', ['-NoProfile', '-Command', command]).toString()
+  } catch (e) {
+    return String(e.message)
+  }
+}
+
 /** One page that is all one link to another site. */
 function linkPdf() {
   const text = 'BT /F 24 Tf 40 150 Td (A page that is one link) Tj ET'
@@ -210,6 +218,42 @@ try {
   })
   check('the stored photo has no metadata', photo.includes('SECRETartist') && stored.text.length > 100 && !stored.text.includes('SECRETartist'))
   check('its date is kept for Photos', stored.taken?.startsWith('2023-05-0'))
+  // a video gets small enough to send, and the file itself goes on the clipboard
+  const ffmpeg = `${data}\\tools\\ffmpeg.exe`
+  if (!existsSync(ffmpeg)) console.log('skip  shrinking a video: FFmpeg was not downloaded')
+  else {
+    const big = join(tmpdir(), 'Beach day.mp4')
+    execFileSync(ffmpeg, ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=1280x720:r=30:d=8', '-f', 'lavfi', '-i', 'sine=d=8', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '8', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-metadata', 'title=SECRETplace', big])
+    await button('New').click()
+    await page.getByRole('menuitem', { name: 'Shrink videos' }).click()
+    await page.getByText('Drop videos here').waitFor()
+    await page.getByLabel('Videos from this computer').setInputFiles(big)
+    await page.getByText('1280×720').waitFor({ timeout: 60_000 })
+    await page.getByRole('textbox', { name: 'Size in MB' }).fill('3')
+    await page.getByText(/^About .*MB/).waitFor()
+    await shot('shrink')
+    await button('Shrink to under 3 MB').click()
+    await button('Copy file').waitFor({ timeout: 60_000 })
+    await shot('shrunk')
+    await button('Copy file').click()
+    await page.getByText('Copied. Paste it').waitFor()
+    const pasted = powershell('[Console]::OutputEncoding = [Text.Encoding]::UTF8; (Get-Clipboard -Format FileDropList).FullName').trim()
+    check(`the smaller file is on the clipboard (${pasted.split('\\').pop()})`, pasted.endsWith('Beach day (3 MB).mp4') && existsSync(pasted))
+    const small = existsSync(pasted) ? readFileSync(pasted) : Buffer.alloc(0)
+    check(`it fits: ${readFileSync(big).length} to ${small.length} bytes`, small.length > 100_000 && small.length <= 3_000_000)
+    check('its tags are gone', !small.includes('SECRETplace'))
+    await button('Add to SharD').click()
+    await button('Added to SharD').waitFor()
+    await button('Drive').click()
+    await page.getByText('Beach day (3 MB).mp4').first().waitFor()
+    await page.getByText('Beach day (3 MB).mp4').first().click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Shrink video…' }).click()
+    await page.getByText('Beach day (3 MB).mp4').first().waitFor()
+    check('a video in SharD can be shrunk from its menu', true)
+    await button('Remove Beach day.mp4 from the list').click()
+    await page.getByText('Beach day.mp4').waitFor({ state: 'detached' })
+    check('off the list, its copy is deleted', !existsSync(pasted))
+  }
   // QuickSharDs is switched off for now: no screen shows it
   await button('Sharing').click()
   await page.getByRole('heading', { name: 'Open a share link' }).waitFor()
@@ -334,13 +378,6 @@ try {
   check(e.message, false)
   console.log(await page?.locator('body').innerText().catch(() => ''))
   await page?.screenshot({ path: `${shots}/failed.jpg`, type: 'jpeg', quality: 80 }).catch(() => {})
-}
-const powershell = (command) => {
-  try {
-    return execFileSync('powershell', ['-NoProfile', '-Command', command]).toString()
-  } catch (e) {
-    return String(e.message)
-  }
 }
 if (process.exitCode) {
   const logs = `${process.env.LOCALAPPDATA}\\SharD\\logs`

@@ -37,7 +37,7 @@ xcrun actool "$work/Assets.xcassets" --compile "$app" --app-icon AppIcon --platf
 plutil -lint "$app/Info.plist"
 
 xcrun --sdk "$sdk" swiftc -O -swift-version 5 -parse-as-library -module-name SharD -target "$triple" ${flags[@]+"${flags[@]}"} \
-  -import-objc-header ios/shard.h ios/SharD.swift \
+  -import-objc-header ios/shard.h -whole-module-optimization ios/SharD.swift ios/Shrinker.swift \
   -L "rust/target/$target/release" -lshard_ios -framework Security -framework SystemConfiguration \
   -Xlinker -dead_strip -o "$app/SharD"
 strip -x "$app/SharD"

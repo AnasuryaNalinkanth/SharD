@@ -104,6 +104,65 @@ pub fn open_process(pid: u32) -> Option<Event> {
     (!h.is_null()).then_some(Event(h))
 }
 
+// --- clipboard ---------------------------------------------------------------------
+
+pub fn window_id(window: &tao::window::Window) -> isize {
+    use tao::platform::windows::WindowExtWindows;
+    window.hwnd()
+}
+
+/// What Explorer puts on the clipboard for copied files: a DROPFILES header
+/// (where the list starts, no drop point, wide characters), then each path
+/// ended by a zero, and one more zero.
+fn dropfiles(paths: &[std::path::PathBuf]) -> Vec<u16> {
+    const HEADER_BYTES: u16 = 20;
+    let mut data = vec![HEADER_BYTES, 0, 0, 0, 0, 0, 0, 0, 1, 0];
+    for p in paths {
+        data.extend(p.as_os_str().encode_wide().chain(Some(0)));
+    }
+    data.push(0);
+    data
+}
+
+/// Copy the files themselves, so that pasting attaches them.
+pub fn copy_files(paths: &[std::path::PathBuf], window: isize) -> Result<(), String> {
+    use windows_sys::Win32::Foundation::GlobalFree;
+    use windows_sys::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+    use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    const CF_HDROP: u32 = 15;
+    let data = dropfiles(paths);
+    // another program can hold the clipboard for a moment
+    let open = (0..20).any(|i| {
+        if i > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        unsafe { OpenClipboard(window as _) != 0 }
+    });
+    if !open {
+        return Err("Another program is using the clipboard. Try again.".into());
+    }
+    // the clipboard owns the memory once SetClipboardData takes it
+    let ok = unsafe {
+        let mem = GlobalAlloc(GMEM_MOVEABLE, std::mem::size_of_val(data.as_slice()));
+        let at = if mem.is_null() { std::ptr::null_mut() } else { GlobalLock(mem) };
+        let ok = !at.is_null() && {
+            std::ptr::copy_nonoverlapping(data.as_ptr(), at.cast(), data.len());
+            GlobalUnlock(mem);
+            EmptyClipboard() != 0 && !SetClipboardData(CF_HDROP, mem).is_null()
+        };
+        if !ok && !mem.is_null() {
+            GlobalFree(mem);
+        }
+        CloseClipboard();
+        ok
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err("Windows didn't take the file onto the clipboard. Try again.".into())
+    }
+}
+
 // --- registry ----------------------------------------------------------------------
 
 fn reg_read(key: &str, name: &str) -> Option<Vec<u8>> {

@@ -5,9 +5,10 @@
 // It removes SharD and its data first, so it only runs on GitHub's runners
 // unless SHARD_TRY=1 says that is fine.
 import { execFileSync, spawn } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { _android } from 'playwright-core'
+import { judge, shrinkInPage } from './shrink-page.mjs'
 
 if (process.env.GITHUB_ACTIONS !== 'true' && process.env.SHARD_TRY !== '1') throw new Error('This erases SharD on the connected device. Set SHARD_TRY=1 to go on')
 const [apk, shots] = process.argv.slice(2).map((p) => resolve(p))
@@ -232,6 +233,31 @@ try {
     await sleep(2500)
     await shot('opened-in-another-app')
     check(`a picture opens in another app (${opened.error ?? 'opened'})`, opened.ok)
+    start()
+  })
+  await part('shrinking videos', async () => {
+    const [clip, hdr] = ['sideways.mp4', 'hdr.mov'].map((f) => readFileSync(`installer/try/${f}`))
+    judge(await page.evaluate(shrinkInPage(clip.toString('base64'), hdr.toString('base64'))), check)
+    // the same through the page
+    await button('New').click()
+    await page.getByRole('menuitem', { name: 'Shrink videos' }).click()
+    await button('Choose from this phone').waitFor()
+    await page.getByLabel('Videos from this computer').setInputFiles([{ name: 'party.mp4', mimeType: 'video/mp4', buffer: clip }])
+    await page.getByText('720×1280').waitFor({ timeout: 60_000 })
+    const wide = await page.evaluate(() => [...document.querySelectorAll('main, main *')].find((e) => e.getClientRects().length && e.getBoundingClientRect().right > innerWidth + 1)?.outerHTML.slice(0, 120))
+    check(`the page fits the screen${wide ? `: ${wide}` : ''}`, !wide)
+    await page.getByRole('textbox', { name: 'Size in MB' }).fill('0.1')
+    await button('Shrink to under 0.1 MB').click()
+    await button('Send…').waitFor({ timeout: 120_000 })
+    await shot('shrunk')
+    await button('Save…').click()
+    await page.getByText('Saved to Downloads/SharD/party (0.1 MB).mp4').waitFor()
+    const size = Number(sh("stat -c %s '/sdcard/Download/SharD/party (0.1 MB).mp4'"))
+    check(`the smaller video is in Downloads (${size} bytes)`, size > 20_000 && size <= 100_000)
+    await button('Send…').click()
+    await until('Android offers apps to send it to', () => /ChooserActivity|ResolverActivity/.test(sh('dumpsys activity activities | grep -i ResumedActivity')))
+    await shot('send')
+    sh('input keyevent BACK')
     start()
   })
   await part('music', async () => {
